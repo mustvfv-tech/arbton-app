@@ -1,0 +1,34 @@
+name: Update model colors
+on:
+  schedule:
+    - cron: "20 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: arbton-data
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Restore data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/data-restore.sh
+      - name: Install sharp
+        run: npm install --no-save --no-package-lock sharp@0.33.5
+      - name: Compute colors
+        env:
+          OUT_DIR: _out
+          BUDGET_MIN: "15"
+        run: node scripts/model-colors.mjs
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/data-publish.sh
