@@ -22,7 +22,11 @@ if (MODE === "cols") {
   const res = await get("by=collection&limit=500");
   if (!res) process.exit(0);
   const cols = {};
-  for (const x of res.items || []) cols[norm(x.title)] = { n: x.title, i: x.issued, t: x.total, f: r1(x.floorTon), m: x.floorMarket, c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x) };
+  // العرض الأصلي (initial supply) = أكبر إجمالي اتسجّل قبل كده (أو قيمة يدوية من extra-supply.json) → المحروق = الأصلي − الحالي
+  let prevCols = {}; try { prevCols = JSON.parse(fs.readFileSync(OUT + "/see.json", "utf8")).cols || {}; } catch {}
+  let seed = {}; try { seed = JSON.parse(fs.readFileSync("extra-supply.json", "utf8")); } catch {}
+  const seedN = Object.fromEntries(Object.entries(seed).map(([k, v]) => [norm(k), +v]));
+  for (const x of res.items || []) cols[norm(x.title)] = { t0: Math.max(+x.total || 0, (prevCols[norm(x.title)] || {}).t0 || 0, seedN[norm(x.title)] || 0) || null, n: x.title, i: x.issued, t: x.total, f: r1(x.floorTon), m: x.floorMarket, c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x) };
   fs.writeFileSync(OUT + "/see.json", JSON.stringify({ u: Math.floor(Date.now() / 1000), cols }));
   console.log("collections:", Object.keys(cols).length);
 } else {
