@@ -28,13 +28,15 @@ if (MODE === "cols") {
   const seedN = Object.fromEntries(Object.entries(seed).map(([k, v]) => [norm(k), +v]));
   for (const x of res.items || []) cols[norm(x.title)] = { t0: Math.max(+x.total || 0, (prevCols[norm(x.title)] || {}).t0 || 0, seedN[norm(x.title)] || 0) || null, n: x.title, i: x.issued, t: x.total, f: r1(x.floorTon), m: x.floorMarket, c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x) };
   // العرض الحالي الحقيقي للهدايا اللي ليها حرق (seed): نقراه مباشرة من صفحة t.me/nft ("X of Y issued") لأن see.tg بيتأخر عن الحرق
+  console.log("supply check for", Object.keys(seed).length, "collections");
   for (const [name] of Object.entries(seed)) {
-    const k = norm(name), c = cols[k]; if (!c) continue;
+    const k = norm(name), c = cols[k]; if (!c) { console.log("not in see.tg list:", name); continue; }
     for (const n of [1, 2, 3, 7]) {
       try {
         const r = await fetch("https://t.me/nft/" + name.replace(/[^A-Za-z0-9]/g, "") + "-" + n, { headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36" } });
-        if (!r.ok) continue;
+        if (!r.ok) { console.log("supply fetch", name, n, "HTTP", r.status); continue; }
         const txt = (await r.text()).replace(/<[^>]+>/g, " ").replace(/&nbsp;|\s+/g, " "), m = txt.match(/([\d][\d,]*)\s+of\s+([\d][\d,]*)\s+issued/i);
+        if (!m) console.log("supply fetch", name, n, "no match; has Quantity:", /Quantity/i.test(txt), "snippet:", (txt.match(/.{0,40}issued.{0,20}/i) || [""])[0]);
         if (m) { const iss = +m[1].replace(/,/g, ""), tot = +m[2].replace(/,/g, ""); if (tot > 0 && iss <= tot) { console.log("live supply", name, iss, "/", tot, "(see:", c.i, "/", c.t, ")"); c.i = iss; c.t = tot; break; } }
       } catch {}
       await sleep(600);
