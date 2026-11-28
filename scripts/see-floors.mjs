@@ -35,9 +35,9 @@ if (MODE === "cols") {
       try {
         const r = await fetch("https://t.me/nft/" + name.replace(/[^A-Za-z0-9]/g, "") + "-" + n, { headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36" } });
         if (!r.ok) { console.log("supply fetch", name, n, "HTTP", r.status); continue; }
-        const txt = (await r.text()).replace(/<[^>]+>/g, " ").replace(/&nbsp;|\s+/g, " "), m = txt.match(/([\d][\d,]*)\s+of\s+([\d][\d,]*)\s+issued/i);
+        const txt = (await r.text()).replace(/<[^>]+>/g, " ").replace(/&nbsp;|\s+/g, " "), m = txt.match(/Quantity\s*(\d[\d\s,. ]*?)\s*(?:\/|of)\s*(\d[\d\s,. ]*?)\s+issued/i);
         if (!m) console.log("supply fetch", name, n, "no match; has Quantity:", /Quantity/i.test(txt), "snippet:", (txt.match(/.{0,40}issued.{0,20}/i) || [""])[0]);
-        if (m) { const iss = +m[1].replace(/,/g, ""), tot = +m[2].replace(/,/g, ""); if (tot > 0 && iss <= tot) { console.log("live supply", name, iss, "/", tot, "(see:", c.i, "/", c.t, ")"); c.i = iss; c.t = tot; break; } }
+        if (m) { const iss = +m[1].replace(/\D/g, ""), tot = +m[2].replace(/\D/g, ""); if (tot > 0 && iss <= tot) { console.log("live supply", name, iss, "/", tot, "(see:", c.i, "/", c.t, ")"); c.i = iss; c.t = tot; break; } }
       } catch {}
       await sleep(600);
     }
