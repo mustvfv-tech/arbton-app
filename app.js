@@ -708,7 +708,7 @@ function getGifts() {
   return Gifts.list().then(function (l) { S.cache.gifts = l; return l; });
 }
 /* ---------- بحث الهدايا بالفلاتر (Gift Satellite عبر الـ Worker) ---------- */
-var STAR_USD = 0.015, BDMAP = {}, BDP = null;
+var STAR_USD = 0.015, BDMAP = {}, BDP = null, BDN = {};
 var GS_MKN = { portals: 'Portals', mrkt: 'MRKT', tonnel: 'Tonnel', onchain: 'On-chain', tg: 'Telegram' };
 function mkIc(k) { var u = MKI[k === 'onchain' ? 'getgems' : k]; return u ? '<img class="mki" src="' + u + '" alt="">' : ''; }
 function mkTag(k, name) { return mkIc(k) + esc(name || k); }
@@ -717,7 +717,7 @@ function gsLbl(arr, ph) { return arr.length ? (arr.length === 1 ? arr[0] : arr[0
 function hx(v) { return typeof v === 'number' ? '#' + ('000000' + (v & 0xffffff).toString(16)).slice(-6) : (typeof v === 'string' ? (v.charAt(0) === '#' ? v : '#' + v) : null); }
 function bdColors() {
   return BDP || (BDP = fetch('https://api.changes.tg/backdrops').then(function (r) { return r.json(); }).then(function (a) {
-    (Array.isArray(a) ? a : []).forEach(function (x) { var c1 = hx(x.centerColor), c2 = hx(x.edgeColor); if (x.name && c1 && c2) BDMAP[String(x.name).toLowerCase()] = [c1, c2]; });
+    (Array.isArray(a) ? a : []).forEach(function (x) { var c1 = hx(x.centerColor), c2 = hx(x.edgeColor); if (x.name && c1 && c2) BDMAP[String(x.name).toLowerCase()] = [c1, c2]; if (x.name) BDN[String(x.name)] = 1; });
   }).catch(function () {}));
 }
 function applyBd() {
@@ -773,7 +773,7 @@ function paintGsearch() {
     (workerOn() ? '' : '<div class="demo">' + t('gs_need_worker') + '</div>') +
     '<div class="gsf">' + gsPickBtn('col', s.cols.length > 1 ? s.cols.length + ' ' + t('gs_gifts_n') : (s.cols[0] || t('gs_gift')), s.cols.length ? gsTile(s.cols[0], null, '', 'xs') : '', false) +
     gsPickBtn('m', gsLbl(s.m, t('gs_models')), s.m.length && s.col ? gsTile(s.col, s.m[0], '', 'xs') : '', !s.col) +
-    gsPickBtn('bd', gsLbl(s.bd, t('gs_bds')), s.bd.length ? '<span class="gst xs" data-bd="' + esc(s.bd[0].toLowerCase()) + '"></span>' : '', !s.col) +
+    gsPickBtn('bd', gsLbl(s.bd, t('gs_bds')), s.bd.length ? '<span class="gst xs" data-bd="' + esc(s.bd[0].toLowerCase()) + '"></span>' : '', !s.cols.length) +
     gsPickBtn('sym', gsLbl(s.sym, t('gs_syms')), '', !s.col) +
     '<input id="gs_n" maxlength="6" value="' + esc(s.num) + '" placeholder="' + esc(t('gs_num')) + '"></div>' +
     '<button class="btn" data-act="gsgo" style="width:100%;margin:10px 0 6px">' + t('gs_go') + '</button>' + (workerOn() ? '<button class="btn ghost" data-act="gssub" style="width:100%;margin:0 0 8px">🔔 ' + t('sub_btn') + '</button><button class="btn ghost" data-act="gstrack" style="width:100%;margin:0 0 10px">🎯 ' + t('tk_title') + '</button>' : '') + '<div id="gsres"></div>' +
@@ -789,6 +789,7 @@ function gsCols() {
 function gsPickRows(kind) {
   var s = gsS(), a = s.attrs || {}, list, ph = { col: null, m: t('gs_models'), bd: t('gs_bds'), sym: t('gs_syms') }[kind];
   if (kind === 'col') list = S.gscols && S.gscols.length ? S.gscols : (S.cache.gifts || []).map(function (x) { return x.name; }).sort();
+  else if (kind === 'bd' && !s.col) list = Object.keys(BDN).sort();
   else list = ((kind === 'm' ? a.models : kind === 'bd' ? a.backdrops : (a.patterns || a.symbols)) || []).map(function (x) { return x.name; });
   var cur = kind === 'col' ? s.cols : s[kind], h = ph ? '<button class="opt gspr' + (cur.length ? '' : ' on') + '" data-act="gspsel" data-v="' + kind + '" data-n=""><span>' + esc(ph) + '</span></button>' : '';
   if (kind === 'col') h = '<button class="opt gspr' + (cur.length ? '' : ' on') + '" data-act="gspsel" data-v="col" data-n=""><span>' + esc(t('gs_gift')) + '</span></button><button class="opt gspr' + (list.length && cur.length === list.length ? ' on' : '') + '" data-act="gspsel" data-v="col" data-n="*all"><span>☑ ' + esc(t('gs_all')) + ' (' + list.length + ')</span></button>';
