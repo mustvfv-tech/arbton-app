@@ -441,7 +441,7 @@
           const sj = await dataGet('see.json');
           if (sj && sj.cols) L.gifts.forEach(function (g) {
             const c = sj.cols[norm(g.official || g.name)]; if (!c) return;
-            g.issued = c.i; g.total = c.t; g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk;
+            g.issued = c.i; g.total = c.t; g.t0 = c.t0; g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk;
             if (g.floor == null && c.f > 0) g.floor = c.f;
           });
         } catch (e) {}

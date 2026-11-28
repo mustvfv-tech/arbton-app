@@ -1262,6 +1262,7 @@ function vGift(tok) {
       } else {
         if (g.sales != null) ov.push([t('recent_sales'), nf(g.sales, 0)]);
         if (g.issued) ov.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)], [t('market_cap'), gvBig(g.floor * g.issued)]);
+        if (g.t0 && g.total && g.t0 >= g.total) ov.push([t('init_supply'), nf(g.t0, 0)], [t('burned'), nf(g.t0 - g.total, 0) + (g.t0 > g.total ? ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)' : '')]);
         if (g.c7 != null) ov.push(['7d', pill(g.c7)]);
         if (g.c30 != null) ov.push(['30d', pill(g.c30)]);
         if (Gifts.hasSupply) ov.push([t('minted'), nf(g.supply, 0)], [t('max_supply'), nf(g.maxSupply, 0)], [t('market_cap'), gvBig(g.floor * g.supply)]);
