@@ -51,7 +51,7 @@ if (MODE === "cols") {
     total = res.totalCount || 0; pages++;
     const items = res.items || []; if (!items.length) break;
     for (const x of items) {
-      (by[norm(x.title)] ||= {})[x.key] = { p: r1(x.floorTon), m: x.floorMarket, r: x.rarityPermille ?? null, a: r1(x.actualPermille), c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x, true) };
+      (by[norm(x.title)] ||= {})[x.key] = { p: r1(x.floorTon), m: x.floorMarket, r: x.rarityPermille ?? null, t: ({ uncommon: "U", rare: "R", epic: "E", legendary: "L" })[String(x.rarityTier || "").toLowerCase()] || null, a: r1(x.actualPermille), c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x, true) };
       got++;
     }
     off += items.length;
