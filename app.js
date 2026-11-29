@@ -1170,7 +1170,7 @@ function vModels(tok) {
 var TIERN = { L: 'Legendary', E: 'Epic', R: 'Rare', U: 'Uncommon' };
 function rarChip(m) {
   if (m.tier) return '<span class="rar t' + m.tier + '">' + TIERN[m.tier] + '</span>';
-  if (m.rarity != null) return '<span class="rar">' + (Math.round(m.rarity) / 10) + '%</span>';
+  if (m.rarity > 0) return '<span class="rar">' + (Math.round(m.rarity) / 10) + '%</span>';
   return '';
 }
 function paintModels(g) {

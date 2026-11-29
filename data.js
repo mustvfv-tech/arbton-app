@@ -522,7 +522,7 @@
         Object.keys(sm.m).forEach(function (n) {
           const x = sm.m[n]; let m = idx[n];
           if (!m) { m = { name: n, rarity: null, floor: null, change: null, listings: null }; arr.push(m); idx[n] = m; }
-          if (m.rarity == null && x.r != null) m.rarity = x.r;
+          if (x.t) { m.tier = x.t; m.rarity = null; } else if (m.rarity == null && x.r != null) m.rarity = x.r;
           m.c7 = x.c7; m.c30 = x.c30; m.actual = x.a;
           if (!(m.floor > 0) && x.p > 0) { m.floor = x.p; m.best = x.m; m.mk = x.mk; m.live = true; m.src = 'see'; }
           if (m.change == null && x.c1 != null) m.change = x.c1;
