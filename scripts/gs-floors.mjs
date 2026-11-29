@@ -77,6 +77,32 @@ async function runMarket(m) {
 try { await Promise.all(Object.keys(GAP).map(runMarket)); }
 catch (e) { console.error("توقف:", e.message); process.exit(1); }
 
+// مجموعات مش موجودة في Gift Satellite (extra-collections.json): نجيب العروض من كتالوج Thermos (فلور المجموعة + فلور كل موديل لكل سوق)
+{
+  let extra = []; try { extra = JSON.parse(fs.readFileSync("extra-collections.json", "utf8")); } catch {}
+  const TM = { TONNEL: "tonnel", MRKT: "mrkt", PORTALS: "portals", GETGEMS: "getgems" };
+  const tpost = async body => { const r = await fetch("https://proxy.thermos.gifts/api/v1/gifts", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error("thermos HTTP " + r.status); return r.json(); };
+  for (const name of extra) {
+    if (!names.includes(name)) continue;
+    const has = found[name] && Object.values(found[name]).some(v => v); if (has) continue; // GS عنده بيانات للمجموعة دي
+    let per = 100, got = 0;
+    for (const [TMK, m] of Object.entries(TM)) {
+      let best = null, cnt = 0;
+      for (let page = 1; page <= 15; page++) {
+        let j; try { j = await tpost({ ordering: "PRICE_ASC", page, per_page: per, collections: [name], markets: [TMK] }); } catch (e) { if (per > 20 && page === 1) { per = 20; page--; continue; } console.log("thermos", name, TMK, e.message); break; }
+        const it = ((j && j.items) || []).filter(x => x && x.collection === name && +x.price > 0); cnt = +j.count || cnt;
+        for (const x of it) {
+          const pr = Math.round(+x.price / 1e6) / 1000, mn = x.model && x.model.name;
+          if (!best || pr < best.p) best = { p: pr, n: 0, s: null, ext: x.number != null ? name.replace(/[^A-Za-z0-9]/g, "") + "-" + x.number : null };
+          if (mn) { const mm = ((mfound[name] ||= {})[mn] ||= {}); if (mm[m] == null || pr < mm[m]) mm[m] = pr; }
+        }
+        if (page >= (+j.pages || 1) || !it.length) break; await sleep(600);
+      }
+      (found[name] ||= {})[m] = best ? { p: best.p, n: cnt, s: best.ext } : null; if (best) got++; await sleep(600);
+    }
+    console.log("thermos fill:", name, "markets with listings:", got, "models:", Object.keys(mfound[name] || {}).length);
+  }
+}
 console.log(`calls=${calls} errors=${errors} skipped=${skipped}`);
 if (errors > calls * 0.3) { console.error("أخطاء كتير، مش هستبدل الملف القديم"); process.exit(1); }
 
