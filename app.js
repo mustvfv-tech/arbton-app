@@ -1167,6 +1167,12 @@ function vModels(tok) {
     paintModels(g);
   });
 }
+var TIERN = { L: 'Legendary', E: 'Epic', R: 'Rare', U: 'Uncommon' };
+function rarChip(m) {
+  if (m.tier) return '<span class="rar t' + m.tier + '">' + TIERN[m.tier] + '</span>';
+  if (m.rarity != null) return '<span class="rar">' + (Math.round(m.rarity) / 10) + '%</span>';
+  return '';
+}
 function paintModels(g) {
   var hasCh = S.ms.some(function (m) { return m.change != null; });
   var tabs = hasCh ? [['all', t('all')], ['gain', t('gainers')], ['loss', t('losers')], ['rare', t('rarest')]] : [['all', t('all')], ['rare', t('rarest')]];
@@ -1174,12 +1180,12 @@ function paintModels(g) {
   if (!hasCh && (v === 'gain' || v === 'loss')) v = S.mtab.v = 'all';
   if (v === 'gain') L = L.filter(function (x) { return x.change > 0; }).sort(function (a, b) { return b.change - a.change; });
   if (v === 'loss') L = L.filter(function (x) { return x.change < 0; }).sort(function (a, b) { return a.change - b.change; });
-  if (v === 'rare') L.sort(function (a, b) { return a.rarity - b.rarity; });
+  if (v === 'rare') { var TR = { L: 0, E: 1, R: 2, U: 3 }, rk = function (m) { return m.tier ? TR[m.tier] - 10 : (m.rarity == null ? 1e9 : m.rarity); }; L.sort(function (a, b) { return rk(a) - rk(b); }); }
   $('#view').innerHTML =
     '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">' + esc(g.name) + '</div></div>' +
     '<div class="tabs">' + tabs.map(function (x) { return '<button class="' + (v === x[0] ? 'on' : '') + '" data-act="mtab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
     '<div class="grid">' + L.map(function (m) {
-      return '<div class="cell" data-act="model" data-v="' + g.id + '" data-m="' + esc(m.name) + '">' + gImg(g, m.name, 'lg sq big') + '<b>' + esc(m.name) + '</b>' + (m.floor != null ? '<span class="p">' + gv(m.floor) + '</span>' : '') + (m.rarity != null && m.change == null ? '<span class="p">' + m.rarity + '‰</span>' : '') + pillN(m.change) + '</div>';
+      return '<div class="cell" data-act="model" data-v="' + g.id + '" data-m="' + esc(m.name) + '">' + gImg(g, m.name, 'lg sq big') + '<b>' + esc(m.name) + '</b>' + rarChip(m) + (m.floor != null ? '<span class="p">' + gv(m.floor) + '</span>' : '') + pillN(m.change) + '</div>';
     }).join('') + '</div>' + (S.ms.length ? '' : '<div class="empty">' + t('no_models') + '</div>');
 }
 /* ---------- شارت الهدية الحي: مبيعات فعلية / فلور (لكل سوق) + تابات المبيعات والفوليوم ---------- */
@@ -1246,7 +1252,7 @@ function vGift(tok) {
     return mp.then(function (ms) {
       if (tok !== S.tok) return;
       var name = g.name, floor = g.floor, chg = g.change, rar = null, lst = null, isModel = false;
-      if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; } } }
+      if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.tier ? TIERN[m.tier] : m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; } } }
       var hasMk = !isModel && g.markets && Gifts.mode === 'live';
       var ov = floor != null ? [[hasMk ? t('best_floor') + ' (' + (Gifts.marketLabel[g.best] || g.best) + ')' : t('floor') + (Gifts.mode === 'live' ? ' (' + t('market_src') + ')' : ''), gv(floor)]] : [];
       if (hasMk) {
@@ -1272,7 +1278,7 @@ function vGift(tok) {
           if (ps2.length > 1) ov.push([t('spread'), pill((Math.max.apply(null, ps2) - Math.min.apply(null, ps2)) / Math.min.apply(null, ps2) * 100)]);
           if (chg != null) ov.push([t('change24'), pill(chg)]);
         }
-        if (rar != null) ov.push([t('rarity'), rar + '‰']);
+        if (rar != null) ov.push([t('rarity'), typeof rar === 'string' ? rar : (Math.round(rar) / 10) + '%']);
         if (mObj && mObj.c7 != null) ov.push(['7d', pill(mObj.c7)]);
         if (mObj && mObj.c30 != null) ov.push(['30d', pill(mObj.c30)]);
         if (mObj && mObj.actual != null) ov.push([t('rarity') + ' (census)', nf(mObj.actual, 1) + '‰']);
@@ -1503,8 +1509,8 @@ function pwManualItems() {
 }
 function pwHtml() {
   var addr = (WC().addr || '').trim(), q = S.pw, man = pwManualItems();
-  var addForm = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_links') + '</small><textarea id="pw_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;margin-top:6px;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button data-act="pwlink" class="chip on">' + ICON.plus + t('add') + '</button></div>' + (S.pwBusy ? '<small style="color:var(--muted)">' + t('loading') + '</small>' : '') + '</div>';
-  var form = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_addr') + '</small><div style="display:flex;gap:8px;margin-top:6px"><input id="pw_addr" value="' + esc(addr) + '" placeholder="UQ… / EQ…" style="flex:1;min-width:0"><button data-act="pwsave" class="chip on">' + t('save') + '</button></div></div>';
+  var addForm = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_links') + '</small><textarea id="pw_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;margin-top:6px;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button data-act="pwpaste" data-v="pw_link" class="chip">📋 ' + t('pw_paste') + '</button><button data-act="pwlink" class="chip on">' + ICON.plus + t('add') + '</button></div>' + (S.pwBusy ? '<small style="color:var(--muted)">' + t('loading') + '</small>' : '') + '</div>';
+  var form = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_addr') + '</small><div style="display:flex;gap:8px;margin-top:6px"><input id="pw_addr" value="' + esc(addr) + '" placeholder="UQ… / EQ…" style="flex:1;min-width:0"><button data-act="pwpaste" data-v="pw_addr" class="chip">📋</button><button data-act="pwsave" class="chip on">' + t('save') + '</button></div></div>';
   var items = (q && q.items ? q.items : []).concat(man), status = '';
   if (addr && (!q || q.loading)) status = '<div class="empty">' + t('loading') + '</div>'; else if (addr && q && q.err) status = '<div class="empty">' + esc(q.err) + '</div>';
   var tf = 0, tm = 0;
@@ -1970,6 +1976,11 @@ var A = {
   pwreload: function () { pwLoad(true); pfRefresh(); },
   pftf: function (v) { (S.pf || (S.pf = { tf: '24H', cache: {} })).tf = v; paintPf(); },
   pfcur: function () { S.cur = S.cur === 'gem' ? 'usd' : 'gem'; store.set('cur', S.cur); paintPf(); },
+  pwpaste: function (v) {
+    var put = function (txt) { var el = document.getElementById(v); if (!el || !txt) { toast(t('pw_pasteerr')); return; } el.value = v === 'pw_link' && el.value ? el.value + '\n' + txt : txt; try { el.focus(); } catch (e) {} };
+    try { if (tg && tg.readTextFromClipboard) { tg.readTextFromClipboard(function (txt) { if (txt) put(txt); else navigator.clipboard.readText().then(put).catch(function () { toast(t('pw_pasteerr')); }); }); return; } } catch (e) {}
+    try { navigator.clipboard.readText().then(put).catch(function () { toast(t('pw_pasteerr')); }); } catch (e) { toast(t('pw_pasteerr')); }
+  },
   pwdel: function (v) { S.pwm = pwManual().filter(function (x) { return x.s !== v; }); store.set('pwm', S.pwm); pfRefresh(); },
   pwlink: function () {
     var el = $('#pw_link'), txt = el ? el.value : '', slugs = (txt.match(/[A-Za-z0-9_]{2,60}-\d{1,9}/g) || []).filter(function (s, i, a2) { return a2.indexOf(s) === i; }).slice(0, 20);

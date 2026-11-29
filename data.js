@@ -95,6 +95,8 @@
   const MARKET_LABEL = { portals: 'Portals', tonnel: 'Tonnel', mrkt: 'MRKT', getgems: 'GetGems', tg: 'Telegram' };
   const NAME_URLS = ['https://api.changes.tg/names', 'https://cdn.changes.tg/gifts/id-to-name.json'];
   // الأسماء الرسمية (أسماء مجلدات cdn.changes.tg/gifts/models/) — نسخة ثابتة عشان مفيش اعتماد على طلب شبكة
+  /* ندرة نماذج الهدايا الكرافت (من Gift Charts): حرف = فئة، رقم = ‰ */
+  const CRAFT = {"Hoarse Horse":{"Amber Sunstone":"L","Dark Steed":"L","Death":"L","Night Mare":"L","Qilin":"L","Arabian":"E","Areion":"E","Borealis":"E","Cream Wing":"E","Diamond":"E","Great Khan":"E","Hyrule Gold":"E","Prismatic":"E","Prisoner":"E","Silverglow":"E","Tziminchac":"E","Urban Rebel":"E","Yin-Yang":"E","Buzzy Forest":"R","Cog Steed":"R","Crusader":"R","Dark Cyborg":"R","Doom Knight":"R","Draco Flame":"R","Gaussian Splat":"R","Golden Dream":"R","Golden Sky":"R","Goldstrike":"R","Horse Patrol":"R","Lamassu":"R","Lich King":"R","Lightning Star":"R","Maharaja":"R","Metallic Soul":"R","Nightbreaker":"R","Plague Doctor":"R","Red Pearl":"R","Romany Rose":"R","Royal Topaz":"R","Samurai":"R","Secret Order":"R","Sparkle Horse":"R","Stained Glass":"R","Steppe Master":"R","Templar":"R","Vice City":"R","Violet Guard":"R","Voidborn Steed":"R","Elden Mount":"U","Heavy Metal":"U","Prairie Wind":"U","Roach":"U","Sheriff":"U","Timber Troy":"U","Gym Legend":4,"Void":4,"Dynamics":6,"Apocalypse":8,"Crystal":8,"Deadline":8,"Bloodstone":10,"Dymkovo":10,"Emerald":10,"Mahogany":10,"Midas Stripes":10,"Minehorse":12,"Red Longma":12,"Hellfire":13,"Automaton":15,"Gold Rush":15,"Kintsugi":15,"Meme Legend":15,"Origami":15,"Scandi":15,"Shou":15,"Protein":18,"Amethyst":20,"Antique":20,"Champagne":20,"Chromium":20,"Dynasty":20,"Porcelain":20,"Sweet Treasure":20,"Twinkle Pony":20,"Cavalry":24,"Ceramic":25,"Holly Jolly":25,"Terrazzo":25,"Akhal-Teke":29,"Brick Steed":30,"Carnival":30,"Carousel":30,"Eco":30,"Expressionism":30,"Gzhel":30,"Metal Hoof":30,"My Pony":30,"Rawhide":30,"Troy":31,"Incitatus":35,"Totem":35,"Charger":40,"Detective":40}};
   const OFFICIAL = ("Hoarse Horse|Algorithm Cup|Artisan Brick|Astral Shard|B-Day Candle|Berry Box|Big Year|Bling Binky|Bonded Ring|Bow Tie|Bunny Muffin|Candy Cane|Chill Flame|Clover Pin|Cookie Heart|Crystal Ball|Cupid Charm|Desk Calendar|Diamond Ring|Durov's Cap|Durov's Glasses|Easter Egg|Electric Skull|Eternal Candle|Eternal Rose|Evil Eye|Faith Amulet|Fine Pen|Flying Broom|Fresh Socks|Gem Signet|Genie Lamp|Ginger Cookie|Hanging Star|Happy Brownie|Heart Locket|Heroic Helmet|Hex Pot|Holiday Drink|Homemade Cake|Hypno Lollipop|Ice Cream|Input Key|Instant Ramen|Intelligence Cup|Ion Gem|Ionic Dryer|Jack-in-the-Box|Jelly Bunny|Jester Hat|Jingle Bells|Jolly Chimp|Joyful Bundle|Khabib's Papakha|Kissed Frog|Liberty Figure|Light Sword|Lol Pop|Loot Bag|Love Candle|Love Potion|Low Rider|Lucky Locket|Lunar Snake|Lush Bouquet|Mad Pumpkin|Magic Potion|Mighty Arm|Mini Oscar|Mirage Lamp|Money Pot|Mood Pack|Moon Pendant|Mousse Cake|Myth Mask|Nail Bracelet|Neko Helmet|Party Sparkler|Perfume Bottle|Pet Snake|Plush Pepe|Pool Float|Precious Peach|Pretty Posy|Rare Bird|Record Player|Resistance Dog|Restless Jar|Sakura Flower|Santa Hat|Scared Cat|Sharp Tongue|Signet Ring|Skull Flower|Sky Stilettos|Sleigh Bell|Snake Box|Snoop Cigar|Snoop Dogg|Snow Globe|Snow Mittens|Spiced Wine|Spring Basket|Spy Agaric|Star Notepad|Stellar Rocket|Surge Board|Swag Bag|Swiss Watch|Tama Gadget|Timeless Book|Top Hat|Toy Bear|Trapped Heart|UFC Strike|Valentine Box|Vice Cream|Victory Medal|Vintage Cigar|Voodoo Doll|Westside Sign|Whip Cupcake|Winter Wreath|Witch Hat|Xmas Stocking").split('|');
   const API = 'https://api.changes.tg';
   const CDN_MODELS = 'https://cdn.changes.tg/gifts/models/';
@@ -526,7 +528,16 @@
           if (m.change == null && x.c1 != null) m.change = x.c1;
         });
       }
-      arr.sort(function (a, b) { return (a.rarity == null ? 1e9 : a.rarity) - (b.rarity == null ? 1e9 : b.rarity); });
+      // الكرافت: فئة (Legendary/Epic/Rare/Uncommon) أو نسبة، زي Gift Charts
+      const cr = g && CRAFT[g.official || g.name];
+      if (cr) {
+        const ix = {}; arr.forEach(function (m) { ix[m.name] = m; });
+        Object.keys(cr).forEach(function (n) { if (!ix[n]) { ix[n] = { name: n, rarity: null, floor: null, change: null, listings: null }; arr.push(ix[n]); } });
+        arr.forEach(function (m) { const c = cr[m.name]; if (c == null) return; if (typeof c === 'string') { m.tier = c; m.rarity = null; } else { m.rarity = c; } });
+      }
+      const TR = { L: 0, E: 1, R: 2, U: 3 };
+      const rk = function (m) { return m.tier ? TR[m.tier] - 10 : (m.rarity == null ? 1e9 : m.rarity); };
+      arr.sort(function (a, b) { return rk(a) - rk(b) || (a.name < b.name ? -1 : 1); });
       return arr;
     },
     // فحص كل مصدر على حدة، ويعرض النتيجة في الإعدادات
