@@ -1429,23 +1429,35 @@ function pwLoad(force) {
     });
   }).catch(function (e) { S.pw.loading = false; S.pw.err = String(e && e.message || e); if (S.tab === 'profile' && !S.view && S.p.tab === 'wallet') paintProfile(); });
 }
+function pwManual() { return S.pwm || (S.pwm = store.get('pwm', [])); }
+function pwManualItems() {
+  var gifts = S.cache.gifts || [], gm = {}; gifts.forEach(function (g) { gm[pwNorm(g.official || g.name)] = g; gm[pwNorm(g.name)] = g; });
+  var items = [], need = [];
+  pwManual().forEach(function (x) {
+    var g = gm[pwNorm(x.c)] || gm[pwNorm(String(x.s).replace(/-\d+$/, ''))]; if (!g) return;
+    if (!g._mf && need.indexOf(g) < 0) need.push(g);
+    items.push({ k: 'g', g: g, name: g.name, num: (x.s.match(/-(\d+)$/) || [])[1], model: x.m, bd: x.b, sym: x.y, slug: x.s, manual: true, floor: g.floor, mfloor: (g._mf || {})[x.m] || null });
+  });
+  if (need.length && !S.pwNeed) { S.pwNeed = 1; Promise.all(need.map(function (g) { return Gifts.models(g.id).then(function (ms) { var m = {}; (ms || []).forEach(function (z) { if (z.floor > 0) m[z.name] = z.floor; }); g._mf = m; }).catch(function () { g._mf = {}; }); })).then(function () { S.pwNeed = 0; if (S.tab === 'profile' && !S.view && S.p.tab === 'wallet') paintProfile(); }); }
+  return items;
+}
 function pwHtml() {
-  var addr = (WC().addr || '').trim(), q = S.pw;
+  var addr = (WC().addr || '').trim(), q = S.pw, man = pwManualItems();
+  var addForm = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_links') + '</small><textarea id="pw_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;margin-top:6px;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button data-act="pwlink" class="chip on">' + ICON.plus + t('add') + '</button></div>' + (S.pwBusy ? '<small style="color:var(--muted)">' + t('loading') + '</small>' : '') + '</div>';
   var form = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_addr') + '</small><div style="display:flex;gap:8px;margin-top:6px"><input id="pw_addr" value="' + esc(addr) + '" placeholder="UQ… / EQ…" style="flex:1;min-width:0"><button data-act="pwsave" class="chip on">' + t('save') + '</button></div></div>';
-  if (!addr) return form + '<div class="empty">' + t('pw_empty') + '</div>' + '<div class="demo">' + t('pw_note') + '</div>';
-  if (!q || q.loading) return form + '<div class="empty">' + t('loading') + '</div>';
-  if (q.err) return form + '<div class="empty">' + esc(q.err) + '</div><div class="pacts"><button data-act="pwreload">' + t('retry') + '</button></div>';
+  var items = (q && q.items ? q.items : []).concat(man), status = '';
+  if (addr && (!q || q.loading)) status = '<div class="empty">' + t('loading') + '</div>'; else if (addr && q && q.err) status = '<div class="empty">' + esc(q.err) + '</div>';
   var tf = 0, tm = 0;
-  var cells = q.items.map(function (o) {
+  var cells = items.map(function (o) {
+    var x = o.manual ? '<button class="x" data-act="pwdel" data-v="' + esc(o.slug) + '">×</button>' : '';
     if (o.k === 'g') { var mv = o.mfloor || o.floor || 0; tf += o.floor || 0; tm += mv;
-      return '<div class="cell">' + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + '<img class="lg sq big" src="' + esc(o.img || '') + '" loading="lazy" style="object-fit:cover;border-radius:14px"><b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + esc([o.model, o.bd].filter(Boolean).join(' · ')) + '</small>' +
+      return '<div class="cell">' + x + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + (o.img ? '<img class="lg sq big" src="' + esc(o.img) + '" loading="lazy" style="object-fit:cover;border-radius:14px">' : gImg(o.g, o.model || null, 'lg sq big')) + '<b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + esc([o.model, o.bd].filter(Boolean).join(' · ')) + '</small>' +
         '<span class="p">' + t('pw_floor') + ' ' + gv(o.floor || 0) + '</span><span class="p" style="color:var(--accent)">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span></div>'; }
     var s = o.s, f = s.floor; if (f != null) { var tv = s.cur === 'ETH' ? f * (ethUsd() / (Gifts.tonUsd || 1)) : f; tf += tv; tm += tv; }
     return '<div class="cell">' + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + '<img class="lg sq big" src="' + esc(o.img || '') + '" loading="lazy" style="object-fit:cover;border-radius:14px"><b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + t('sticker') + '</small><span class="p">' + t('pw_floor') + ' ' + stP(s, f) + '</span></div>';
   }).join('');
-  return form + '<div class="card" style="padding:12px"><div class="val"><b style="font-size:16px">' + t('pw_total_floor') + ': ' + gv(tf) + '</b><small>' + t('pw_total_model') + ': ' + gv(tm) + ' · ' + q.items.length + ' NFT</small></div></div>' +
-    (q.items.length ? '<div class="grid">' + cells + '</div>' : '<div class="empty">' + t('pw_none') + '</div>') +
-    '<div class="demo">' + t('pw_note') + (q.other ? ' · ' + q.other + ' ' + t('pw_other') : '') + '</div><div class="pacts"><button data-act="pwreload">↻ ' + t('retry') + '</button></div>';
+  return addForm + form + status + (items.length ? '<div class="card" style="padding:12px"><div class="val"><b style="font-size:16px">' + t('pw_total_floor') + ': ' + gv(tf) + '</b><small>' + t('pw_total_model') + ': ' + gv(tm) + ' · ' + items.length + ' NFT</small></div></div><div class="grid">' + cells + '</div>' : (addr && q && !q.loading && !q.err ? '<div class="empty">' + t('pw_none') + '</div>' : (!addr ? '<div class="empty">' + t('pw_empty') + '</div>' : ''))) +
+    '<div class="demo">' + t('pw_note') + (q && q.other ? ' · ' + q.other + ' ' + t('pw_other') : '') + '</div>' + (addr ? '<div class="pacts"><button data-act="pwreload">↻ ' + t('retry') + '</button></div>' : '');
 }
 function paintProfile() {
   var P = S.prof, p = S.p;
@@ -1897,6 +1909,16 @@ var A = {
   ptab: function (v) { S.p.tab = v; paintProfile(); },
   pwsave: function () { var el = $('#pw_addr'), a = el ? el.value.trim() : ''; WC().addr = a; wcSave(); S.pw = null; paintProfile(); },
   pwreload: function () { pwLoad(true); paintProfile(); },
+  pwdel: function (v) { S.pwm = pwManual().filter(function (x) { return x.s !== v; }); store.set('pwm', S.pwm); paintProfile(); },
+  pwlink: function () {
+    var el = $('#pw_link'), txt = el ? el.value : '', slugs = (txt.match(/[A-Za-z0-9_]{2,60}-\d{1,9}/g) || []).filter(function (s, i, a2) { return a2.indexOf(s) === i; }).slice(0, 20);
+    slugs = slugs.filter(function (s) { return !pwManual().some(function (x) { return x.s.toLowerCase() === s.toLowerCase(); }); });
+    if (!slugs.length) { toast(t('pw_nolink')); return; }
+    S.pwBusy = 1; paintProfile(); var ok = 0;
+    slugs.reduce(function (p, s) { return p.then(function () { return workerPost('/api/giftinfo', { slug: s }).then(function (r) { if (r && r.ok && r.collection) { pwManual().push({ s: s, c: r.collection, m: r.model || '', b: r.backdrop || '', y: r.symbol || '' }); ok++; } }); }); }, Promise.resolve()).then(function () {
+      S.pwBusy = 0; store.set('pwm', pwManual()); paintProfile(); toast(ok + '/' + slugs.length + ' ✓');
+    }).catch(function () { S.pwBusy = 0; paintProfile(); });
+  },
   padd: function () {
     picker({ title: t('select_gift'), multi: false, items: S.cache.gifts.map(function (g) { return { id: g.id, name: g.name, html: gImg(g, null, 'lg sq') }; }),
       onPick: function (id) { itemForm(id, S.p.tab !== 'assets' && S.p.tab !== 'all' ? S.p.tab : ''); } });
