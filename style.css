@@ -263,6 +263,7 @@ img{display:block}
 body::before{content:'';position:fixed;inset:0;z-index:-1;background-position:center top;background-size:cover;background-repeat:no-repeat;pointer-events:none}
 body[data-tab=gifts]::before{background-image:url(bg/gifts.jpg?v=46)}
 body[data-tab=crypto]::before{background-image:url(bg/crypto.jpg?v=46)}
+body[data-tab=portfolio]::before{background-image:url(bg/gifts.jpg?v=46)}
 body[data-tab=stickers]::before{background-image:url(bg/stickers.jpg?v=46)}
 
 body{background:transparent}
