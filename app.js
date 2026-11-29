@@ -854,8 +854,26 @@ function vGifts(tok) {
   $('#view').innerHTML = loadingBox();
   getGifts().then(function () { if (tok === S.tok) paintGifts(); });
 }
+// كارت GRAM (= TON) أعلى صفحة الهدايا: سعر حقيقي + شارت 24 ساعة
+function gramHtml() {
+  var q = S.gram; if (!q || !q.pts || q.pts.length < 2) return '<div id="gramcard"></div>';
+  var p = q.pts, mn = Math.min.apply(null, p), mx = Math.max.apply(null, p), W = 220, H = 44, up = q.chg >= 0, col = up ? '#22c55e' : '#ef4444';
+  var xy = p.map(function (v, i) { return [(i / (p.length - 1) * W).toFixed(1), (H - 3 - (mx === mn ? 0.5 : (v - mn) / (mx - mn)) * (H - 6)).toFixed(1)]; });
+  var line = xy.map(function (a, i) { return (i ? 'L' : 'M') + a[0] + ' ' + a[1]; }).join(' ');
+  return '<div id="gramcard" class="gramc" style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 10px;border-radius:16px;background:linear-gradient(135deg,#3a4663,#586381)">' +
+    '<span style="display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:12px;background:#2f9bff;font-size:20px">' + GEM + '</span>' +
+    '<div style="min-width:0"><b style="font-size:17px;color:#fff">GRAM</b><div style="font-size:12px;opacity:.75;color:#fff">24H</div></div>' +
+    '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" style="flex:1;height:44px;min-width:60px"><defs><linearGradient id="gg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + col + '" stop-opacity=".45"/><stop offset="1" stop-color="' + col + '" stop-opacity="0"/></linearGradient></defs><path d="' + line + ' L' + W + ' ' + H + ' L0 ' + H + ' Z" fill="url(#gg)"/><path d="' + line + '" fill="none" stroke="' + col + '" stroke-width="1.6" stroke-linejoin="round"/></svg>' +
+    '<div style="text-align:right"><b style="font-size:17px;color:#fff">$' + nf(q.price, q.price < 10 ? 4 : 2) + '</b><div style="font-size:13px;font-weight:700;color:' + col + '">' + (up ? '▲ ' : '▼ ') + nf(Math.abs(q.chg), 2) + '%</div></div></div>';
+}
+function gramLoad() {
+  if (S.gramT && Date.now() - S.gramT < 60000) return; S.gramT = Date.now();
+  var done = function (pts) { if (!pts || pts.length < 2) return; var price = pts[pts.length - 1]; S.gram = { pts: pts, price: price, chg: (price / pts[0] - 1) * 100 }; Gifts.tonUsd = price || Gifts.tonUsd; var el = $('#gramcard'); if (el) el.outerHTML = gramHtml(); };
+  fetch('https://api.binance.com/api/v3/klines?symbol=TONUSDT&interval=30m&limit=48').then(function (r) { return r.json(); }).then(function (k) { if (!Array.isArray(k) || k.length < 2) throw 0; done(k.map(function (x) { return +x[4]; })); })
+    .catch(function () { return fetch('https://api.coingecko.com/api/v3/coins/the-open-network/market_chart?vs_currency=usd&days=1').then(function (r) { return r.json(); }).then(function (j) { done((j.prices || []).map(function (x) { return x[1]; })); }); }).catch(function () {});
+}
 function paintGifts() {
-  var g = S.g;
+  var g = S.g; gramLoad();
   var tabs = [['all', ICON.gifts, t('all_gifts')], ['hot', ICON.fire, t('hot')], ['fav', ICON.heartS, t('favorites')], ['gain', ICON.up, t('gainers')], ['loss', ICON.down, t('losers')], ['deals', ICON.tagI, t('deals')], ['top', ICON.pulse, t('top_sales')]];
   var L = S.cache.gifts, sumHtml;
   if (Gifts.hasSupply) {
@@ -875,7 +893,7 @@ function paintGifts() {
     : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + t('live') + ' · ' + esc(Gifts.source) + (Gifts.mk ? ' · Gift Satellite (' + Gifts.mk.hit + ')' : '') + (Gifts.rateSrc ? ' · $ ' + esc(Gifts.rateSrc) : '') + '</div>';
   var special = g.tab === 'deals' || g.tab === 'top';
   $('#view').innerHTML =
-    badge +
+    badge + gramHtml() +
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
     '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
