@@ -868,9 +868,10 @@ function gramHtml() {
 }
 function gramLoad() {
   if (S.gramT && Date.now() - S.gramT < 60000) return; S.gramT = Date.now();
-  var done = function (pts) { if (!pts || pts.length < 2) return; var price = pts[pts.length - 1]; S.gram = { pts: pts, price: price, chg: (price / pts[0] - 1) * 100 }; Gifts.tonUsd = price || Gifts.tonUsd; var el = $('#gramcard'); if (el) el.outerHTML = gramHtml(); };
-  fetch('https://api.binance.com/api/v3/klines?symbol=TONUSDT&interval=30m&limit=48').then(function (r) { return r.json(); }).then(function (k) { if (!Array.isArray(k) || k.length < 2) throw 0; done(k.map(function (x) { return +x[4]; })); })
-    .catch(function () { return fetch('https://api.coingecko.com/api/v3/coins/the-open-network/market_chart?vs_currency=usd&days=1').then(function (r) { return r.json(); }).then(function (j) { done((j.prices || []).map(function (x) { return x[1]; })); }); }).catch(function () {});
+  // المصدر: CoinGecko (GRAM = TON سابقًا). زوج TONUSDT القديم في Binance سعره متأخر فمش بنستخدمه
+  var done = function (pts) { if (!pts || pts.length < 2) throw 0; var price = pts[pts.length - 1]; S.gram = { pts: pts, price: price, chg: (price / pts[0] - 1) * 100 }; var el = $('#gramcard'); if (el) el.outerHTML = gramHtml(); };
+  fetch('https://api.coingecko.com/api/v3/coins/the-open-network/market_chart?vs_currency=usd&days=1').then(function (r) { return r.json(); }).then(function (j) { done((j.prices || []).map(function (x) { return x[1]; })); })
+    .catch(function () { return fetch('https://api.binance.com/api/v3/klines?symbol=GRAMUSDT&interval=30m&limit=48').then(function (r) { return r.json(); }).then(function (k) { if (!Array.isArray(k)) throw 0; done(k.map(function (x) { return +x[4]; })); }); }).catch(function () {});
 }
 function paintGifts() {
   var g = S.g; gramLoad();
