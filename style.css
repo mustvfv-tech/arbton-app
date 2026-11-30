@@ -292,3 +292,12 @@ body::before{opacity:.9}
 :root[data-theme=light] .seg button.on{background:rgba(0,0,0,.08)}
 .cell .gst.pf{width:calc(100% - 12px);height:auto;aspect-ratio:1;border-radius:16px;flex:none}
 .cell .gst.pf .gsi{padding:6%;box-sizing:border-box}
+.gmg{display:grid;grid-template-columns:1fr;gap:10px;margin-top:10px}
+.gmc{display:flex;gap:12px;align-items:center;padding:10px;border-radius:18px;background:rgba(40,40,46,.42);background:color-mix(in srgb,var(--card) 52%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.12)}
+.gmc .gst.pf{width:110px;height:110px;flex:none;aspect-ratio:1;border-radius:14px}
+.gmc .gmi{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.gmc .gmp{font-weight:800;font-size:17px}
+.gmc small{color:var(--muted)}
+.rcs{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.rc{font-size:11px;padding:2px 8px;border-radius:7px;background:rgba(255,200,0,.14);color:#ffc61a}
+.rc.hot{background:rgba(255,80,60,.18);color:#ff7a5c;font-weight:700;display:inline-block;width:fit-content}

@@ -185,6 +185,9 @@ function render() {
     if (v.type === 'sticker') return vSticker(tok);
     if (v.type === 'gsearch') return vGsearch(tok);
     if (v.type === 'arb') return vArb(tok);
+    if (v.type === 'gem') return vGem(tok);
+    if (v.type === 'stat') return vStat(tok);
+    if (v.type === 'apr') return vApr(tok);
     if (v.type === 'models') return vModels(tok);
     if (v.type === 'portfolio') return vPortfolio(tok);
   }
@@ -195,7 +198,7 @@ function render() {
 
 function alertDesc(x) {
   if (x.k === 'coin') return esc(x.n + ' (' + x.s + ')') + ' ' + (x.op === '<=' ? '≤' : '≥') + ' $' + fmtPrice(x.p);
-  var nm = esc(x.c + (x.m ? ' · ' + x.m : ''));
+  var nm = esc(x.c + (x.m ? ' · ' + x.m : '') + (x.b ? ' · ' + x.b : ''));
   if (x.t === 'drop') return nm + ' ⬇ ' + x.p + '% / 24h';
   if (x.t === 'rise') return nm + ' ⬆ ' + x.p + '% / 24h';
   if (x.t === 'deal') return nm + ' 🏷 ' + x.p + '% ' + t('a_deal').replace(/^%\s*/, '');
@@ -820,7 +823,7 @@ function gsShare() {
     var rows = r.rows.filter(function (x) {
       return (!M.length || M.indexOf(String(x[4]).toLowerCase()) >= 0) && (!B.length || B.indexOf(String(x[5]).toLowerCase()) >= 0) && (!Y.length || Y.indexOf(String(x[6]).toLowerCase()) >= 0) && (!N || String(x[3]) === N);
     });
-    var cur = $('#gsshare'); if (cur) cur.innerHTML = shareHtml(rows, s) + '<div class="note">' + esc(salesNote({ all: rows.length, since: rows.length ? rows[rows.length - 1][0] : null })) + '</div>';
+    var cur = $('#gsshare'); if (cur) cur.innerHTML = shareHtml(rows, s, r.rows) + '<div class="note">' + esc(salesNote({ all: rows.length, since: rows.length ? rows[rows.length - 1][0] : null })) + '</div>';
   }).catch(function () {});
 }
 function paintGsRes() {
@@ -906,7 +909,7 @@ function paintGifts() {
   var special = g.tab === 'deals' || g.tab === 'top';
   $('#view').innerHTML =
     badge + gramHtml() +
-    '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
+    '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">💎 ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
     '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
     '<button class="ib ' + (g.map ? 'act' : '') + '" data-act="gmap">' + (g.map ? ICON.list : ICON.grid) + '</button></div>' + sumHtml + '<div id="mstat"></div>') + '<div id="glist"></div>';
@@ -914,6 +917,133 @@ function paintGifts() {
   paintGiftList();
 }
 
+/* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
+var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 };
+function gmNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function gmNumPat(n) {
+  var s = String(n == null ? '' : n).replace(/\D/g, ''); if (s.length < 2) return null;
+  if (/^(\d)\1+$/.test(s)) return 'same';
+  if (s.length === 4 && /^(\d)\1(\d)\2$/.test(s)) return 'aabb';
+  if (s.length === 4 && (/^(\d)\1\1\d$/.test(s) || /^\d(\d)\1\1$/.test(s))) return 'aaab';
+  if (s.length >= 3) { var up = 1, dn = 1; for (var i = 1; i < s.length; i++) { if (+s[i] !== +s[i - 1] + 1) up = 0; if (+s[i] !== +s[i - 1] - 1) dn = 0; } if (up || dn) return 'seq'; }
+  if (s.length >= 4 && s === s.split('').reverse().join('')) return 'pal';
+  return null;
+}
+function gmMedian(a) { a = a.filter(function (x) { return x > 0; }).sort(function (x, y) { return x - y; }); if (!a.length) return 0; var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
+var GM = { items: [], busy: false, f: 'all', done: 0, total: 0 };
+function gmColors() { return S.cache.mcol ? Promise.resolve(S.cache.mcol) : Gifts.json('mcolor.json').then(function (j) { return S.cache.mcol = j || { b: {}, m: {} }; }).catch(function () { return { b: {}, m: {} }; }); }
+function gmScanCol(g) {
+  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; b.number = ''; return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); };
+  return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
+    var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
+    ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 1 }[m.tier] != null ? { L: 0.5, E: 1 }[m.tier] : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
+    var rareNames = ms.filter(function (m) { return rar[m.name] != null && rar[m.name] <= 1.5; }).map(function (m) { return m.name; }).slice(0, 10);
+    // مرجع البلاك: وسيط آخر مبيعات الموديل على باجراوند أسود (وإلا وسيط كل مبيعات البلاك في المجموعة)
+    var isBlack = function (b) { return /^(black|onyx black)$/i.test(String(b || '')); }, bsm = {}, ball = [];
+    sales.forEach(function (x) { if (isBlack(x[5]) && x[1] > 0) { (bsm[x[4]] = bsm[x[4]] || []).push(x[1]); ball.push(x[1]); } });
+    var bref = function (m) { var a = (bsm[m] || []).slice(0, 5); return a.length >= 2 ? gmMedian(a) : (ball.length >= 3 ? gmMedian(ball.slice(0, 15)) : 0); };
+    var jobs = [q({ models: [], backdrops: [] })]; if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] })); jobs.push(q({ models: [], backdrops: ['Black', 'Onyx Black'] }));
+    return Promise.all(jobs).then(function (L) {
+      var seen = {}, out = [], cf = g.floor || 0;
+      L.forEach(function (d) { Object.keys(d).forEach(function (mk) { (d[mk] || []).forEach(function (x) {
+        var price = +x[5]; if (!(price > 0) || seen[x[0]]) return; seen[x[0]] = 1;
+        var model = x[2], bd = x[3], num = String(x[0] || '').split('-').pop(), R = [], ref = 0, disc = 0, m0 = mf[model], rp = rar[model];
+        if (m0 > 0 && price < m0 * 0.99) { R.push('under'); ref = m0; }
+        if (rp != null && rp <= 1.5 && ((m0 > 0 && price < m0) || (cf > 0 && price <= cf * 1.05))) R.push('rare');
+        var np = gmNumPat(num); if (np) R.push('num');
+        var fm = mcol.m && mcol.m[gmNorm(g.name)] && mcol.m[gmNorm(g.name)][model], fb = mcol.b && mcol.b[String(bd || '').toLowerCase()];
+        if (fm && fb && fm === fb && !GM_FAM_SKIP[fm]) R.push('color');
+        if (isBlack(bd)) { var br = bref(model); if (br > 0 && price < br * 0.9) { R.push('black'); if (!ref || br > ref) ref = br; } }
+        if (!R.length) return;
+        if (ref > 0) disc = (ref - price) / ref * 100;
+        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, R: R, np: np, disc: disc, ref: ref, fam: fm });
+      }); }); });
+      return out;
+    });
+  });
+}
+function gmRun(names) {
+  if (GM.busy) return; GM.busy = true; GM.items = []; GM.done = 0; GM.total = names.length; paintGem();
+  var i = 0, next = function () {
+    if (i >= names.length) return Promise.resolve();
+    var g = giftByName(names[i++]); if (!g) { GM.done++; return next(); }
+    return gmScanCol(g).then(function (o) { GM.items = GM.items.concat(o); }).catch(function () {}).then(function () { GM.done++; if (S.view && S.view.type === 'gem') paintGem(); return next(); });
+  };
+  Promise.all([next(), next()]).then(function () { GM.busy = false; if (S.view && S.view.type === 'gem') paintGem(); });
+}
+function vGem(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { loadExtra().catch(function () {}).then(function () { if (tok === S.tok) paintGem(); }); }); }
+function paintGem() {
+  var gs = (S.cache.gifts || []).slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), keep = ($('#gm_c') || {}).value;
+  var fl = [['all', 'f_all'], ['under', 'r_under'], ['rare', 'r_rare'], ['num', 'r_num'], ['color', 'r_color'], ['black', 'r_black']];
+  var L = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).sort(function (a, b) { return b.R.length - a.R.length || b.disc - a.disc || a.price - b.price; }).slice(0, 80);
+  var RT = { under: 'r_under', rare: 'r_rare', num: 'r_num', color: 'r_color', black: 'r_black' };
+  var cards = L.map(function (x) {
+    var chips = x.R.map(function (k) { return '<span class="rc">' + t(RT[k]) + '</span>'; }).join('');
+    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
+      '<div class="gmp">' + GEM + nf(x.price, 2) + (x.disc > 0 ? ' <span class="pill up">-' + nf(x.disc, 1) + '%</span>' : '') + '</div><small>' + mkTag(x.mk, mkName(x.mk)) + (x.ref > 0 ? ' · ' + t('gm_ref') + ' ' + nf(x.ref, 2) : '') + '</small>' + (x.R.length >= 2 ? '<div class="rc hot">🔥🔥 ' + t('gm_strong') + '</div>' : '') + '<div class="rcs">' + chips + '</div></div></div>';
+  }).join('');
+  $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">💎 ' + t('gm_title') + '</div></div><div class="note">' + t('gm_note') + '</div>' +
+    '<div class="card" style="padding:12px"><select id="gm_c" style="width:100%">' + gs.map(function (g) { return '<option' + (keep === g.name ? ' selected' : '') + '>' + esc(g.name) + '</option>'; }).join('') + '</select>' +
+    '<div class="pacts" style="margin-top:8px"><button class="chip on" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>🔎 ' + t('gm_scan') + '</button><button class="chip" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>📊 ' + t('gm_top') + '</button></div>' +
+    (GM.busy ? '<small style="color:var(--muted)">' + t('gm_scanning') + ' ' + GM.done + '/' + GM.total + '</small>' : '') + '</div>' +
+    '<div class="chips">' + fl.map(function (c) { return '<button class="chip2 ' + (GM.f === c[0] ? 'on' : '') + '" data-act="gmf" data-v="' + c[0] + '">' + t(c[1]) + '</button>'; }).join('') + '</div>' +
+    (L.length ? '<div class="gmg">' + cards + '</div>' : (GM.busy ? '' : '<div class="empty">' + t('gm_none') + '</div>'));
+  applyBd(); bdColors().then(applyBd);
+}
+/* ---- تقييم هدية برابطها ---- */
+var AP = { busy: false, res: null, err: '' };
+function vApr(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { if (tok === S.tok) paintApr(); }); }
+function paintApr() {
+  var r = AP.res, body = '';
+  if (AP.busy) body = '<div class="empty">' + t('loading') + '</div>'; else if (AP.err) body = '<div class="empty">' + esc(AP.err) + '</div>';
+  else if (r) {
+    var rows = [[t('pw_floor'), r.cf], [t('pw_model'), r.mf], [t('pw_combo'), r.cmb], [t('ap_lastsales') + ' (' + t('pw_combo') + ')', r.cs, r.csn], [t('ap_lastsales') + ' (' + t('pw_model') + ')', r.ms, r.msn]];
+    body = '<div class="card" style="padding:14px;text-align:center">' + gsTile(r.g.name, r.model, r.bd, 'pf') + '<div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
+      '<div style="margin-top:10px;font-size:13px;color:var(--muted)">' + t('ap_est') + '</div><div style="font-size:26px;font-weight:800;color:var(--accent)">' + (r.est ? GEM + nf(r.est, 2) : '—') + '</div><small style="color:var(--muted)">' + t(r.basis) + '</small></div>' +
+      '<div class="card" style="padding:8px 12px">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + (x[2] ? ' <small>(' + x[2] + ')</small>' : '') + '</span><b>' + (x[1] > 0 ? gv(x[1]) : '—') + '</b></div>'; }).join('') + '</div>' +
+      (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
+      '<div class="pacts"><button class="chip on" data-act="aprpf">➕ ' + t('ap_addpf') + '</button></div>';
+  }
+  $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">🧮 ' + t('ap_title') + '</div></div><div class="note">' + t('ap_note') + '</div>' +
+    '<div class="card" style="padding:12px"><textarea id="ap_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button class="chip" data-act="pwpaste" data-v="ap_link">📋 ' + t('pw_paste') + '</button><button class="chip on" data-act="aprgo">🧮 ' + t('ap_go') + '</button></div></div>' + body;
+  applyBd(); bdColors().then(applyBd);
+}
+function aprRun(slug) {
+  AP.busy = true; AP.err = ''; AP.res = null; paintApr();
+  workerPost('/api/giftinfo', { slug: slug }).then(function (gi) {
+    if (!gi || !gi.ok || !gi.collection) throw new Error(t('ap_bad'));
+    var g = giftByName(gi.collection); if (!g) throw new Error(t('ap_bad'));
+    var model = gi.model || '', bd = gi.backdrop || '', sym = gi.symbol || '', num = String(slug).split('-').pop();
+    return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? workerPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null)]).then(function (z) {
+      var mfv = 0; (z[0] || []).forEach(function (m) { if (m.name === model && m.floor > 0) mfv = m.floor; });
+      var sr = (z[1] && z[1].rows) || [], cs = sr.filter(function (x) { return x[4] === model && String(x[5]).toLowerCase() === bd.toLowerCase() && x[1] > 0; }).slice(0, 5), ms = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 8);
+      var list = [], cmb = 0; if (z[2] && z[2].ok && z[2].data) Object.keys(z[2].data).forEach(function (mk) { (z[2].data[mk] || []).forEach(function (x) { if (+x[5] > 0) { list.push({ mk: mk, slug: x[0], price: +x[5] }); if (!cmb || +x[5] < cmb) cmb = +x[5]; } }); });
+      list.sort(function (a, b) { return a.price - b.price; });
+      var csv = cs.length >= 3 ? gmMedian(cs.map(function (x) { return x[1]; })) : 0, msv = ms.length >= 3 ? gmMedian(ms.map(function (x) { return x[1]; })) : 0;
+      var est = 0, basis = '';
+      if (csv > 0) { est = csv; basis = 'ap_b_cs'; } else if (cmb > 0) { est = cmb; basis = 'ap_b_cmb'; } else if (msv > 0) { est = msv; basis = 'ap_b_ms'; } else if (mfv > 0) { est = mfv; basis = 'ap_b_mf'; } else if (g.floor > 0) { est = g.floor; basis = 'ap_b_cf'; }
+      AP.res = { g: g, slug: slug, num: num, model: model, bd: bd, sym: sym, cf: g.floor, mf: mfv, cmb: cmb, cs: csv, csn: cs.length, ms: msv, msn: ms.length, est: est, basis: basis, list: list.slice(0, 6) };
+    });
+  }).catch(function (e) { AP.err = String(e && e.message || t('ap_bad')); }).then(function () { AP.busy = false; if (S.view && S.view.type === 'apr') paintApr(); });
+}
+/* ---- حالة البيانات ---- */
+var STAT_FILES = [['floors.json', 'st_floors', 'updated'], ['see.json', 'st_see', 'u'], ['top.json', 'st_top', 'u'], ['opps.json', 'st_opps', 'u'], ['mcolor.json', 'st_colors', 'u'], ['stickers.json', 'st_stk', 'u'], ['stocks.json', 'st_stocks', 'u'], ['news.json', 'st_news', 'd']];
+function vStat(tok) {
+  $('#view').innerHTML = loadingBox();
+  var t0 = Date.now();
+  Promise.all(STAT_FILES.map(function (f) { return Gifts.json(f[0]).then(function (j) { var ts = null; if (j) { if (f[2] === 'd') ts = (j.items || []).reduce(function (m, x) { return Math.max(m, +x.d || 0); }, 0) / 1000; else ts = +j[f[2]] || null; } return ts; }).catch(function () { return null; }); }).concat([workerPost('/api/ping', {}).then(function (r) { return r && r.ok ? Date.now() - t0 : -1; }).catch(function () { return -1; })])).then(function (r) {
+    if (tok !== S.tok) return;
+    var now = Date.now() / 1000, ping = r[r.length - 1];
+    var dot = function (age, lim) { return age == null ? '🔴' : age < lim ? '🟢' : age < lim * 4 ? '🟡' : '🔴'; };
+    var lim = { floors: 3600 * 3, see: 3600 * 12, top: 3600 * 3, opps: 3600 * 3, colors: 86400 * 2, stk: 3600 * 6, stocks: 3600 * 24, news: 3600 * 6 };
+    var keys = ['floors', 'see', 'top', 'opps', 'colors', 'stk', 'stocks', 'news'];
+    var ago = function (age) { return age == null ? t('st_none') : age < 3600 ? Math.round(age / 60) + ' ' + t('u_min') : age < 86400 ? nf(age / 3600, 1) + ' ' + t('u_hr') : nf(age / 86400, 1) + ' ' + t('u_day'); };
+    $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">📊 ' + t('st_title') + '</div></div><div class="note">' + t('st_note') + '</div>' +
+      '<div class="card" style="padding:6px 12px">' + STAT_FILES.map(function (f, i) { var age = r[i] ? now - r[i] : null; return '<div class="kv"><span>' + dot(age, lim[keys[i]]) + ' ' + t(f[1]) + '</span><b>' + ago(age) + '</b></div>'; }).join('') +
+      '<div class="kv"><span>' + (ping >= 0 ? '🟢' : '🔴') + ' ' + t('st_worker') + '</span><b>' + (ping >= 0 ? ping + ' ms' : t('st_down')) + '</b></div></div>' +
+      '<div class="note">' + t('st_kv') + '</div>';
+  });
+}
 /* ---------- بيانات الملخصات (top.json / opps.json) ---------- */
 function loadExtra() {
   var c = S.cache;
@@ -1201,9 +1331,11 @@ function paintModels(g) {
 }
 /* ---------- شارت الهدية الحي: مبيعات فعلية / فلور (لكل سوق) + تابات المبيعات والفوليوم ---------- */
 function salesNote(r) { return t('sales_note').replace('{n}', r.all).replace('{d}', r.since ? fmtDate(r.since) : '—'); }
-function shareHtml(rows, st) {
+function shareHtml(rows, st, allRows) {
   var per = st.shp || 'all', now = Math.floor(Date.now() / 1000), W = { d1: 86400, d7: 604800, d30: 2592000 };
   var r = per === 'all' ? rows : rows.filter(function (x) { return x[0] >= now - W[per]; });
+  var old0 = (allRows || rows).reduce(function (m, x) { return x[0] < m ? x[0] : m; }, now), span = Math.max(3600, per === 'all' ? now - old0 : Math.min(W[per], now - old0));
+  var every = function (c) { var s = span / c; return s < 3600 ? Math.max(1, Math.round(s / 60)) + ' ' + t('u_min') : s < 86400 ? nf(s / 3600, 1) + ' ' + t('u_hr') : nf(s / 86400, 1) + ' ' + t('u_day'); };
   var by = {}, n = 0, vol = 0;
   r.forEach(function (x) { if (!(x[1] > 0)) return; var m = String(x[2] || '?').toLowerCase(); m = m === 'telegram' ? 'tg' : m; var b = by[m] || (by[m] = { n: 0, v: 0 }); b.n++; b.v += x[1]; n++; vol += x[1]; });
   var pills = [['d1', '24H'], ['d7', '7D'], ['d30', '30D'], ['all', t('w_all')]].map(function (p) { return '<button class="' + (per === p[0] ? 'on' : '') + '" data-act="shp" data-v="' + p[0] + '" style="flex:1">' + p[1] + '</button>'; }).join('');
@@ -1211,7 +1343,7 @@ function shareHtml(rows, st) {
   var body = !n ? '<div class="empty" style="padding:14px">' + t('no_sales') + '</div>' : keys.map(function (k, i) {
     var pn = by[k].n / n * 100, pv = by[k].v / vol * 100;
     return '<div class="vb"><div class="vbh"><span>' + (i === 0 ? '🔥 ' : '') + esc(mktName(k)) + '</span><b>' + nf(pn, 1) + '%</b><span>' + by[k].n + ' ' + t('sales_count') + '</span></div><div class="vbar"><i style="width:' + Math.max(3, pn).toFixed(0) + '%"></i></div>' +
-      '<div class="vbh" style="margin-top:4px;font-size:12px;color:var(--muted)"><span>' + t('sh_by_vol') + '</span><b style="color:var(--text)">' + nf(pv, 1) + '%</b><span>' + gvBig(by[k].v) + '</span></div></div>';
+      '<div class="vbh" style="margin-top:4px;font-size:12px;color:var(--muted)"><span>' + t('sh_by_vol') + '</span><b style="color:var(--text)">' + nf(pv, 1) + '%</b><span>' + gvBig(by[k].v) + '</span></div><div class="vbh" style="margin-top:2px;font-size:12px;color:var(--muted)"><span>⏱ ' + t('sh_every') + '</span><b style="color:var(--text)">' + every(by[k].n) + '</b></div></div>';
   }).join('');
   return '<div class="card" style="padding:12px"><div class="vt">' + t('sh_title') + '</div><div class="seg" style="display:flex;gap:6px;margin:8px 0">' + pills + '</div>' + body +
     (n && n < 20 ? '<small style="color:var(--muted)">' + t('sh_few').replace('{n}', n) + '</small>' : '') + '</div>';
@@ -1222,7 +1354,7 @@ function renderSalesTab(g, model) {
       if (!alive()) return;
       if (!r.rows.length) { box.innerHTML = '<div class="empty">' + t('no_sales') + '</div>'; return; }
       var n = st.sn || 40;
-      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div>' + (st.market === 'all' ? shareHtml(r.rows, st) : '') + '<div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
+      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div>' + (st.market === 'all' ? shareHtml(r.rows, st, r.rows) : '') + '<div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
         r.rows.slice(0, n).map(function (x) {
           var mdl = x[4] || model || '';
           return '<div class="srow ss" data-act="nft" data-v="' + esc(x[7]) + '"><span class="sd">' + fmtDate(x[0]) + '</span><b>' + gv(x[1]) + '</b><span>' + esc(mktName(x[2] === 'telegram' ? 'tg' : x[2])) + '</span><span class="sg">' + gsTile(g.name, mdl, x[5], 'sm') + '<span class="sn">' + (x[3] != null ? '#' + x[3] : '') + (mdl ? '<br>' + esc(mdl) : '') + (x[5] ? '<br><small>' + esc(x[5]) + '</small>' : '') + '</span></span></div>';
@@ -1750,7 +1882,7 @@ function vSettings() {
     '<div class="promos">' +
     '<button class="promo" data-act="grp" style="background:linear-gradient(135deg,var(--card),#7c4a1b55)"><span class="si" style="background:#f97316">' + ICON.users + '</span><b>' + t('to_group') + '</b><small>' + t('to_group_sub') + '</small></button>' +
     '<button class="promo" data-act="chn" style="background:linear-gradient(135deg,var(--card),#1b3f7c55)"><span class="si" style="background:#3b82f6">' + ICON.mega + '</span><b>' + t('to_channel') + '</b><small>' + t('to_channel_sub') + '</small></button></div>' +
-    '<div style="text-align:center;margin-top:10px"><button class="chip" data-act="diag">' + t('diagnostics') + '</button></div>' +
+    '<div style="text-align:center;margin-top:10px"><button class="chip" data-act="diag">' + t('diagnostics') + '</button> <button class="chip" data-act="stat">📊 ' + t('st_title') + '</button></div>' +
     '<div class="attr">Data: <a href="https://see.tg" style="color:var(--accent)">see.tg</a><br>' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>' + t('prices_src') + ': Gift Satellite (@gift_satellite_app)<br>' + t('images_credit') + ': <a href="#" data-act="credit" style="color:var(--accent)">@GiftChanges</a> · wsrv.nl<br>Charts: TradingView Lightweight Charts™ · Crypto: CoinGecko, Binance · ' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
 }
 
@@ -1873,17 +2005,23 @@ var A = {
     S.altype = 'below';
     modal('<h3>' + t('alert_title') + ' · ' + esc(name) + '</h3>' +
       '<div class="frow"><select id="al_op">' + types.map(function (x) { return '<option value="' + x[0] + '">' + t(x[1]) + '</option>'; }).join('') + '</select></div>' +
+      (coin ? '' : '<div class="frow" id="al_mb"><select id="al_m"><option value="">' + t('al_anymodel') + '</option></select><select id="al_b"><option value="">' + t('al_anybd') + '</option></select></div>') +
       '<div class="frow"><label id="al_lbl">' + (coin ? t('alert_price_usd') : t('a_val_ton')) + '</label><input id="al_p" type="number" inputmode="decimal" min="0" step="any"></div>' +
       '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button><button class="btn" data-act="alertsave">' + t('alert_save') + '</button></div>');
+    if (!coin) {
+      var ag = giftByName(name), pm = c.alertModel || '';
+      if (ag) Gifts.models(ag.id).then(function (ms) { var el = $('#al_m'); if (!el) return; (ms || []).map(function (m) { return m.name; }).sort().forEach(function (n) { el.insertAdjacentHTML('beforeend', '<option' + (n === pm ? ' selected' : '') + '>' + esc(n) + '</option>'); }); }).catch(function () {});
+      bdColors().then(function () { var el = $('#al_b'); if (!el) return; Object.keys(BDN).sort().forEach(function (n) { el.insertAdjacentHTML('beforeend', '<option>' + esc(n) + '</option>'); }); });
+    }
     $('#al_op').addEventListener('change', function () {
-      var v = this.value; $('#al_lbl').textContent = coin ? t('alert_price_usd') : (v === 'drop' || v === 'rise' || v === 'deal') ? t('a_val_pct') : v === 'vol' ? t('a_val_n') : t('a_val_ton');
+      var v = this.value; var mb = $('#al_mb'); if (mb) mb.style.display = (v === 'below' || v === 'above') ? '' : 'none'; $('#al_lbl').textContent = coin ? t('alert_price_usd') : (v === 'drop' || v === 'rise' || v === 'deal') ? t('a_val_pct') : v === 'vol' ? t('a_val_n') : t('a_val_ton');
     });
   },
   alertsave: function () {
     var p = parseFloat($('#al_p').value), ty = $('#al_op').value;
     if (!(p > 0)) return;
     var body = S.cp.alertCoin ? { action: 'add', kind: 'coin', coinId: S.cp.alertCoin.id, name: S.cp.alertCoin.name, symbol: S.cp.alertCoin.symbol, price: p, op: ty === 'above' ? '>=' : '<=' }
-      : { action: 'add', gift: S.cp.alertName, price: p, op: ty === 'above' ? '>=' : '<=', type: ['drop', 'rise', 'deal', 'vol'].indexOf(ty) >= 0 ? ty : undefined };
+      : { action: 'add', gift: S.cp.alertName, price: p, op: ty === 'above' ? '>=' : '<=', type: ['drop', 'rise', 'deal', 'vol'].indexOf(ty) >= 0 ? ty : undefined, model: ($('#al_m') || {}).value || undefined, backdrop: ($('#al_b') || {}).value || undefined };
     workerPost('/api/alerts', body).then(function (r) { closeModal(); toast(r && r.ok ? t('alert_ok') : t('alert_fail')); });
   },
   // صفحة تنبيهاتي (من الملف الشخصي)
@@ -2119,6 +2257,20 @@ var A = {
     if (typeof d.addr === 'string' && d.addr) { WC().addr = d.addr; wcSave(); }
     S.pw = null; S.pf = null; paintPf(); toast(t('pf_bk_ok'));
   },
+  gems: function () { go({ type: 'gem' }); },
+  stat: function () { go({ type: 'stat' }); },
+  apr: function () { go({ type: 'apr' }); },
+  gmscan: function () { var c = ($('#gm_c') || {}).value; if (c) gmRun([c]); },
+  gmtop: function () {
+    var ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {}, L = (S.cache.gifts || []).map(function (g) { var r = cols[g.name]; return [g.name, r ? r.c1 || 0 : 0]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8).map(function (x) { return x[0]; });
+    if (L.length) gmRun(L);
+  },
+  gmf: function (v) { GM.f = v; paintGem(); },
+  aprgo: function () {
+    var el = $('#ap_link'), m = String(el ? el.value : '').match(/([A-Za-z0-9_]+-\d+)/); if (!m) { AP.err = t('ap_bad'); AP.res = null; paintApr(); return; }
+    aprRun(m[1]);
+  },
+  aprpf: function () { var r = AP.res; if (!r) return; var L = pwManual(); if (!L.some(function (x) { return x.s === r.slug; })) { L.push({ s: r.slug, c: r.g.name, m: r.model, b: r.bd, y: r.sym }); store.set('pwm', L); } toast(t('ap_added')); },
   pwreload: function () { pwLoad(true); pfRefresh(); },
   pftf: function (v) { (S.pf || (S.pf = { tf: '24H', cache: {} })).tf = v; paintPf(); },
   pfcur: function () { S.cur = S.cur === 'gem' ? 'usd' : 'gem'; store.set('cur', S.cur); paintPf(); },
