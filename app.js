@@ -918,7 +918,8 @@ function paintGifts() {
 }
 
 /* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
-var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 };
+var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 }, GM_COLOR_MIN = 80;
+function gmCScore(mh, bh) { if (!mh || !mh.length || !bh || !bh.length) return null; var d = Math.abs(mh[0] - bh[0]) % 360; if (d > 180) d = 360 - d; return Math.round(100 * (0.7 * Math.max(0, 1 - d / 45) + 0.3 * Math.min(1, mh[1] / 0.85))); }
 function gmNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function gmNumPat(n) {
   var s = String(n == null ? '' : n).replace(/\D/g, ''); if (s.length < 2) return null;
@@ -936,10 +937,10 @@ function gmScanCol(g) {
   var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; b.number = ''; return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); };
   return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
     var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
-    ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 1 }[m.tier] != null ? { L: 0.5, E: 1 }[m.tier] : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
-    var rareNames = ms.filter(function (m) { return rar[m.name] != null && rar[m.name] <= 1.5; }).map(function (m) { return m.name; }).slice(0, 10);
+    ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 0.5, U: 0.5 }[m.tier] != null ? 0.5 : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
+    var rareNames = ms.filter(function (m) { return rar[m.name] != null && rar[m.name] >= 0.1 && rar[m.name] <= 1; }).map(function (m) { return m.name; }).slice(0, 10);
     // مرجع البلاك: وسيط آخر مبيعات الموديل على باجراوند أسود (وإلا وسيط كل مبيعات البلاك في المجموعة)
-    var isBlack = function (b) { return /^(black|onyx black)$/i.test(String(b || '')); }, bsm = {}, ball = [];
+    var isBlack = function (b) { return /^black$/i.test(String(b || '').trim()); }, bsm = {}, ball = [];
     sales.forEach(function (x) { if (isBlack(x[5]) && x[1] > 0) { (bsm[x[4]] = bsm[x[4]] || []).push(x[1]); ball.push(x[1]); } });
     var bref = function (m) { var a = (bsm[m] || []).slice(0, 5); return a.length >= 2 ? gmMedian(a) : (ball.length >= 3 ? gmMedian(ball.slice(0, 15)) : 0); };
     var jobs = [q({ models: [], backdrops: [] })]; if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] })); jobs.push(q({ models: [], backdrops: ['Black', 'Onyx Black'] }));
@@ -949,14 +950,14 @@ function gmScanCol(g) {
         var price = +x[5]; if (!(price > 0) || seen[x[0]]) return; seen[x[0]] = 1;
         var model = x[2], bd = x[3], num = String(x[0] || '').split('-').pop(), R = [], ref = 0, disc = 0, m0 = mf[model], rp = rar[model];
         if (m0 > 0 && price < m0 * 0.99) { R.push('under'); ref = m0; }
-        if (rp != null && rp <= 1.5 && ((m0 > 0 && price < m0) || (cf > 0 && price <= cf * 1.05))) R.push('rare');
+        var isRare = rp != null && rp >= 0.1 && rp <= 1; if (isRare && ((m0 > 0 && price < m0) || (cf > 0 && price <= cf * 1.05))) R.push('rare');
         var np = gmNumPat(num); if (np) R.push('num');
-        var fm = mcol.m && mcol.m[gmNorm(g.name)] && mcol.m[gmNorm(g.name)][model], fb = mcol.b && mcol.b[String(bd || '').toLowerCase()];
-        if (fm && fb && fm === fb && !GM_FAM_SKIP[fm]) R.push('color');
-        if (isBlack(bd)) { var br = bref(model); if (br > 0 && price < br * 0.9) { R.push('black'); if (!ref || br > ref) ref = br; } }
+        var ck = gmNorm(g.name), bk2 = String(bd || '').toLowerCase(), fm = mcol.m && mcol.m[ck] && mcol.m[ck][model], fb = mcol.b && mcol.b[bk2], cs = null;
+        if (fm && fb && fm === fb && !GM_FAM_SKIP[fm]) { cs = gmCScore(mcol.mh && mcol.mh[ck] && mcol.mh[ck][model], mcol.bh && mcol.bh[bk2]); if (cs != null && cs >= GM_COLOR_MIN) R.push('color'); }
+        if (isBlack(bd)) { var br = bref(model), atF = cf > 0 && price <= cf * 1.005, goodP = cf > 0 && price <= cf * 1.10 && (isRare || np); if ((br > 0 && price < br * 0.9) || atF || goodP) { R.push('black'); if (br > 0 && (!ref || br > ref)) ref = br; } }
         if (!R.length) return;
         if (ref > 0) disc = (ref - price) / ref * 100;
-        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, R: R, np: np, disc: disc, ref: ref, fam: fm });
+        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, R: R, np: np, disc: disc, ref: ref, fam: fm, cs: cs });
       }); }); });
       return out;
     });
@@ -978,7 +979,7 @@ function paintGem() {
   var L = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).sort(function (a, b) { return b.R.length - a.R.length || b.disc - a.disc || a.price - b.price; }).slice(0, 80);
   var RT = { under: 'r_under', rare: 'r_rare', num: 'r_num', color: 'r_color', black: 'r_black' };
   var cards = L.map(function (x) {
-    var chips = x.R.map(function (k) { return '<span class="rc">' + t(RT[k]) + '</span>'; }).join('');
+    var chips = x.R.map(function (k) { return '<span class="rc">' + t(RT[k]) + (k === 'color' && x.cs != null ? ' ' + x.cs + '/100' : '') + '</span>'; }).join('');
     return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
       '<div class="gmp">' + GEM + nf(x.price, 2) + (x.disc > 0 ? ' <span class="pill up">-' + nf(x.disc, 1) + '%</span>' : '') + '</div><small>' + mkTag(x.mk, mkName(x.mk)) + (x.ref > 0 ? ' · ' + t('gm_ref') + ' ' + nf(x.ref, 2) : '') + '</small>' + (x.R.length >= 2 ? '<div class="rc hot">🔥🔥 ' + t('gm_strong') + '</div>' : '') + '<div class="rcs">' + chips + '</div></div></div>';
   }).join('');
@@ -1000,7 +1001,7 @@ function paintApr() {
     var rows = [[t('pw_floor'), r.cf], [t('pw_model'), r.mf], [t('pw_combo'), r.cmb], [t('ap_lastsales') + ' (' + t('pw_combo') + ')', r.cs, r.csn], [t('ap_lastsales') + ' (' + t('pw_model') + ')', r.ms, r.msn]];
     body = '<div class="card" style="padding:14px;text-align:center">' + gsTile(r.g.name, r.model, r.bd, 'pf') + '<div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
       '<div style="margin-top:10px;font-size:13px;color:var(--muted)">' + t('ap_est') + '</div><div style="font-size:26px;font-weight:800;color:var(--accent)">' + (r.est ? GEM + nf(r.est, 2) : '—') + '</div><small style="color:var(--muted)">' + t(r.basis) + '</small></div>' +
-      '<div class="card" style="padding:8px 12px">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + (x[2] ? ' <small>(' + x[2] + ')</small>' : '') + '</span><b>' + (x[1] > 0 ? gv(x[1]) : '—') + '</b></div>'; }).join('') + '</div>' +
+      (r.cscore != null ? '<div class="card" style="padding:8px 12px"><div class="kv"><span>🎨 ' + t('ap_color') + '</span><b class="' + (r.cscore >= GM_COLOR_MIN ? 'up-t' : '') + '">' + r.cscore + '/100</b></div></div>' : '') + '<div class="card" style="padding:8px 12px">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + (x[2] ? ' <small>(' + x[2] + ')</small>' : '') + '</span><b>' + (x[1] > 0 ? gv(x[1]) : '—') + '</b></div>'; }).join('') + '</div>' +
       (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
       '<div class="pacts"><button class="chip on" data-act="aprpf">➕ ' + t('ap_addpf') + '</button></div>';
   }
@@ -1014,7 +1015,8 @@ function aprRun(slug) {
     if (!gi || !gi.ok || !gi.collection) throw new Error(t('ap_bad'));
     var g = giftByName(gi.collection); if (!g) throw new Error(t('ap_bad'));
     var model = gi.model || '', bd = gi.backdrop || '', sym = gi.symbol || '', num = String(slug).split('-').pop();
-    return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? workerPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null)]).then(function (z) {
+    return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? workerPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null), gmColors()]).then(function (z) {
+      var mc = z[3] || {}, ck = gmNorm(g.name), bk2 = String(bd).toLowerCase(), fam = mc.m && mc.m[ck] && mc.m[ck][model], bfm = mc.b && mc.b[bk2], cscore = (fam && bfm && fam === bfm) ? gmCScore(mc.mh && mc.mh[ck] && mc.mh[ck][model], mc.bh && mc.bh[bk2]) : (fam && bfm ? 0 : null);
       var mfv = 0; (z[0] || []).forEach(function (m) { if (m.name === model && m.floor > 0) mfv = m.floor; });
       var sr = (z[1] && z[1].rows) || [], cs = sr.filter(function (x) { return x[4] === model && String(x[5]).toLowerCase() === bd.toLowerCase() && x[1] > 0; }).slice(0, 5), ms = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 8);
       var list = [], cmb = 0; if (z[2] && z[2].ok && z[2].data) Object.keys(z[2].data).forEach(function (mk) { (z[2].data[mk] || []).forEach(function (x) { if (+x[5] > 0) { list.push({ mk: mk, slug: x[0], price: +x[5] }); if (!cmb || +x[5] < cmb) cmb = +x[5]; } }); });
@@ -1022,7 +1024,7 @@ function aprRun(slug) {
       var csv = cs.length >= 3 ? gmMedian(cs.map(function (x) { return x[1]; })) : 0, msv = ms.length >= 3 ? gmMedian(ms.map(function (x) { return x[1]; })) : 0;
       var est = 0, basis = '';
       if (csv > 0) { est = csv; basis = 'ap_b_cs'; } else if (cmb > 0) { est = cmb; basis = 'ap_b_cmb'; } else if (msv > 0) { est = msv; basis = 'ap_b_ms'; } else if (mfv > 0) { est = mfv; basis = 'ap_b_mf'; } else if (g.floor > 0) { est = g.floor; basis = 'ap_b_cf'; }
-      AP.res = { g: g, slug: slug, num: num, model: model, bd: bd, sym: sym, cf: g.floor, mf: mfv, cmb: cmb, cs: csv, csn: cs.length, ms: msv, msn: ms.length, est: est, basis: basis, list: list.slice(0, 6) };
+      AP.res = { g: g, slug: slug, num: num, model: model, bd: bd, sym: sym, cf: g.floor, mf: mfv, cmb: cmb, cs: csv, csn: cs.length, ms: msv, msn: ms.length, est: est, basis: basis, list: list.slice(0, 6), cscore: cscore };
     });
   }).catch(function (e) { AP.err = String(e && e.message || t('ap_bad')); }).then(function () { AP.busy = false; if (S.view && S.view.type === 'apr') paintApr(); });
 }
