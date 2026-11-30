@@ -1486,14 +1486,34 @@ document.addEventListener('change', function (e) {
   if (v > 0) C[k] = v; else delete C[k];
   store.set('pfc', C); pfRefresh();
 });
+var PF_CF = { q: [], busy: 0, fl: {} };
+function pfCfKey(o) { return [o.g.name, o.model, o.bd].join('|').toLowerCase(); }
+function pfCfGet(o) {
+  var c = S.pfcf || (S.pfcf = store.get('pfcf', {})), k = pfCfKey(o), e = c[k];
+  if (e && Date.now() - e[0] < 900000) return e[1];
+  if (workerOn() && !PF_CF.fl[k]) { PF_CF.fl[k] = Date.now(); PF_CF.q.push({ k: k, o: o }); pfCfRun(); }
+  else if (PF_CF.fl[k] && PF_CF.fl[k] !== 1 && Date.now() - PF_CF.fl[k] > 120000 && !PF_CF.q.some(function (x) { return x.k === k; })) { PF_CF.fl[k] = null; }
+  return e ? e[1] : undefined;
+}
+function pfCfRun() {
+  if (PF_CF.busy >= 2 || !PF_CF.q.length) return;
+  var it = PF_CF.q.shift(); PF_CF.busy++;
+  workerPost('/api/gs', { kind: 'search', collection: it.o.g.name, models: [it.o.model], backdrops: [it.o.bd], symbols: [], number: '' }).then(function (r) {
+    var best = 0;
+    if (r && r.ok && r.data) Object.keys(r.data).forEach(function (m) { var l = r.data[m]; if (l && l.length && +l[0][5] > 0 && (!best || +l[0][5] < best)) best = +l[0][5]; });
+    if (r && r.ok) { var c = S.pfcf || (S.pfcf = {}); c[it.k] = [Date.now(), best]; store.set('pfcf', c); }
+  }).catch(function () {}).then(function () { PF_CF.busy--; if (PF_CF.q.length) pfCfRun(); else pfRefresh(); });
+  pfCfRun();
+}
 function pfEntries() {
   var out = [];
   ((S.pw && S.pw.items) || []).forEach(function (o) { out.push(o); });
   pwManualItems().forEach(function (o) { out.push(o); });
+  out.slice(0, 40).forEach(function (o) { if (o.k === 'g' && o.model && o.bd) { var v = pfCfGet(o); o.cfloor = v > 0 ? v : null; o.cdone = v !== undefined || !workerOn(); } });
   return out;
 }
 function pfValue(o) {
-  if (o.k === 'g') return o.mfloor || o.floor || 0;
+  if (o.k === 'g') return o.cfloor || o.mfloor || o.floor || 0;
   var s = o.s, f = s && s.floor; if (f == null) return 0; return s.cur === 'ETH' ? f * (ethUsd() / (Gifts.tonUsd || 1)) : f;
 }
 function pfSeries(tf) {
@@ -1548,6 +1568,7 @@ function paintPf() {
     '<div class="card" id="pfchart" style="padding:8px">' + (pts ? pfChartSvg(pts) : '<div class="empty" style="padding:70px 0">' + t('loading') + '</div>') + '</div>' +
     '<div class="seg" style="display:flex;gap:6px;margin:10px 0">' + pills + '</div>' + (P.tf === 'ALL' ? '<small style="color:var(--muted);display:block;margin:-4px 0 8px">' + t('pf_histnote') + '</small>' : '') +
     pwForms() + sum + pfAllocHtml(items) + pfBestWorst(items) + pwGrid(items) + pwFoot();
+  applyBd(); bdColors().then(applyBd);
   if (!pts && P.tf !== 'ALL') { var tf = P.tf, tk = S.tok; pfSeries(tf).then(function () { if (tk === S.tok && P.tf === tf) pfRefresh(); }).catch(function () { P.cache[tf] = { t: Date.now(), d: [] }; pfRefresh(); }); }
 }
 function pwNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
@@ -1616,8 +1637,8 @@ function pwGrid(allItems) {
     var pl = cost > 0 && v > 0 ? '<small class="' + (v >= cost ? 'up-t' : 'down-t') + '">' + (v >= cost ? '+' : '') + gv(v - cost) + ' (' + (v >= cost ? '+' : '') + nf((v - cost) / cost * 100, 1) + '%)</small>' : '';
     var buy = '<div style="display:flex;gap:4px;align-items:center;width:100%;padding:0 4px;box-sizing:border-box"><input class="pfc" type="number" inputmode="decimal" step="any" min="0" data-k="' + esc(key) + '" value="' + esc(cost) + '" placeholder="' + t('pf_buy') + '" style="flex:1;min-width:0;font-size:12px;padding:4px">' + (o.k === 'g' ? '<button class="ib" data-act="pfalert" data-v="' + esc(o.name) + '" style="flex:none">🔔</button>' : '') + '</div>';
     if (o.k === 'g') {
-      return '<div class="cell">' + x + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + (o.img ? '<img class="lg sq big" src="' + esc(o.img) + '" loading="lazy" style="object-fit:cover;border-radius:14px">' : gImg(o.g, o.model || null, 'lg sq big')) + '<b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + esc([o.model, o.bd].filter(Boolean).join(' · ')) + '</small>' +
-        '<span class="p">' + t('pw_floor') + ' ' + gv(o.floor || 0) + '</span><span class="p" style="color:var(--accent)">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span>' + pl + buy + '</div>';
+      return '<div class="cell">' + x + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + gsTile(o.g.name, o.model, o.bd, 'pf') + '<b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + esc([o.model, o.bd].filter(Boolean).join(' · ')) + '</small>' +
+        '<span class="p">' + t('pw_floor') + ' ' + gv(o.floor || 0) + '</span><span class="p">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span>' + (o.bd ? '<span class="p" style="color:var(--accent)">' + t('pw_combo') + ' ' + (o.cfloor ? gv(o.cfloor) : (o.cdone ? '—' : '…')) + '</span>' : '') + pl + buy + '</div>';
     }
     var s = o.s, f = s.floor;
     return '<div class="cell">' + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + '<img class="lg sq big" src="' + esc(o.img || '') + '" loading="lazy" style="object-fit:cover;border-radius:14px"><b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + t('sticker') + '</small><span class="p">' + t('pw_floor') + ' ' + stP(s, f) + '</span>' + pl + buy + '</div>';
