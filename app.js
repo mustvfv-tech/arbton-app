@@ -812,7 +812,7 @@ function gsLoadAttrs() {
 }
 function gsCard(x, mk) {
   var mb = typeof mk === 'string' && mk ? '<span class="gsmb">' + mkIc(mk) + '</span>' : '', ton = +x[5], usd = gsUsd(ton), n = String(x[0] || '').split('-').pop();
-  return '<div class="gsc"' + (x[7] ? '' : ' data-act="gsact" data-v="' + esc(x[0]) + '"') + '>' + mb + '<div class="gsn">' + (x[7] ? esc(x[2] || '') : '#' + esc(n)) + '</div>' + gsTile(x[1], x[2], x[3]) +
+  return '<div class="gsc" data-act="gsact" data-v="' + esc(x[0]) + '" data-mk="' + esc(typeof mk === 'string' ? mk : '') + '" data-link="' + esc(x[6] || '') + '" data-col="' + esc(x[1] || '') + '" data-model="' + esc(x[2] || '') + '" data-bdn="' + esc(x[3] || '') + '" data-price="' + esc(String(x[5])) + '">' + mb + '<div class="gsn">' + (x[7] ? esc(x[2] || '') : '#' + esc(n)) + '</div>' + gsTile(x[1], x[2], x[3]) +
     '<div class="gsp"><b>' + GEM + nf(ton, 2) + '</b><small>$' + (usd >= 100 ? nf(usd, 0) : nf(usd, 2)) + '</small><small>⭐ ' + nf(Math.round(usd / STAR_USD), 0) + '</small></div></div>';
 }
 function gsShare() {
@@ -826,6 +826,44 @@ function gsShare() {
     var cur = $('#gsshare'); if (cur) cur.innerHTML = shareHtml(rows, s, r.rows) + '<div class="note">' + esc(salesNote({ all: rows.length, since: rows.length ? rows[rows.length - 1][0] : null })) + '</div>';
   }).catch(function () {});
 }
+// بحث كل الهدايا: إعادة محاولة تلقائية + دمج بدون تكرار + عرض كل النتايج
+function gsMulti(list, fresh) {
+  var s = gsS(); if (fresh) { s.perCol = {}; s.bad = {}; s.exp = {}; s.order = s.cols.slice(); s.seen = {}; }
+  s.res = s.res || {}; s.busy = true; s.err = ''; var tok = s.runTok = (s.runTok || 0) + 1, q = list.slice(), done = 0, tot = list.length;
+  var delay = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  paintGsRes();
+  function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + done + ' / ' + tot + '</div>'; }
+  function merge(c, data) { Object.keys(data || {}).forEach(function (k) { (data[k] || []).forEach(function (x) { var key = c + '|' + k + '|' + x[0]; if (s.seen[key]) return; s.seen[key] = 1; (s.perCol[c] = s.perCol[c] || []).push({ x: x, k: k }); }); }); }
+  function fetchCol(c, attempt) {
+    return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
+      var okd = !!(r && r.ok && r.data), partial = okd && Object.keys(r.errs || {}).length > 0;
+      if (okd) merge(c, r.data);
+      if ((!okd || partial) && attempt < 3) return delay(600 * attempt).then(function () { return fetchCol(c, attempt + 1); });
+      if (!okd || partial) s.bad[c] = 1; else delete s.bad[c];
+    }).catch(function () { if (attempt < 3) return delay(600 * attempt).then(function () { return fetchCol(c, attempt + 1); }); s.bad[c] = 1; });
+  }
+  function w() { if (s.runTok !== tok) return Promise.resolve(); var c = q.shift(); if (!c) return Promise.resolve(); return fetchCol(c, 1).then(function () { done++; prog(); return w(); }); }
+  // المرحلة 2: أي هدية سوق فيها وصل لحد 20 نتيجة (الحد الأقصى للـ API) نفحصها نموذج نموذج عشان نجيب الباقي
+  function deep() {
+    if (s.runTok !== tok || !(s.bd.length || s.sym.length || s.num)) return Promise.resolve();
+    var capped = (s.order || []).filter(function (c) { var cnt = {}; (s.perCol[c] || []).forEach(function (it) { cnt[it.k] = (cnt[it.k] || 0) + 1; }); return Object.keys(cnt).some(function (k) { return cnt[k] >= 20; }); });
+    if (!capped.length) return Promise.resolve();
+    return Promise.all(capped.map(function (c) { var g = giftByName(c); return (g ? Gifts.models(g.id) : Promise.resolve([])).then(function (ms) { return { c: c, names: (ms || []).map(function (m) { return m.name; }).filter(Boolean) }; }).catch(function () { return { c: c, names: [] }; }); })).then(function (arr) {
+      var jobs = []; arr.forEach(function (x) { x.names.forEach(function (n) { jobs.push([x.c, n]); }); }); jobs = jobs.slice(0, 3000); var d2 = 0, t2 = jobs.length;
+      var dp = function () { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + t('gs_deep') + ' ' + d2 + ' / ' + t2 + ' · ' + capped.length + ' ' + t('gs_gifts_n') + '</div>'; };
+      var w2 = function () { if (s.runTok !== tok || GM_QMAX <= gmQuota()) return Promise.resolve(); var j = jobs.shift(); if (!j) return Promise.resolve(); gmQ(1);
+        return workerPost('/api/gs', { kind: 'search', collection: j[0], models: [j[1]], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { if (r && r.ok && r.data) merge(j[0], r.data); }).catch(function () {}).then(function () { d2++; if (d2 % 5 === 0) dp(); return w2(); }); };
+      dp(); return Promise.all([w2(), w2(), w2()]);
+    });
+  }
+  Promise.all([w(), w(), w()]).then(deep).then(function () {
+    if (s.runTok !== tok) return; s.busy = false;
+    s.multi = (s.order || []).map(function (c) { var it = (s.perCol[c] || []).slice(); it.sort(function (p, q2) { return p.x[5] - q2.x[5]; }); return { c: c, items: it }; });
+    s.multi.sort(function (p, q2) { return (q2.items.length ? 1 : 0) - (p.items.length ? 1 : 0); });
+    if (!s.multi.some(function (g) { return g.items.length; }) && Object.keys(s.bad).length === s.multi.length) { s.err = t('gs_err'); s.multi = null; }
+    paintGsRes();
+  });
+}
 function paintGsRes() {
   var s = gsS(), box = $('#gsres'); if (!box) return;
   if (s.busy) { box.innerHTML = loadingBox(); return; }
@@ -833,10 +871,12 @@ function paintGsRes() {
   var h = '';
   if (s.mode === 'list') {
     if (s.multi && s.multi.length) {
-      box.innerHTML = s.multi.map(function (g) {
-        var best = g.items[0];
-        return '<div class="gsmk gsmc"><span>' + esc(g.c) + '</span>' + (best ? '<b>' + GEM + nf(best.x[5], 2) + '</b>' : '') + '</div>' +
-          (best ? '<div class="gsr">' + g.items.map(function (it) { return gsCard(it.x, it.k); }).join('') + '</div>' : '<div class="note">' + t('gs_none') + '</div>');
+      var nb = Object.keys(s.bad || {}).length, tot = 0; s.multi.forEach(function (g) { tot += g.items.length; });
+      box.innerHTML = '<div class="note" style="text-align:center">' + tot + ' ' + t('gs_found') + '</div>' + (nb ? '<button class="btn ghost" data-act="gsretry" style="width:100%;margin:0 0 8px">🔁 ' + t('gs_retry') + ' (' + nb + ')</button>' : '') + s.multi.map(function (g) {
+        var best = g.items[0], ex = s.exp && s.exp[g.c], list = ex ? g.items : g.items.slice(0, 12), bad = s.bad && s.bad[g.c];
+        return '<div class="gsmk gsmc"><span>' + esc(g.c) + ' <small style="color:var(--muted)">' + g.items.length + '</small></span>' + (best ? '<b>' + GEM + nf(best.x[5], 2) + '</b>' : '') + '</div>' +
+          (best ? '<div class="gsr' + (ex ? ' wrap' : '') + '">' + list.map(function (it) { return gsCard(it.x, it.k); }).join('') + '</div>' + (g.items.length > 12 ? '<button class="chip" data-act="gsexp" data-v="' + esc(g.c) + '">' + (ex ? t('gs_less') : t('gs_showall') + ' (' + g.items.length + ')') + '</button>' : '') : '<div class="note">' + (bad ? '⚠ ' + t('gs_failed') : t('gs_none')) + '</div>') +
+          (best && bad ? '<div class="note">⚠ ' + t('gs_partial') + '</div>' : '');
       }).join(''); applyBd(); return;
     }
     if (!s.res) { box.innerHTML = '<div class="empty">' + t('gs_hint') + '</div>'; return; }
@@ -844,7 +884,7 @@ function paintGsRes() {
     ks.forEach(function (k) { var l = s.res[k]; if (l && l.length) floors += '<div class="gsfl"><small>' + mkTag(k, GS_MKN[k]) + '</small><b>' + GEM + nf(l[0][5], 2) + '</b></div>'; });
     if (!floors) { box.innerHTML = '<div class="empty">' + t('gs_none') + '</div>'; return; }
     h = '<div class="sum gsfls">' + floors + '</div>';
-    ks.forEach(function (k) { var l = s.res[k]; if (!l || !l.length) return; h += '<div class="gsmk"><span>' + mkTag(k, GS_MKN[k]) + '</span></div><div class="gsr">' + l.map(gsCard).join('') + '</div>'; });
+    ks.forEach(function (k) { var l = s.res[k]; if (!l || !l.length) return; h += '<div class="gsmk"><span>' + mkTag(k, GS_MKN[k]) + '</span></div><div class="gsr">' + l.map(function (x) { return gsCard(x, k); }).join('') + '</div>'; });
   } else {
     if (!s.rows.length) { box.innerHTML = '<div class="empty">' + (s.page ? t('gs_none') : t('gs_hint')) + '</div>'; return; }
     h = '<div id="gsshare"></div>' + s.rows.map(function (x) {
@@ -2108,7 +2148,8 @@ var A = {
     if (!coin) {
       var ag = giftByName(name), pm = c.alertModel || '';
       if (ag) Gifts.models(ag.id).then(function (ms) { var el = $('#al_m'); if (!el) return; (ms || []).map(function (m) { return m.name; }).sort().forEach(function (n) { el.insertAdjacentHTML('beforeend', '<option' + (n === pm ? ' selected' : '') + '>' + esc(n) + '</option>'); }); }).catch(function () {});
-      bdColors().then(function () { var el = $('#al_b'); if (!el) return; Object.keys(BDN).sort().forEach(function (n) { el.insertAdjacentHTML('beforeend', '<option>' + esc(n) + '</option>'); }); });
+      bdColors().then(function () { var el = $('#al_b'); if (!el) return; Object.keys(BDN).sort().forEach(function (n) { el.insertAdjacentHTML('beforeend', '<option' + (n === c.alertBd ? ' selected' : '') + '>' + esc(n) + '</option>'); }); });
+      if (c.alertP) { var pe = $('#al_p'); if (pe) pe.value = c.alertP; }
     }
     $('#al_op').addEventListener('change', function () {
       var v = this.value; var mb = $('#al_mb'); if (mb) mb.style.display = (v === 'below' || v === 'above') ? '' : 'none'; $('#al_lbl').textContent = coin ? t('alert_price_usd') : (v === 'drop' || v === 'rise' || v === 'deal') ? t('a_val_pct') : v === 'vol' ? t('a_val_n') : t('a_val_ton');
@@ -2262,33 +2303,17 @@ var A = {
     s.busy = true; s.err = ''; paintGsRes();
     if (s.cols.length === 1) {
       s.multi = null;
-      workerPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
+      var cnt = function (r) { var n = 0; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { n += (r.data[k] || []).length; }); return n; };
+      var one = function (att) { return workerPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { var part = r && r.ok && Object.keys(r.errs || {}).length; if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return one(att + 1); }).then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; }); return r; }); };
+      one(1).then(function (r) {
         s.busy = false; if (!r || !r.ok) { s.err = t('gs_err') + (r && r.error ? ' (' + r.error + ')' : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')'; s.res = null; } } paintGsRes();
       });
       return;
     }
-    var list = s.cols.slice(), order = s.cols.slice(), perCol = {}, tot = list.length, done = 0, acc = {}, tok = s.runTok = (s.runTok || 0) + 1, fails = 0;
-    function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + done + ' / ' + tot + '</div>'; }
-    function finish() {
-      s.busy = false; var any = false;
-      Object.keys(GS_MKN).forEach(function (k) { if (acc[k]) { acc[k].sort(function (x, y) { return x[5] - y[5]; }); acc[k] = acc[k].slice(0, 40); any = true; } });
-      if (!any) { s.err = t('gs_err'); s.res = null; s.multi = null; } else {
-        s.res = acc;
-        s.multi = order.map(function (c) { var it = perCol[c] || []; it.sort(function (p, q) { return p.x[5] - q.x[5]; }); return { c: c, items: it.slice(0, 6) }; });
-        s.multi.sort(function (p, q) { return (q.items.length ? 1 : 0) - (p.items.length ? 1 : 0); });
-      }
-      paintGsRes();
-    }
-    function worker() {
-      if (s.runTok !== tok) return Promise.resolve();
-      var c = list.shift(); if (!c) return Promise.resolve();
-      return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
-        done++; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { if (r.data[k] && r.data[k].length) { acc[k] = (acc[k] || []).concat(r.data[k]); r.data[k].forEach(function (x) { (perCol[c] = perCol[c] || []).push({ x: x, k: k }); }); } }); else fails++;
-        prog(); return worker();
-      });
-    }
-    prog(); Promise.all([worker(), worker(), worker(), worker()]).then(function () { if (s.runTok === tok) finish(); });
+    gsMulti(s.cols.slice(), true);
   },
+  gsretry: function () { var s = gsS(), l = Object.keys(s.bad || {}); if (l.length && !s.busy) gsMulti(l, false); },
+  gsexp: function (v) { var s = gsS(); s.exp = s.exp || {}; s.exp[v] = !s.exp[v]; paintGsRes(); },
   gsmore: function () { gsFetchSales(gsS().page); },
   gspick: function (v, el) {
     if (el.classList.contains('dis')) return;
@@ -2313,10 +2338,26 @@ var A = {
     paintGsearch();
   },
   gspdone: function () { closeModal(); paintGsearch(); },
-  gsact: function (v) {
-    if (!v) return;
-    modal('<h3>' + esc(v) + '</h3><div class="btns" style="flex-direction:column;gap:8px"><button class="btn" data-act="tkrow" data-v="' + esc(v) + '">🎯 ' + t('tk_title') + '</button><button class="btn ghost" data-act="gsopen" data-v="' + esc(v) + '">🎁 ' + t('open_gift') + '</button></div>');
+  gsact: function (v, el) {
+    if (!v) return; var d = (el && el.dataset) || {}, mk = d.mk || '', col = d.col || '', model = d.model || '', bd = d.bdn || '', price = +d.price || 0, num = String(v).split('-').pop(), link = d.link || '';
+    var hasNum = /^\d+$/.test(num) && String(v).indexOf('-') > 0, g = col && giftByName(col);
+    var MB = { portals: 'https://t.me/portals/market', mrkt: 'https://t.me/mrkt/app', tonnel: 'https://t.me/tonnel_network_bot/gift' };
+    var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link : MB[mk] || '', nft = hasNum ? 'https://t.me/nft/' + v : '';
+    S.gsAct = { v: v, col: col, model: model, bd: bd, price: price, murl: murl, nft: nft };
+    modal('<h3>' + esc(col ? col + (hasNum ? ' #' + num : '') : v) + '</h3>' +
+      '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">' + gsTile(col, model, bd, 'pf') + '<div><div>' + esc([model, bd].filter(Boolean).join(' · ')) + '</div><div style="font-weight:800;font-size:18px;margin-top:4px">' + GEM + nf(price, 2) + '</div><small style="color:var(--muted)">' + (mk ? mkTag(mk, GS_MKN[mk] || mk) : '') + '</small></div></div>' +
+      '<div class="btns" style="flex-direction:column;gap:8px">' +
+      (murl ? '<button class="btn" data-act="gsmkt">🛒 ' + t('gs_open_in') + ' ' + esc(GS_MKN[mk] || mk || '') + '</button>' : '') +
+      (nft ? '<button class="btn ghost" data-act="gsopen" data-v="' + esc(v) + '">🎁 ' + t('open_gift') + '</button>' : '') +
+      (hasNum ? '<button class="btn ghost" data-act="tkrow" data-v="' + esc(v) + '">🎯 ' + t('tk_title') + '</button>' : '') +
+      (g ? '<button class="btn ghost" data-act="gsremind">🔔 ' + t('gs_remind') + '</button>' : '') +
+      (nft ? '<button class="btn ghost" data-act="gscopy">📋 ' + t('gs_copy') + '</button>' : '') +
+      '<button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
+    applyBd(); bdColors().then(applyBd);
   },
+  gsmkt: function () { var a = S.gsAct; if (a && a.murl) { if (/^https:\/\/t\.me\//.test(a.murl)) openTg(a.murl); else openExt(a.murl); } },
+  gsremind: function () { var a = S.gsAct; if (!a) return; S.cp = S.cp || {}; S.cp.alertName = a.col; S.cp.alertCoin = null; S.cp.alertModel = a.model; S.cp.alertBd = a.bd; S.cp.alertP = a.price > 0 ? Math.floor(a.price * 0.95 * 100) / 100 : ''; A.palert(); },
+  gscopy: function () { var a = S.gsAct; if (!a || !a.nft) return; try { navigator.clipboard.writeText(a.nft).then(function () { toast(t('pf_copied')); }, function () { openTg(a.nft); }); } catch (e) { openTg(a.nft); } },
   tkrow: function (v) {
     workerPost('/api/track', { action: 'add', link: v }).then(function (r) { closeModal(); toast(r && r.ok ? '🎯 ✓' : t(r && r.error === 'limit' ? 'sub_limit' : r && r.error === 'dup' ? 'tk_dup' : 'tk_bad')); });
   },

@@ -312,3 +312,4 @@ select option{background:var(--card);color:var(--text)}
 .gmo{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:12px;cursor:pointer;color:var(--text)}
 .gmo:active,.gmo.on{background:var(--card2)}
 .gmo .lg{width:36px;height:36px}
+.gsr.wrap{flex-wrap:wrap;overflow:visible}
