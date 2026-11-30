@@ -931,33 +931,41 @@ function gmNumPat(n) {
   return null;
 }
 function gmMedian(a) { a = a.filter(function (x) { return x > 0; }).sort(function (x, y) { return x - y; }); if (!a.length) return 0; var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
-var GM = { items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0 };
+var GM = { items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0, seen: {}, pos: {}, tot: {}, round: {}, batch: 0, lim: 60, last: null };
 function gmColors() { return S.cache.mcol ? Promise.resolve(S.cache.mcol) : Gifts.json('mcolor.json').then(function (j) { return S.cache.mcol = j || { b: {}, m: {} }; }).catch(function () { return { b: {}, m: {} }; }); }
 function gmPool(fns, n, onDone) { var i = 0; function w() { if (i >= fns.length) return Promise.resolve(); var f = fns[i++]; return f().catch(function () { return {}; }).then(function (r) { if (onDone) onDone(); return r; }).then(function (r) { return w().then(function (rest) { return [r].concat(rest); }); }); } var ws = []; for (var k = 0; k < n; k++) ws.push(w()); return Promise.all(ws).then(function (z) { return [].concat.apply([], z); }); }
 function gmChunk(a, n) { var o = []; for (var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
-function gmScanCol(g, deep) {
-  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; b.number = ''; return function () { return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
+var GM_BATCH = 20;
+// أرقام الأنماط (متكررة/متسلسلة/متناظرة) نبحث عنها بالرقم مباشرة في كل الأسواق
+function gmPatNums() {
+  var o = {}, add = function (n) { n = String(n); if (n.length < 2 || n[0] === '0') return; if (gmNumPat(n)) o[n] = 1; }, d, L, a, b;
+  for (d = 1; d <= 9; d++) for (L = 2; L <= 6; L++) add(new Array(L + 1).join(d));
+  for (a = 1; a <= 9; a++) for (b = 0; b <= 9; b++) { add('' + a + a + b + b); add('' + a + a + a + b); add('' + a + b + b + b); add('' + a + b + b + a); }
+  var sq = '0123456789'; for (L = 3; L <= 6; L++) for (var s0 = 0; s0 + L <= 10; s0++) { var up = sq.substr(s0, L); add(up); add(up.split('').reverse().join('')); }
+  return Object.keys(o).sort(function (x, y) { return x.length - y.length || x - y; });
+}
+// from/cnt: شريحة النماذج اللي هتتفحص (فحص على مراحل). light: مجموعات أكبر لفحص أسرع (أعلى 8)
+function gmScanCol(g, from, cnt, light) {
+  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; return function () { return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
   return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
     var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
     ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 0.5, U: 0.5 }[m.tier] != null ? 0.5 : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
     var names = ms.map(function (m) { return m.name; }).filter(Boolean);
     var rareNames = names.filter(function (n) { return rar[n] != null && rar[n] >= 0.1 && rar[n] <= 1; }).slice(0, 10);
-    // مرجع البلاك: وسيط آخر مبيعات الموديل على باجراوند أسود (وإلا وسيط كل مبيعات البلاك في المجموعة)
     var isBlack = function (b) { return /^black$/i.test(String(b || '').trim()); }, bsm = {}, ball = [];
     sales.forEach(function (x) { if (isBlack(x[5]) && x[1] > 0) { (bsm[x[4]] = bsm[x[4]] || []).push(x[1]); ball.push(x[1]); } });
     var bref = function (m) { var a = (bsm[m] || []).slice(0, 5); return a.length >= 2 ? gmMedian(a) : (ball.length >= 3 ? gmMedian(ball.slice(0, 15)) : 0); };
-    // فحص كل النماذج: مجموعات صغيرة عشان كل سوق يرجع أرخص 20 فقط
-    var cap = deep ? 120 : 60, nm = names.slice(0, cap), jobs = [];
-    if (!nm.length) { jobs.push(q({ models: [], backdrops: [] })); }
-    gmChunk(nm, deep ? 2 : 5).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: [] })); });
-    gmChunk(nm, 5).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: ['Black'] })); });
-    jobs.push(q({ models: [], backdrops: ['Black'] }));
-    if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] }));
+    var nums = gmPatNums(), inNums = from >= names.length, slice = inNums ? [] : names.slice(from, from + cnt), nsl = inNums ? nums.slice(from - names.length, from - names.length + 60) : [], jobs = [];
+    if (!names.length && from === 0) jobs.push(q({ models: [], backdrops: [] }));
+    nsl.forEach(function (n) { jobs.push(q({ models: [], backdrops: [], number: n })); });
+    slice.forEach(function (n) { jobs.push(q({ models: [n], backdrops: [] })); });
+    gmChunk(slice, light ? 5 : 3).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: ['Black'] })); });
+    if (from === 0) { jobs.push(q({ models: [], backdrops: ['Black'] })); if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] })); }
     GM.jt += jobs.length;
-    return gmPool(jobs, 3, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
+    return gmPool(jobs, 4, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
       var seen = {}, out = [], cf = g.floor || 0;
       L.forEach(function (d) { Object.keys(d || {}).forEach(function (mk) { (d[mk] || []).forEach(function (x) {
-        var price = +x[5]; if (!(price > 0) || seen[x[0]]) return; seen[x[0]] = 1;
+        var price = +x[5]; if (!(price > 0) || seen[x[0]] || GM.seen[x[0]]) return; seen[x[0]] = 1;
         var model = x[2], bd = x[3], num = String(x[0] || '').split('-').pop(), R = [], ref = 0, m0 = mf[model], rp = rar[model];
         if (m0 > 0 && price < m0 - 0.0005) { R.push('under'); ref = m0; }
         var isRare = rp != null && rp >= 0.1 && rp <= 1; if (isRare && ((m0 > 0 && price <= m0 * 1.10) || (!(m0 > 0) && cf > 0 && price <= cf * 1.10))) { R.push('rare'); if (!ref && m0 > 0) ref = m0; }
@@ -967,40 +975,58 @@ function gmScanCol(g, deep) {
         if (isBlack(bd)) { var br = bref(model), lim = m0 > 0 ? m0 * 1.10 : (cf > 0 ? cf * 1.10 : 0); if ((br > 0 && price < br * 0.9) || (lim > 0 && price <= lim && (!(br > 0) || price <= br))) { R.push('black'); if (br > 0 && (!ref || br > ref)) ref = br; } }
         if (!R.length) return;
         if (!(ref > 0) && m0 > 0) ref = m0;
-        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, R: R, np: np, disc: ref > 0 ? (ref - price) / ref * 100 : 0, ref: ref, fam: fm, cs: cs });
+        GM.seen[x[0]] = 1;
+        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, R: R, np: np, disc: ref > 0 ? (ref - price) / ref * 100 : 0, ref: ref, fam: fm, cs: cs, b: GM.batch });
       }); }); });
-      return out;
+      return { out: out, total: names.length + nums.length, next: from + slice.length + nsl.length };
     });
   });
 }
 function gmProg() { var e = $('#gm_prog'); if (e) e.textContent = t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt; }
-function gmRun(names, deep) {
-  if (GM.busy) return; GM.busy = true; GM.items = []; GM.done = 0; GM.total = names.length; GM.jd = 0; GM.jt = 0; GM.at = 0; paintGem();
+// فحص مرحلة واحدة (أو كل المراحل لو all) لهدية واحدة — النتايج بتتراكم ومفيش تكرار
+function gmNext(name, all) {
+  if (GM.busy) return; var g = giftByName(name); if (!g) return;
+  GM.busy = true; GM.jd = 0; GM.jt = 0; GM.done = 0; GM.total = 1; paintGem();
+  var step = function () {
+    GM.batch++; var from = GM.pos[g.name] || 0;
+    return gmScanCol(g, from, GM_BATCH, false).then(function (o) {
+      GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; GM.round[g.name] = o.next >= o.total ? (GM.round[g.name] || 0) + 1 : (GM.round[g.name] || 0);
+      GM.last = { n: o.out.length, wrap: o.next >= o.total };
+      if (S.view && S.view.type === 'gem') paintGem();
+      if (all && o.next < o.total) return step();
+    });
+  };
+  step().catch(function () {}).then(function () { GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
+}
+// أعلى 8 بالمبيعات: فحص خفيف لأول دفعة من كل هدية
+function gmRun(names) {
+  if (GM.busy) return; GM.busy = true; GM.items = []; GM.seen = {}; GM.done = 0; GM.total = names.length; GM.jd = 0; GM.jt = 0; GM.at = 0; GM.batch++; paintGem();
   var i = 0, next = function () {
     if (i >= names.length) return Promise.resolve();
     var g = giftByName(names[i++]); if (!g) { GM.done++; return next(); }
-    return gmScanCol(g, deep).then(function (o) { GM.items = GM.items.concat(o); }).catch(function () {}).then(function () { GM.done++; return next(); });
+    return gmScanCol(g, 0, 60, true).then(function (o) { GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; }).catch(function () {}).then(function () { GM.done++; return next(); });
   };
   Promise.all([next(), next()]).then(function () { GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
 }
-function vGem(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { loadExtra().catch(function () {}).then(function () { if (tok !== S.tok) return; paintGem(); var last = store.get('gm_last', ''); if (!GM.auto && !GM.busy && !GM.items.length && last && giftByName(last)) { GM.auto = 1; gmRun([last], true); } }); }); }
+function vGem(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { loadExtra().catch(function () {}).then(function () { if (tok !== S.tok) return; paintGem(); var last = store.get('gm_last', ''); if (!GM.auto && !GM.busy && !GM.items.length && last && giftByName(last)) { GM.auto = 1; gmNext(last, false); } }); }); }
 function paintGem() {
   var gs = (S.cache.gifts || []).slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), keep = ($('#gm_c') || {}).value || store.get('gm_last', '');
   var fl = [['all', 'f_all'], ['under', 'r_under'], ['rare', 'r_rare'], ['num', 'r_num'], ['color', 'r_color'], ['black', 'r_black']];
+  var curN = keep && GM.tot[keep] ? ' ' + (GM.pos[keep] || GM.tot[keep]) + '/' + GM.tot[keep] : '', allL = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).length;
   var cnt = function (k) { return GM.items.filter(function (x) { return k === 'all' || x.R.indexOf(k) >= 0; }).length; };
-  var L = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).sort(function (a, b) { return GM.f === 'all' ? (b.R.length - a.R.length || b.disc - a.disc || a.price - b.price) : (b.disc - a.disc || a.price - b.price); }).slice(0, 150);
+  var L = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).sort(function (a, b) { return (b.b || 0) - (a.b || 0) || (GM.f === 'all' ? (b.R.length - a.R.length || b.disc - a.disc || a.price - b.price) : (b.disc - a.disc || a.price - b.price)); }).slice(0, GM.lim);
   var RT = { under: 'r_under', rare: 'r_rare', num: 'r_num', color: 'r_color', black: 'r_black' };
   var cards = L.map(function (x) {
     var chips = x.R.map(function (k) { return '<span class="rc">' + t(RT[k]) + (k === 'color' && x.cs != null ? ' ' + x.cs + '/100' : '') + '</span>'; }).join('');
-    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
+    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + (x.b && x.b === GM.batch ? ' <span class="rc hot">NEW</span>' : '') + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
       '<div class="gmp">' + GEM + nf(x.price, 2) + (x.ref > 0 ? ' <span class="pill ' + (x.disc >= 0 ? 'up' : 'down') + '">' + (x.disc >= 0 ? '−' : '+') + nf(Math.abs(x.disc), 1) + '%</span>' : '') + '</div><small>' + mkTag(x.mk, mkName(x.mk)) + (x.ref > 0 ? ' · ' + t('gm_ref') + ' ' + nf(x.ref, 2) + ' (' + (x.price <= x.ref ? '−' : '+') + nf(Math.abs(x.ref - x.price), 2) + ')' : '') + '</small>' + (x.R.length >= 2 ? '<div class="rc hot">🔥🔥 ' + t('gm_strong') + '</div>' : '') + '<div class="rcs">' + chips + '</div></div></div>';
   }).join('');
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">💎 ' + t('gm_title') + '</div></div><div class="note">' + t('gm_note') + '</div>' +
     '<div class="card" style="padding:12px"><select id="gm_c" style="width:100%">' + gs.map(function (g) { return '<option' + (keep === g.name ? ' selected' : '') + '>' + esc(g.name) + '</option>'; }).join('') + '</select>' +
-    '<div class="pacts" style="margin-top:8px"><button class="chip on" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>🔎 ' + t('gm_scan') + '</button><button class="chip" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>📊 ' + t('gm_top') + '</button></div>' +
-    (GM.busy ? '<small id="gm_prog" style="color:var(--muted)">' + t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + '</small>' : (GM.at ? '<small style="color:var(--muted)">' + t('gm_live') + ' ' + agoTxt(GM.at) + ' · ' + GM.items.length + '</small>' : '')) + '</div>' +
+    '<div class="pacts" style="margin-top:8px"><button class="chip on" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>🔎 ' + t('gm_next') + curN + '</button><button class="chip" data-act="gmall"' + (GM.busy ? ' disabled' : '') + '>⏩ ' + t('gm_all') + '</button><button class="chip" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>📊 ' + t('gm_top') + '</button></div>' +
+    (GM.busy ? '<small id="gm_prog" style="color:var(--muted)">' + t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + '</small>' : (GM.at ? '<small style="color:var(--muted)">' + t('gm_live') + ' ' + agoTxt(GM.at) + ' · ' + GM.items.length + (GM.last ? ' · ' + t('gm_new').replace('{n}', GM.last.n) + (GM.last.wrap ? ' · ' + t('gm_wrap') : '') : '') + '</small>' : '')) + '</div>' +
     '<div class="chips">' + fl.map(function (c) { return '<button class="chip2 ' + (GM.f === c[0] ? 'on' : '') + '" data-act="gmf" data-v="' + c[0] + '">' + t(c[1]) + ' <b>' + cnt(c[0]) + '</b></button>'; }).join('') + '</div>' +
-    (L.length ? '<div class="gmg">' + cards + '</div>' : (GM.busy ? '' : '<div class="empty">' + t('gm_none') + '</div>'));
+    (L.length ? '<div class="gmg">' + cards + '</div>' + (allL > L.length ? '<div class="pacts" style="justify-content:center"><button class="chip on" data-act="gmmore">' + t('gm_more') + ' (' + (allL - L.length) + ')</button></div>' : '') : (GM.busy ? '' : '<div class="empty">' + t('gm_none') + '</div>'));
   applyBd(); bdColors().then(applyBd);
 }
 /* ---- تقييم هدية برابطها ---- */
@@ -2301,10 +2327,12 @@ var A = {
   gems: function () { go({ type: 'gem' }); },
   stat: function () { go({ type: 'stat' }); },
   apr: function () { go({ type: 'apr' }); },
-  gmscan: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); gmRun([c], true); } },
+  gmscan: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); gmNext(c, false); } },
+  gmall: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); gmNext(c, true); } },
+  gmmore: function () { GM.lim += 60; paintGem(); },
   gmtop: function () {
     var ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {}, L = (S.cache.gifts || []).map(function (g) { var r = cols[g.name]; return [g.name, r ? r.c1 || 0 : 0]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8).map(function (x) { return x[0]; });
-    if (L.length) gmRun(L, false);
+    if (L.length) gmRun(L);
   },
   gmf: function (v) { GM.f = v; paintGem(); },
   aprgo: function () {
