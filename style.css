@@ -274,3 +274,4 @@ body::before{opacity:.9}
 
 .cell .rar{font-size:12px;font-weight:600;padding:2px 8px;border-radius:7px;background:rgba(255,200,0,.14);color:#ffc61a}
 .cell .rar.tL{background:rgba(255,140,0,.16);color:#ff9a1f}.cell .rar.tE{background:rgba(170,80,230,.18);color:#c77dff}.cell .rar.tR{background:rgba(40,110,255,.18);color:#3b8cff}.cell .rar.tU{background:rgba(40,180,80,.16);color:#3fcf6b}
+.cell input.pfc{background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;color:var(--text,#fff);text-align:center}

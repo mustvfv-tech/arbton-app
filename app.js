@@ -1411,6 +1411,53 @@ function wcExport() {
 /* ---------- NFT المحفظة (هدايا + استيكرات على عنوان TON): بنقراها من TonAPI (بيانات عامة) ونقيّمها بالفلور وفلور النموذج ---------- */
 /* ---------- تاب Portfolio: كل الهدايا (محفظة TON + روابط) بسعر الفلور وفلور النموذج + شارت القيمة ---------- */
 var PF_TF = { '24H': ['1D', 0], '3D': ['1W', 259200], '7D': ['1W', 0], '1M': ['1M', 0] };
+var PF_TFS = ['ALL', '1M', '7D', '3D', '24H'];
+function pfKey(o) { return o.manual ? o.slug : (o.addr || (o.name + '#' + (o.num || ''))); }
+function pfCosts() { return S.pfc || (S.pfc = store.get('pfc', {})); }
+function pfExtra() { return S.pfw || (S.pfw = store.get('pfw', [])); }
+function pfWallets() { var a = [(WC().addr || '').trim()].concat(pfExtra()).filter(Boolean); return a.filter(function (x, i) { return a.indexOf(x) === i; }); }
+function pfPct(o) { var v = pfValue(o), c = pfCosts()[pfKey(o)]; if (c > 0 && v > 0) return (v - c) / c * 100; return o.k === 'g' && o.g && o.g.change != null ? o.g.change : null; }
+function pfSnap(total) {
+  if (!(total > 0)) return;
+  var h = store.get('pfh', []), d = Math.floor(Date.now() / 86400000), L = h[h.length - 1];
+  if (L && L[0] === d) { if (Math.abs(L[1] - total) < 1e-9) return; L[1] = total; } else h.push([d, total]);
+  if (h.length > 730) h = h.slice(-730);
+  store.set('pfh', h);
+}
+function pfHistPts() { return store.get('pfh', []).map(function (r) { return [r[0] * 86400 + 43200, r[1]]; }); }
+function pfAll() { return pfEntries(); }
+function pfStats(items) {
+  var s = { tf: 0, tm: 0, cost: 0, cval: 0, n: items.length }, C = pfCosts();
+  items.forEach(function (o) {
+    var v = pfValue(o); s.tm += v;
+    if (o.k === 'g') s.tf += o.floor || 0; else s.tf += v;
+    var c = C[pfKey(o)]; if (c > 0) { s.cost += c; s.cval += v; }
+  });
+  return s;
+}
+function pfAllocHtml(items) {
+  var m = {}, tot = 0;
+  items.forEach(function (o) { var v = pfValue(o); if (v > 0) { m[o.name] = (m[o.name] || 0) + v; tot += v; } });
+  var L = Object.keys(m).map(function (k) { return [k, m[k]]; }).sort(function (x, y) { return y[1] - x[1]; });
+  if (L.length < 2 || !(tot > 0)) return '';
+  var top = L.slice(0, 6), rest = L.slice(6).reduce(function (s, x) { return s + x[1]; }, 0); if (rest > 0) top.push([t('pf_rest'), rest]);
+  var cols = ['#f5b301', '#3b8cff', '#c77dff', '#3fcf6b', '#ff6b6b', '#2dd4bf', '#94a3b8'], R = 38, C = 2 * Math.PI * R, off = 0;
+  var arcs = top.map(function (x, i) { var len = x[1] / tot * C, s = '<circle r="' + R + '" cx="50" cy="50" fill="none" stroke="' + cols[i] + '" stroke-width="16" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 50 50)"/>'; off += len; return s; }).join('');
+  var leg = top.map(function (x, i) { return '<div style="display:flex;gap:6px;align-items:center;margin:2px 0"><i style="width:10px;height:10px;border-radius:3px;background:' + cols[i] + ';flex:none"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x[0]) + '</span><b>' + nf(x[1] / tot * 100, 1) + '%</b></div>'; }).join('');
+  return '<div class="card" style="padding:12px"><b>' + t('pf_alloc') + '</b><div style="display:flex;gap:14px;align-items:center;margin-top:8px"><svg viewBox="0 0 100 100" style="width:110px;height:110px;flex:none">' + arcs + '</svg><div style="flex:1;min-width:0;font-size:13px">' + leg + '</div></div></div>';
+}
+function pfBestWorst(items) {
+  var L = items.map(function (o) { return [o, pfPct(o)]; }).filter(function (x) { return x[1] != null; }).sort(function (x, y) { return y[1] - x[1]; });
+  if (!L.length) return '';
+  var row = function (lab, x) { return '<div class="kv"><span>' + lab + ' · ' + esc(x[0].name + (x[0].num ? ' #' + x[0].num : '')) + '</span><b class="' + (x[1] >= 0 ? 'up-t' : 'down-t') + '">' + (x[1] > 0 ? '+' : '') + nf(x[1], 1) + '%</b></div>'; };
+  return '<div class="card" style="padding:6px 12px">' + row('🏆 ' + t('pf_best'), L[0]) + (L.length > 1 ? row('📉 ' + t('pf_worst'), L[L.length - 1]) : '') + '</div>';
+}
+document.addEventListener('change', function (e) {
+  var el = e.target; if (!el || !el.classList || !el.classList.contains('pfc')) return;
+  var v = parseFloat(el.value), C = pfCosts(), k = el.getAttribute('data-k');
+  if (v > 0) C[k] = v; else delete C[k];
+  store.set('pfc', C); pfRefresh();
+});
 function pfEntries() {
   var out = [];
   ((S.pw && S.pw.items) || []).forEach(function (o) { out.push(o); });
@@ -1457,26 +1504,38 @@ function vPfTab(tok) {
 function pfRefresh() { if (S.tab === 'portfolio' && !S.view) paintPf(); }
 function paintPf() {
   var P = S.pf || (S.pf = { tf: '24H', cache: {} }), name = U.first_name || 'User', un = U.username ? '@' + U.username : '';
+  pwLoad();
   var av = U.photo_url ? '<img class="av" src="' + esc(U.photo_url) + '" style="width:54px;height:54px;border-radius:50%">' : '<div class="av" style="width:54px;height:54px;font-size:22px">' + esc(name.charAt(0).toUpperCase()) + '</div>';
-  var total = 0; pfEntries().forEach(function (o) { total += pfValue(o); });
-  var pts = P.cache[P.tf] && P.cache[P.tf].d, chg = pts && pts.length > 1 && pts[0][1] > 0 ? (pts[pts.length - 1][1] / pts[0][1] - 1) * 100 : 0;
-  var pills = ['1M', '7D', '3D', '24H'].map(function (k) { return '<button class="' + (P.tf === k ? 'on' : '') + '" data-act="pftf" data-v="' + k + '" style="flex:1">' + k + '</button>'; }).join('');
+  var items = pfAll(), st = pfStats(items), total = st.tm;
+  if (!(S.pw && S.pw.loading) && !S.pwNeed) pfSnap(total);
+  var pts = P.tf === 'ALL' ? pfHistPts() : (P.cache[P.tf] && P.cache[P.tf].d), chg = pts && pts.length > 1 && pts[0][1] > 0 ? (pts[pts.length - 1][1] / pts[0][1] - 1) * 100 : 0;
+  var pills = PF_TFS.map(function (k) { return '<button class="' + (P.tf === k ? 'on' : '') + '" data-act="pftf" data-v="' + k + '" style="flex:1">' + (k === 'ALL' ? t('pf_all') : k) + '</button>'; }).join('');
+  var pnl = st.cost > 0 ? st.cval - st.cost : null;
+  var sum = items.length ? '<div class="card" style="padding:12px"><div class="val"><b style="font-size:16px">' + t('pw_total_floor') + ': ' + gv(st.tf) + '</b><small>' + t('pw_total_model') + ': ' + gv(st.tm) + ' · ' + items.length + ' NFT</small></div>' +
+    (pnl != null ? '<div class="kv"><span>' + t('pf_invested') + '</span><b>' + gv(st.cost) + '</b></div><div class="kv"><span>' + t('pf_pnl') + '</span><b class="' + (pnl >= 0 ? 'up-t' : 'down-t') + '">' + (pnl >= 0 ? '+' : '') + gv(pnl) + ' (' + (pnl >= 0 ? '+' : '') + nf(pnl / st.cost * 100, 1) + '%)</b></div>' : '<small style="color:var(--muted)">' + t('pf_costhint') + '</small>') + '</div>' : '';
   $('#view').innerHTML =
     '<div style="display:flex;align-items:center;gap:12px;margin:4px 0 12px">' + av + '<div style="flex:1;min-width:0"><b style="font-size:19px">' + esc(name) + '</b><div style="color:var(--muted)">' + esc(un) + '</div></div>' +
     '<div style="text-align:right"><b style="font-size:22px">' + gv(total) + '</b><div class="' + (chg >= 0 ? 'up-t' : 'down-t') + '" style="font-size:13px">' + (chg >= 0 ? '↗ ' : '↘ ') + nf(Math.abs(chg), 2) + '%</div></div></div>' +
     '<div style="margin-bottom:10px"><button data-act="pfcur" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;background:rgba(255,255,255,.08);font-weight:700;width:auto;height:auto">' + (S.cur === 'gem' ? GEM + ' GRAM' : '$ USD') + ' ⇄</button></div>' +
     '<div class="card" id="pfchart" style="padding:8px">' + (pts ? pfChartSvg(pts) : '<div class="empty" style="padding:70px 0">' + t('loading') + '</div>') + '</div>' +
-    '<div class="seg" style="display:flex;gap:6px;margin:10px 0">' + pills + '</div>' + pwHtml();
-  if (!pts) { var tf = P.tf, tk = S.tok; pfSeries(tf).then(function () { if (tk === S.tok && P.tf === tf) pfRefresh(); }).catch(function () { P.cache[tf] = { t: Date.now(), d: [] }; pfRefresh(); }); }
+    '<div class="seg" style="display:flex;gap:6px;margin:10px 0">' + pills + '</div>' + (P.tf === 'ALL' ? '<small style="color:var(--muted);display:block;margin:-4px 0 8px">' + t('pf_histnote') + '</small>' : '') +
+    pwForms() + sum + pfAllocHtml(items) + pfBestWorst(items) + pwGrid(items) + pwFoot();
+  if (!pts && P.tf !== 'ALL') { var tf = P.tf, tk = S.tok; pfSeries(tf).then(function () { if (tk === S.tok && P.tf === tf) pfRefresh(); }).catch(function () { P.cache[tf] = { t: Date.now(), d: [] }; pfRefresh(); }); }
 }
 function pwNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function pwLoad(force) {
-  var addr = (WC().addr || '').trim(); if (!addr) return;
-  var q = S.pw; if (!force && q && q.addr === addr && q.items && Date.now() - q.t < 120000) return;
-  S.pw = { addr: addr, t: Date.now(), loading: true, items: null, err: null };
-  var url = 'https://tonapi.io/v2/accounts/' + encodeURIComponent(addr) + '/nfts?limit=1000&indirect_ownership=false';
-  Promise.all([fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }), getGifts(), loadStickers().catch(function () { return []; })]).then(function (r) {
-    var nfts = (r[0] && r[0].nft_items) || [], gifts = S.cache.gifts || [], stk = r[2] || [], gmap = {}, smap = {};
+  var addrs = pfWallets(); if (!addrs.length) return;
+  var key = addrs.join(','), q = S.pw;
+  if (!force && q && q.addr === key && (q.loading || q.err || (q.items && Date.now() - q.t < 120000))) return;
+  S.pw = { addr: key, t: Date.now(), loading: true, items: null, err: null };
+  var errs = [];
+  var fetches = addrs.map(function (ad) {
+    return fetch('https://tonapi.io/v2/accounts/' + encodeURIComponent(ad) + '/nfts?limit=1000&indirect_ownership=false').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) { return (j && j.nft_items) || []; }).catch(function (e) { errs.push(String(e && e.message || e)); return null; });
+  });
+  Promise.all([Promise.all(fetches), getGifts(), loadStickers().catch(function () { return []; })]).then(function (r) {
+    if (r[0].every(function (x) { return x === null; })) throw new Error(errs[0] || 'error');
+    var seen = {}, nfts = []; r[0].forEach(function (p) { (p || []).forEach(function (n) { if (!seen[n.address]) { seen[n.address] = 1; nfts.push(n); } }); });
+    var gifts = S.cache.gifts || [], stk = r[2] || [], gmap = {}, smap = {};
     gifts.forEach(function (g) { gmap[pwNorm(g.official || g.name)] = g; gmap[pwNorm(g.name)] = g; });
     stk.forEach(function (s) { smap[pwNorm(s.name)] = s; });
     var out = [], other = 0, need = {};
@@ -1507,23 +1566,40 @@ function pwManualItems() {
   if (need.length && !S.pwNeed) { S.pwNeed = 1; Promise.all(need.map(function (g) { return Gifts.models(g.id).then(function (ms) { var m = {}; (ms || []).forEach(function (z) { if (z.floor > 0) m[z.name] = z.floor; }); g._mf = m; }).catch(function () { g._mf = {}; }); })).then(function () { S.pwNeed = 0; pfRefresh(); }); }
   return items;
 }
-function pwHtml() {
-  var addr = (WC().addr || '').trim(), q = S.pw, man = pwManualItems();
+function pwForms() {
+  var addrs = pfWallets(), addr = (WC().addr || '').trim(), extra = pfExtra();
   var addForm = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_links') + '</small><textarea id="pw_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;margin-top:6px;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button data-act="pwpaste" data-v="pw_link" class="chip">📋 ' + t('pw_paste') + '</button><button data-act="pwlink" class="chip on">' + ICON.plus + t('add') + '</button></div>' + (S.pwBusy ? '<small style="color:var(--muted)">' + t('loading') + '</small>' : '') + '</div>';
-  var form = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_addr') + '</small><div style="display:flex;gap:8px;margin-top:6px"><input id="pw_addr" value="' + esc(addr) + '" placeholder="UQ… / EQ…" style="flex:1;min-width:0"><button data-act="pwpaste" data-v="pw_addr" class="chip">📋</button><button data-act="pwsave" class="chip on">' + t('save') + '</button></div></div>';
-  var items = (q && q.items ? q.items : []).concat(man), status = '';
-  if (addr && (!q || q.loading)) status = '<div class="empty">' + t('loading') + '</div>'; else if (addr && q && q.err) status = '<div class="empty">' + esc(q.err) + '</div>';
-  var tf = 0, tm = 0;
+  var form = '<div class="card" style="padding:12px"><small style="color:var(--muted)">' + t('pw_addr') + '</small><div style="display:flex;gap:8px;margin-top:6px"><input id="pw_addr" value="' + esc(addr) + '" placeholder="UQ… / EQ…" style="flex:1;min-width:0"><button data-act="pwpaste" data-v="pw_addr" class="chip">📋</button><button data-act="pwsave" class="chip on">' + t('save') + '</button></div>' +
+    extra.map(function (x, i) { return '<div class="kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75%">👛 ' + esc(x) + '</span><button class="ib" data-act="pwdelw" data-v="' + i + '">×</button></div>'; }).join('') +
+    '<small style="color:var(--muted);display:block;margin-top:10px">' + t('pf_addw') + '</small><div style="display:flex;gap:8px;margin-top:6px"><input id="pw_addr2" placeholder="UQ… / EQ…" style="flex:1;min-width:0"><button data-act="pwpaste" data-v="pw_addr2" class="chip">📋</button><button data-act="pwaddw" class="chip on">' + ICON.plus + '</button></div></div>';
+  return addForm + form;
+}
+function pwGrid(allItems) {
+  var addrs = pfWallets(), q = S.pw, items = allItems.slice(), status = '', C = pfCosts(), so = S.pfsort || 'val';
+  if (addrs.length && (!q || q.loading)) status = '<div class="empty">' + t('loading') + '</div>'; else if (addrs.length && q && q.err) status = '<div class="empty">' + esc(q.err) + '</div>';
+  items.sort(function (x, y) {
+    if (so === 'name') return String(x.name).localeCompare(String(y.name));
+    if (so === 'chg') { var a1 = pfPct(x), b1 = pfPct(y); return (b1 == null ? -1e9 : b1) - (a1 == null ? -1e9 : a1); }
+    return pfValue(y) - pfValue(x);
+  });
+  var sortBar = items.length > 1 ? '<div class="seg" style="display:flex;gap:6px;margin:10px 0">' + [['val', 'pf_s_val'], ['chg', 'pf_s_chg'], ['name', 'pf_s_name']].map(function (x) { return '<button class="' + (so === x[0] ? 'on' : '') + '" data-act="pfsort" data-v="' + x[0] + '" style="flex:1">' + t(x[1]) + '</button>'; }).join('') + '</div>' : '';
   var cells = items.map(function (o) {
-    var x = o.manual ? '<button class="x" data-act="pwdel" data-v="' + esc(o.slug) + '">×</button>' : '';
-    if (o.k === 'g') { var mv = o.mfloor || o.floor || 0; tf += o.floor || 0; tm += mv;
+    var x = o.manual ? '<button class="x" data-act="pwdel" data-v="' + esc(o.slug) + '">×</button>' : '', key = pfKey(o), cost = C[key] || '', v = pfValue(o);
+    var pl = cost > 0 && v > 0 ? '<small class="' + (v >= cost ? 'up-t' : 'down-t') + '">' + (v >= cost ? '+' : '') + gv(v - cost) + ' (' + (v >= cost ? '+' : '') + nf((v - cost) / cost * 100, 1) + '%)</small>' : '';
+    var buy = '<div style="display:flex;gap:4px;align-items:center;width:100%;padding:0 4px;box-sizing:border-box"><input class="pfc" type="number" inputmode="decimal" step="any" min="0" data-k="' + esc(key) + '" value="' + esc(cost) + '" placeholder="' + t('pf_buy') + '" style="flex:1;min-width:0;font-size:12px;padding:4px">' + (o.k === 'g' ? '<button class="ib" data-act="pfalert" data-v="' + esc(o.name) + '" style="flex:none">🔔</button>' : '') + '</div>';
+    if (o.k === 'g') {
       return '<div class="cell">' + x + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + (o.img ? '<img class="lg sq big" src="' + esc(o.img) + '" loading="lazy" style="object-fit:cover;border-radius:14px">' : gImg(o.g, o.model || null, 'lg sq big')) + '<b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + esc([o.model, o.bd].filter(Boolean).join(' · ')) + '</small>' +
-        '<span class="p">' + t('pw_floor') + ' ' + gv(o.floor || 0) + '</span><span class="p" style="color:var(--accent)">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span></div>'; }
-    var s = o.s, f = s.floor; if (f != null) { var tv = s.cur === 'ETH' ? f * (ethUsd() / (Gifts.tonUsd || 1)) : f; tf += tv; tm += tv; }
-    return '<div class="cell">' + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + '<img class="lg sq big" src="' + esc(o.img || '') + '" loading="lazy" style="object-fit:cover;border-radius:14px"><b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + t('sticker') + '</small><span class="p">' + t('pw_floor') + ' ' + stP(s, f) + '</span></div>';
+        '<span class="p">' + t('pw_floor') + ' ' + gv(o.floor || 0) + '</span><span class="p" style="color:var(--accent)">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span>' + pl + buy + '</div>';
+    }
+    var s = o.s, f = s.floor;
+    return '<div class="cell">' + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + '<img class="lg sq big" src="' + esc(o.img || '') + '" loading="lazy" style="object-fit:cover;border-radius:14px"><b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + t('sticker') + '</small><span class="p">' + t('pw_floor') + ' ' + stP(s, f) + '</span>' + pl + buy + '</div>';
   }).join('');
-  return addForm + form + status + (items.length ? '<div class="card" style="padding:12px"><div class="val"><b style="font-size:16px">' + t('pw_total_floor') + ': ' + gv(tf) + '</b><small>' + t('pw_total_model') + ': ' + gv(tm) + ' · ' + items.length + ' NFT</small></div></div><div class="grid">' + cells + '</div>' : (addr && q && !q.loading && !q.err ? '<div class="empty">' + t('pw_none') + '</div>' : (!addr ? '<div class="empty">' + t('pw_empty') + '</div>' : ''))) +
-    '<div class="demo">' + t('pw_note') + (q && q.other ? ' · ' + q.other + ' ' + t('pw_other') : '') + '</div>' + (addr ? '<div class="pacts"><button data-act="pwreload">↻ ' + t('retry') + '</button></div>' : '');
+  return status + sortBar + (items.length ? '<div class="grid">' + cells + '</div>' : (addrs.length && q && !q.loading && !q.err ? '<div class="empty">' + t('pw_none') + '</div>' : (!addrs.length ? '<div class="empty">' + t('pw_empty') + '</div>' : '')));
+}
+function pwFoot() {
+  var q = S.pw, addrs = pfWallets();
+  return '<div class="demo">' + t('pw_note') + (q && q.other ? ' · ' + q.other + ' ' + t('pw_other') : '') + '</div>' + (addrs.length ? '<div class="pacts"><button data-act="pwreload">↻ ' + t('retry') + '</button></div>' : '') +
+    '<div class="card" style="padding:12px"><b>' + t('pf_bk') + '</b><textarea id="pf_bk" rows="3" placeholder="{…}" style="width:100%;margin-top:6px;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button data-act="pfexp" class="chip">⬆ ' + t('pf_export') + '</button><button data-act="pwpaste" data-v="pf_bk" class="chip">📋</button><button data-act="pfimp" class="chip on">⬇ ' + t('pf_import') + '</button></div></div>';
 }
 function paintProfile() {
   var P = S.prof, p = S.p;
@@ -1973,6 +2049,26 @@ var A = {
   // profile
   ptab: function (v) { S.p.tab = v; paintProfile(); },
   pwsave: function () { var el = $('#pw_addr'), a = el ? el.value.trim() : ''; WC().addr = a; wcSave(); S.pw = null; pfRefresh(); },
+  pfsort: function (v) { S.pfsort = v; paintPf(); },
+  pfalert: function (v) { S.cp = S.cp || {}; S.cp.alertName = v; S.cp.alertCoin = null; A.palert(); },
+  pwaddw: function () {
+    var el = $('#pw_addr2'), x = el ? el.value.trim() : ''; if (x.length < 40) { toast(t('pf_badaddr')); return; }
+    if (pfWallets().indexOf(x) >= 0) return; pfExtra().push(x); store.set('pfw', S.pfw); S.pw = null; pfRefresh();
+  },
+  pwdelw: function (v) { pfExtra().splice(+v, 1); store.set('pfw', S.pfw); S.pw = null; pfRefresh(); },
+  pfexp: function () {
+    var js = JSON.stringify({ v: 1, addr: (WC().addr || '').trim(), pfw: pfExtra(), pwm: pwManual(), pfc: pfCosts() }), el = $('#pf_bk'); if (el) { el.value = js; try { el.focus(); el.select(); } catch (e) {} }
+    try { navigator.clipboard.writeText(js).then(function () { toast(t('pf_copied')); }, function () {}); } catch (e) {}
+  },
+  pfimp: function () {
+    var el = $('#pf_bk'), d; try { d = JSON.parse(el ? el.value.trim() : ''); } catch (e) { d = null; }
+    if (!d || typeof d !== 'object' || d.v !== 1) { toast(t('pf_bk_bad')); return; }
+    S.pwm = Array.isArray(d.pwm) ? d.pwm.filter(function (x) { return x && x.s && x.c; }) : []; store.set('pwm', S.pwm);
+    S.pfw = Array.isArray(d.pfw) ? d.pfw.filter(function (x) { return typeof x === 'string'; }) : []; store.set('pfw', S.pfw);
+    S.pfc = d.pfc && typeof d.pfc === 'object' ? d.pfc : {}; store.set('pfc', S.pfc);
+    if (typeof d.addr === 'string' && d.addr) { WC().addr = d.addr; wcSave(); }
+    S.pw = null; S.pf = null; paintPf(); toast(t('pf_bk_ok'));
+  },
   pwreload: function () { pwLoad(true); pfRefresh(); },
   pftf: function (v) { (S.pf || (S.pf = { tf: '24H', cache: {} })).tf = v; paintPf(); },
   pfcur: function () { S.cur = S.cur === 'gem' ? 'usd' : 'gem'; store.set('cur', S.cur); paintPf(); },
