@@ -1196,10 +1196,12 @@ function renderSalesTab(g, model) {
       if (!alive()) return;
       if (!r.rows.length) { box.innerHTML = '<div class="empty">' + t('no_sales') + '</div>'; return; }
       var n = st.sn || 40;
-      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div><div class="stbl"><div class="srow sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
+      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div><div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
         r.rows.slice(0, n).map(function (x) {
-          return '<div class="srow" data-act="nft" data-v="' + esc(x[7]) + '"><span class="sd">' + fmtDate(x[0]) + '</span><b>' + gv(x[1]) + '</b><span>' + esc(mktName(x[2] === 'telegram' ? 'tg' : x[2])) + '</span><span class="sn">' + (x[3] != null ? '#' + x[3] : '') + (!model && x[4] ? ' · ' + esc(x[4]) : '') + '</span></div>';
+          var mdl = x[4] || model || '';
+          return '<div class="srow ss" data-act="nft" data-v="' + esc(x[7]) + '"><span class="sd">' + fmtDate(x[0]) + '</span><b>' + gv(x[1]) + '</b><span>' + esc(mktName(x[2] === 'telegram' ? 'tg' : x[2])) + '</span><span class="sg">' + gsTile(g.name, mdl, x[5], 'sm') + '<span class="sn">' + (x[3] != null ? '#' + x[3] : '') + (mdl ? '<br>' + esc(mdl) : '') + (x[5] ? '<br><small>' + esc(x[5]) + '</small>' : '') + '</span></span></div>';
         }).join('') + '</div>' + (r.rows.length > n ? '<div class="empty" style="padding:12px"><button class="btn ghost" data-act="smore">' + t('show_more') + '</button></div>' : '');
+      applyBd(); bdColors().then(applyBd);
     });
   };
 }
