@@ -2,7 +2,7 @@
 :root[data-theme=light]{--bg:#f2f2f7;--card:#fff;--card2:#eceef3;--text:#111;--muted:#6b6b73;--line:#e0e0e6}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Arabic",sans-serif;font-size:15px}
-body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 button,input,select{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer}
 #view{max-width:760px;margin:0 auto;padding:10px 12px 16px}
@@ -16,12 +16,17 @@ img{display:block}
 .pill.up{background:var(--up);color:#fff}.pill.down{background:var(--down);color:#fff}.pill.flat{background:var(--up);color:#fff}
 .up-t{color:var(--up)}.down-t{color:var(--down)}
 /* nav */
-#nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;background:var(--bg);border-top:1px solid var(--line);padding:8px 0 calc(8px + env(safe-area-inset-bottom));z-index:20}
-#nav button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;color:var(--muted);flex:1}
-#nav button.on{color:var(--accent)}
-#nav svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#nav{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:10px;padding:0 12px calc(10px + env(safe-area-inset-bottom));z-index:20;pointer-events:none}
+#nav .npill,#nav .npro{pointer-events:auto;background:rgba(40,40,46,.42);-webkit-backdrop-filter:blur(22px) saturate(1.7);backdrop-filter:blur(22px) saturate(1.7);border:1px solid rgba(255,255,255,.16);box-shadow:0 8px 28px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.18)}
+#nav .npill{display:flex;flex:1;max-width:470px;border-radius:999px;padding:5px}
+#nav .npill button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--muted);flex:1;min-width:0;padding:6px 0;border-radius:999px;transition:background .2s,color .2s}
+#nav .npill button.on{color:var(--accent);background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+#nav svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#nav .npro{flex:none;width:62px;height:62px;border-radius:50%;padding:0;display:flex;align-items:center;justify-content:center}
+#nav .npro .navav{width:50px;height:50px;font-size:20px}
+#nav .npro.on{box-shadow:0 8px 28px rgba(0,0,0,.35),0 0 0 2px var(--accent)}
+:root[data-theme=light] #nav .npill,:root[data-theme=light] #nav .npro{background:rgba(255,255,255,.55);border-color:rgba(0,0,0,.08)}
 .navav{width:26px;height:26px;border-radius:50%;object-fit:cover;background:linear-gradient(135deg,#f59e0b,#7c3aed);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff}
-#nav .on .navav{outline:2px solid var(--accent)}
 .bt{font-size:22px;font-weight:700;line-height:26px;height:26px}
 /* tabs */
 .tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;scrollbar-width:none}

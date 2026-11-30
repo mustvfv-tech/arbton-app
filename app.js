@@ -160,10 +160,10 @@ function setTab(v) { S.hist = []; S.view = null; S.tab = v; render(); }
 function renderNav() {
   var initial = (U.first_name || 'U').charAt(0).toUpperCase();
   var av = U.photo_url ? '<img class="navav" src="' + esc(U.photo_url) + '">' : '<span class="navav">' + esc(initial) + '</span>';
-  var items = [['crypto', '<span class="bt">₿</span>', t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['profile', av, t('profile')], ['settings', ICON.settings, t('settings')]];
-  $('#nav').innerHTML = items.map(function (x) {
+  var items = [['crypto', '<span class="bt">₿</span>', t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['settings', ICON.settings, t('settings')]];
+  $('#nav').innerHTML = '<div class="npill">' + items.map(function (x) {
     return '<button class="' + (S.tab === x[0] ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + '<span>' + x[2] + '</span></button>';
-  }).join('');
+  }).join('') + '</div><button class="npro ' + (S.tab === 'profile' ? 'on' : '') + '" data-act="tab" data-v="profile" aria-label="' + esc(t('profile')) + '">' + av + '</button>';
 }
 
 function killChart() {
