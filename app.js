@@ -931,11 +931,14 @@ function gmNumPat(n) {
   return null;
 }
 function gmMedian(a) { a = a.filter(function (x) { return x > 0; }).sort(function (x, y) { return x - y; }); if (!a.length) return 0; var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
-var GM = { items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0, seen: {}, pos: {}, tot: {}, round: {}, batch: 0, lim: 60, last: null };
+var GM = { pk: false, ctot: 0, stop: 0, items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0, seen: {}, pos: {}, tot: {}, round: {}, batch: 0, lim: 60, last: null };
 function gmColors() { return S.cache.mcol ? Promise.resolve(S.cache.mcol) : Gifts.json('mcolor.json').then(function (j) { return S.cache.mcol = j || { b: {}, m: {} }; }).catch(function () { return { b: {}, m: {} }; }); }
 function gmPool(fns, n, onDone) { var i = 0; function w() { if (i >= fns.length) return Promise.resolve(); var f = fns[i++]; return f().catch(function () { return {}; }).then(function (r) { if (onDone) onDone(); return r; }).then(function (r) { return w().then(function (rest) { return [r].concat(rest); }); }); } var ws = []; for (var k = 0; k < n; k++) ws.push(w()); return Promise.all(ws).then(function (z) { return [].concat.apply([], z); }); }
 function gmChunk(a, n) { var o = []; for (var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
-var GM_BATCH = 20;
+var GM_BATCH = 20, GM_QMAX = 80000;
+function gmDay() { return new Date().toISOString().slice(0, 10); }
+function gmQ(n) { var o = store.get('gm_q', null); if (!o || o.d !== gmDay()) o = { d: gmDay(), n: 0 }; o.n += n || 0; store.set('gm_q', o); return o.n; }
+function gmQuota() { var o = store.get('gm_q', null); return o && o.d === gmDay() ? o.n : 0; }
 // أرقام الأنماط (متكررة/متسلسلة/متناظرة) نبحث عنها بالرقم مباشرة في كل الأسواق
 function gmPatNums() {
   var o = {}, add = function (n) { n = String(n); if (n.length < 2 || n[0] === '0') return; if (gmNumPat(n)) o[n] = 1; }, d, L, a, b;
@@ -945,8 +948,8 @@ function gmPatNums() {
   return Object.keys(o).sort(function (x, y) { return x.length - y.length || x - y; });
 }
 // from/cnt: شريحة النماذج اللي هتتفحص (فحص على مراحل). light: مجموعات أكبر لفحص أسرع (أعلى 8)
-function gmScanCol(g, from, cnt, light) {
-  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; return function () { return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
+function gmScanCol(g, from, cnt, light, short) {
+  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; return function () { gmQ(1); return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
   return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
     var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
     ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 0.5, U: 0.5 }[m.tier] != null ? 0.5 : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
@@ -955,7 +958,7 @@ function gmScanCol(g, from, cnt, light) {
     var isBlack = function (b) { return /^black$/i.test(String(b || '').trim()); }, bsm = {}, ball = [];
     sales.forEach(function (x) { if (isBlack(x[5]) && x[1] > 0) { (bsm[x[4]] = bsm[x[4]] || []).push(x[1]); ball.push(x[1]); } });
     var bref = function (m) { var a = (bsm[m] || []).slice(0, 5); return a.length >= 2 ? gmMedian(a) : (ball.length >= 3 ? gmMedian(ball.slice(0, 15)) : 0); };
-    var nums = gmPatNums(), inNums = from >= names.length, slice = inNums ? [] : names.slice(from, from + cnt), nsl = inNums ? nums.slice(from - names.length, from - names.length + 60) : [], jobs = [];
+    var nums = gmPatNums().filter(function (n) { return !short || n.length <= 4; }), inNums = from >= names.length, slice = inNums ? [] : names.slice(from, from + cnt), nsl = inNums ? nums.slice(from - names.length, from - names.length + 60) : [], jobs = [];
     if (!names.length && from === 0) jobs.push(q({ models: [], backdrops: [] }));
     nsl.forEach(function (n) { jobs.push(q({ models: [], backdrops: [], number: n })); });
     slice.forEach(function (n) { jobs.push(q({ models: [n], backdrops: [] })); });
@@ -982,7 +985,7 @@ function gmScanCol(g, from, cnt, light) {
     });
   });
 }
-function gmProg() { var e = $('#gm_prog'); if (e) e.textContent = t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt; }
+function gmProg() { var e = $('#gm_prog'); if (e) e.textContent = t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + (($('#gm_c') || {}).value === '__all__' ? ' · ' + (GM.ctot || 0) + '/' + (S.cache.gifts || []).length + ' ' + t('gm_gifts') : ''); }
 // فحص مرحلة واحدة (أو كل المراحل لو all) لهدية واحدة — النتايج بتتراكم ومفيش تكرار
 function gmNext(name, all) {
   if (GM.busy) return; var g = giftByName(name); if (!g) return;
@@ -998,6 +1001,25 @@ function gmNext(name, all) {
   };
   step().catch(function () {}).then(function () { GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
 }
+// كل الهدايا: كل ضغطة = دفعة لكل هدية (أو تكمل لحد ما تخلص الكل لو loop). مفيش تكرار
+function gmAllCols(loop) {
+  if (GM.busy) return; GM.busy = true; GM.stop = 0; GM.jd = 0; GM.jt = 0; GM.ctot = 0;
+  var cols = (S.cache.gifts || []).slice(), r0 = {}; cols.forEach(function (g) { r0[g.name] = GM.round[g.name] || 0; });
+  var left = function () { return cols.filter(function (g) { return (GM.round[g.name] || 0) === r0[g.name]; }); };
+  var rnd = function () {
+    var todo = left(); if (!todo.length || GM.stop || gmQuota() >= GM_QMAX) return Promise.resolve();
+    GM.batch++; var i = 0;
+    var w = function () {
+      if (i >= todo.length || GM.stop || gmQuota() >= GM_QMAX) return Promise.resolve(); var g = todo[i++], from = GM.pos[g.name] || 0;
+      return gmScanCol(g, from, GM_BATCH, true, true).then(function (o) {
+        GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; if (o.next >= o.total) GM.round[g.name] = (GM.round[g.name] || 0) + 1;
+        GM.ctot = cols.length - left().length; if (S.view && S.view.type === 'gem') gmProg();
+      }).catch(function () {}).then(w);
+    };
+    return Promise.all([w(), w(), w()]).then(function () { if (S.view && S.view.type === 'gem') paintGem(); if (loop && !GM.stop) return rnd(); });
+  };
+  paintGem(); rnd().catch(function () {}).then(function () { GM.busy = false; GM.at = Date.now(); GM.last = { n: GM.items.filter(function (x) { return x.b === GM.batch; }).length, wrap: false }; if (S.view && S.view.type === 'gem') paintGem(); });
+}
 // أعلى 8 بالمبيعات: فحص خفيف لأول دفعة من كل هدية
 function gmRun(names) {
   if (GM.busy) return; GM.busy = true; GM.items = []; GM.seen = {}; GM.done = 0; GM.total = names.length; GM.jd = 0; GM.jt = 0; GM.at = 0; GM.batch++; paintGem();
@@ -1008,11 +1030,19 @@ function gmRun(names) {
   };
   Promise.all([next(), next()]).then(function () { GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
 }
-function vGem(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { loadExtra().catch(function () {}).then(function () { if (tok !== S.tok) return; paintGem(); var last = store.get('gm_last', ''); if (!GM.auto && !GM.busy && !GM.items.length && last && giftByName(last)) { GM.auto = 1; gmNext(last, false); } }); }); }
+function vGem(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { loadExtra().catch(function () {}).then(function () { if (tok !== S.tok) return; paintGem(); var last = store.get('gm_last', ''); if (!GM.auto && !GM.busy && !GM.items.length && last && last !== '__all__' && giftByName(last)) { GM.auto = 1; gmNext(last, false); } }); }); }
+function gmPickBtn(v) {
+  var g = v !== '__all__' ? giftByName(v) : null;
+  return '<button class="gmpick" data-act="gmpick">' + (g ? gImg(g, null, 'lg sq') : '<span style="font-size:24px;width:32px;text-align:center">🌐</span>') + '<b>' + (g ? esc(g.name) : t('gm_allg')) + '</b><span>▾</span></button>';
+}
+function gmPickList(gs, v) {
+  return '<div class="gmlist"><input id="gm_q" placeholder="' + t('search') + '"><div class="gmo' + (v === '__all__' ? ' on' : '') + '" data-act="gmsel" data-v="__all__" data-q="all"><span style="font-size:26px;width:36px;text-align:center">🌐</span><b>' + t('gm_allg') + '</b></div>' +
+    gs.map(function (g) { return '<div class="gmo' + (v === g.name ? ' on' : '') + '" data-act="gmsel" data-v="' + esc(g.name) + '" data-q="' + esc(g.name.toLowerCase()) + '">' + gImg(g, null, 'lg sq') + '<b>' + esc(g.name) + '</b></div>'; }).join('') + '</div>';
+}
 function paintGem() {
-  var gs = (S.cache.gifts || []).slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), keep = ($('#gm_c') || {}).value || store.get('gm_last', '');
+  var gs = (S.cache.gifts || []).slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), keep = ($('#gm_c') || {}).value || store.get('gm_last', '') || '__all__';
   var fl = [['all', 'f_all'], ['under', 'r_under'], ['rare', 'r_rare'], ['num', 'r_num'], ['color', 'r_color'], ['black', 'r_black']];
-  var curN = keep && GM.tot[keep] ? ' ' + (GM.pos[keep] || GM.tot[keep]) + '/' + GM.tot[keep] : '', allL = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).length;
+  var curN = keep === '__all__' ? ' ' + (S.cache.gifts || []).filter(function (g) { return GM.round[g.name]; }).length + '/' + (S.cache.gifts || []).length : keep && GM.tot[keep] ? ' ' + (GM.pos[keep] || GM.tot[keep]) + '/' + GM.tot[keep] : '', allL = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).length;
   var cnt = function (k) { return GM.items.filter(function (x) { return k === 'all' || x.R.indexOf(k) >= 0; }).length; };
   var L = GM.items.filter(function (x) { return GM.f === 'all' || x.R.indexOf(GM.f) >= 0; }).sort(function (a, b) { return (b.b || 0) - (a.b || 0) || (GM.f === 'all' ? (b.R.length - a.R.length || b.disc - a.disc || a.price - b.price) : (b.disc - a.disc || a.price - b.price)); }).slice(0, GM.lim);
   var RT = { under: 'r_under', rare: 'r_rare', num: 'r_num', color: 'r_color', black: 'r_black' };
@@ -1022,9 +1052,9 @@ function paintGem() {
       '<div class="gmp">' + GEM + nf(x.price, 2) + (x.ref > 0 ? ' <span class="pill ' + (x.disc >= 0 ? 'up' : 'down') + '">' + (x.disc >= 0 ? '−' : '+') + nf(Math.abs(x.disc), 1) + '%</span>' : '') + '</div><small>' + mkTag(x.mk, mkName(x.mk)) + (x.ref > 0 ? ' · ' + t('gm_ref') + ' ' + nf(x.ref, 2) + ' (' + (x.price <= x.ref ? '−' : '+') + nf(Math.abs(x.ref - x.price), 2) + ')' : '') + '</small>' + (x.R.length >= 2 ? '<div class="rc hot">🔥🔥 ' + t('gm_strong') + '</div>' : '') + '<div class="rcs">' + chips + '</div></div></div>';
   }).join('');
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">💎 ' + t('gm_title') + '</div></div><div class="note">' + t('gm_note') + '</div>' +
-    '<div class="card" style="padding:12px"><select id="gm_c" style="width:100%">' + gs.map(function (g) { return '<option' + (keep === g.name ? ' selected' : '') + '>' + esc(g.name) + '</option>'; }).join('') + '</select>' +
-    '<div class="pacts" style="margin-top:8px"><button class="chip on" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>🔎 ' + t('gm_next') + curN + '</button><button class="chip" data-act="gmall"' + (GM.busy ? ' disabled' : '') + '>⏩ ' + t('gm_all') + '</button><button class="chip" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>📊 ' + t('gm_top') + '</button></div>' +
-    (GM.busy ? '<small id="gm_prog" style="color:var(--muted)">' + t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + '</small>' : (GM.at ? '<small style="color:var(--muted)">' + t('gm_live') + ' ' + agoTxt(GM.at) + ' · ' + GM.items.length + (GM.last ? ' · ' + t('gm_new').replace('{n}', GM.last.n) + (GM.last.wrap ? ' · ' + t('gm_wrap') : '') : '') + '</small>' : '')) + '</div>' +
+    '<div class="card" style="padding:12px"><input type="hidden" id="gm_c" value="' + esc(keep || '__all__') + '">' + gmPickBtn(keep || '__all__') + (GM.pk ? gmPickList(gs, keep || '__all__') : '') +
+    '<div class="pacts" style="margin-top:8px">' + (GM.busy ? '<button class="chip on" data-act="gmstop">⏹ ' + t('gm_stop') + '</button>' : '') + '<button class="chip on" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>🔎 ' + t('gm_next') + curN + '</button><button class="chip" data-act="gmall"' + (GM.busy ? ' disabled' : '') + '>⏩ ' + t('gm_all') + '</button><button class="chip" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>📊 ' + t('gm_top') + '</button></div>' +
+    (GM.busy ? '<small id="gm_prog" style="color:var(--muted)">' + t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + '</small>' : (GM.at ? '<small style="color:var(--muted)">' + t('gm_live') + ' ' + agoTxt(GM.at) + ' · ' + GM.items.length + (GM.last ? ' · ' + t('gm_new').replace('{n}', GM.last.n) + (GM.last.wrap ? ' · ' + t('gm_wrap') : '') : '') + '</small>' : '')) + '<small style="display:block;color:var(--muted);margin-top:4px">' + t('gm_quota') + ' ' + nf(gmQuota(), 0) + ' / ' + nf(GM_QMAX, 0) + '</small></div>' +
     '<div class="chips">' + fl.map(function (c) { return '<button class="chip2 ' + (GM.f === c[0] ? 'on' : '') + '" data-act="gmf" data-v="' + c[0] + '">' + t(c[1]) + ' <b>' + cnt(c[0]) + '</b></button>'; }).join('') + '</div>' +
     (L.length ? '<div class="gmg">' + cards + '</div>' + (allL > L.length ? '<div class="pacts" style="justify-content:center"><button class="chip on" data-act="gmmore">' + t('gm_more') + ' (' + (allL - L.length) + ')</button></div>' : '') : (GM.busy ? '' : '<div class="empty">' + t('gm_none') + '</div>'));
   applyBd(); bdColors().then(applyBd);
@@ -2327,8 +2357,11 @@ var A = {
   gems: function () { go({ type: 'gem' }); },
   stat: function () { go({ type: 'stat' }); },
   apr: function () { go({ type: 'apr' }); },
-  gmscan: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); gmNext(c, false); } },
-  gmall: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); gmNext(c, true); } },
+  gmscan: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); if (c === '__all__') gmAllCols(false); else gmNext(c, false); } },
+  gmstop: function () { GM.stop = 1; },
+  gmpick: function () { GM.pk = !GM.pk; paintGem(); },
+  gmsel: function (v) { store.set('gm_last', v); GM.pk = false; var h = $('#gm_c'); if (h) h.value = v; paintGem(); },
+  gmall: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); if (c === '__all__') gmAllCols(true); else gmNext(c, true); } },
   gmmore: function () { GM.lim += 60; paintGem(); },
   gmtop: function () {
     var ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {}, L = (S.cache.gifts || []).map(function (g) { var r = cols[g.name]; return [g.name, r ? r.c1 || 0 : 0]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8).map(function (x) { return x[0]; });
@@ -2431,6 +2464,7 @@ document.addEventListener('input', function (e) {
     else if (S.tab === 'gifts' && !S.view) { S.g.q = e.target.value; paintGiftList(); }
     else if (S.tab === 'stickers' && !S.view) { S.st.q = e.target.value; paintStickerList(); }
   } else if (e.target.id === 'pq') paintPicker(e.target.value);
+  else if (e.target.id === 'gm_q') { var gq = e.target.value.toLowerCase().trim(); document.querySelectorAll('.gmlist .gmo').forEach(function (b) { b.style.display = !gq || b.dataset.q.indexOf(gq) >= 0 ? '' : 'none'; }); }
   else if (e.target.id === 'gsq') { var q = e.target.value.toLowerCase().trim(); document.querySelectorAll('#modal .gspr[data-q]').forEach(function (b) { b.style.display = !q || b.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); }
   else if (e.target.id === 'arb_fee' || e.target.id === 'arb_min') { var as = arbS(); as.fee = $('#arb_fee').value; as.min = $('#arb_min').value; store.set('arb', as); var al = $('#arb_list'); if (al) al.innerHTML = arbListHtml(); }
   else if (e.target.id === 'gs_n') gsS().num = e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 6);

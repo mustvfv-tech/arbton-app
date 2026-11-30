@@ -301,3 +301,14 @@ body::before{opacity:.9}
 .rcs{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
 .rc{font-size:11px;padding:2px 8px;border-radius:7px;background:rgba(255,200,0,.14);color:#ffc61a}
 .rc.hot{background:rgba(255,80,60,.18);color:#ff7a5c;font-weight:700;display:inline-block;width:fit-content}
+select{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;height:42px;padding:0 10px;color-scheme:dark}
+select option{background:var(--card);color:var(--text)}
+:root[data-theme=light] select{color-scheme:light}
+#gm_c{width:100%;font-size:15px;font-weight:600}
+.gmpick{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:8px 12px;border-radius:14px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-weight:700;font-size:15px;text-align:start}
+.gmpick .lg{width:32px;height:32px}.gmpick b{flex:1}
+.gmlist{margin-top:8px;max-height:340px;overflow:auto;border-radius:14px;border:1px solid var(--line);background:var(--card);padding:6px}
+.gmlist input{width:100%;box-sizing:border-box;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--text);padding:0 10px;margin-bottom:6px}
+.gmo{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:12px;cursor:pointer;color:var(--text)}
+.gmo:active,.gmo.on{background:var(--card2)}
+.gmo .lg{width:36px;height:36px}
