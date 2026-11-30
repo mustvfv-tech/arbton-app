@@ -812,6 +812,17 @@ function gsCard(x, mk) {
   return '<div class="gsc"' + (x[7] ? '' : ' data-act="gsact" data-v="' + esc(x[0]) + '"') + '>' + mb + '<div class="gsn">' + (x[7] ? esc(x[2] || '') : '#' + esc(n)) + '</div>' + gsTile(x[1], x[2], x[3]) +
     '<div class="gsp"><b>' + GEM + nf(ton, 2) + '</b><small>$' + (usd >= 100 ? nf(usd, 0) : nf(usd, 2)) + '</small><small>⭐ ' + nf(Math.round(usd / STAR_USD), 0) + '</small></div></div>';
 }
+function gsShare() {
+  var s = gsS(), el = $('#gsshare'); if (!el || s.mode !== 'sales' || s.cols.length !== 1) return;
+  var g = giftByName(s.cols[0]); if (!g) { el.innerHTML = ''; return; }
+  var lc = function (z) { return (z || []).map(function (x) { return String(x).toLowerCase(); }); }, M = lc(s.m), B = lc(s.bd), Y = lc(s.sym), N = String(s.num || '').trim();
+  Gifts.salesRows(g, 'all').then(function (r) {
+    var rows = r.rows.filter(function (x) {
+      return (!M.length || M.indexOf(String(x[4]).toLowerCase()) >= 0) && (!B.length || B.indexOf(String(x[5]).toLowerCase()) >= 0) && (!Y.length || Y.indexOf(String(x[6]).toLowerCase()) >= 0) && (!N || String(x[3]) === N);
+    });
+    var cur = $('#gsshare'); if (cur) cur.innerHTML = shareHtml(rows, s) + '<div class="note">' + esc(salesNote({ all: rows.length, since: rows.length ? rows[rows.length - 1][0] : null })) + '</div>';
+  }).catch(function () {});
+}
 function paintGsRes() {
   var s = gsS(), box = $('#gsres'); if (!box) return;
   if (s.busy) { box.innerHTML = loadingBox(); return; }
@@ -833,13 +844,13 @@ function paintGsRes() {
     ks.forEach(function (k) { var l = s.res[k]; if (!l || !l.length) return; h += '<div class="gsmk"><span>' + mkTag(k, GS_MKN[k]) + '</span></div><div class="gsr">' + l.map(gsCard).join('') + '</div>'; });
   } else {
     if (!s.rows.length) { box.innerHTML = '<div class="empty">' + (s.page ? t('gs_none') : t('gs_hint')) + '</div>'; return; }
-    h = s.rows.map(function (x) {
+    h = '<div id="gsshare"></div>' + s.rows.map(function (x) {
       var ton = +x[6], usd = gsUsd(ton), ts = Date.parse(x[7]) / 1000;
       return '<div class="row" data-act="gsopen" data-v="' + esc(x[0]) + '">' + gsTile(x[2], x[3], x[4], 'sm') + '<div class="nm">' + esc(x[2]) + ' #' + esc(x[1]) +
         '<div class="sub">' + esc(x[3] || '') + ' · ' + esc(x[4] || '') + '</div></div><div class="pr">' + GEM + nf(ton, 2) + '<div class="sub">$' + nf(usd, usd >= 100 ? 0 : 2) + ' · ⭐ ' + nf(Math.round(usd / STAR_USD), 0) + '</div><div class="sub">' + (ts ? fmtDate(ts) : '') + '</div></div></div>';
     }).join('') + (s.page < s.pages ? '<button class="btn ghost" data-act="gsmore" style="width:100%;margin-top:8px">' + t('gs_more') + '</button>' : '');
   }
-  box.innerHTML = h; applyBd();
+  box.innerHTML = h; applyBd(); if (s.mode === 'sales') gsShare();
 }
 function gsFetchSales(page) {
   var s = gsS(); s.busy = true; s.err = ''; paintGsRes();
@@ -1966,7 +1977,7 @@ var A = {
   cpcur: function (v) { S.cpState.cur = v; paintCP(); },
   cpstyle: function (v) { S.cpState.style = v; paintCP(); },
   cpmkt: function (v) { S.cpState.market = v; S.cpState.sn = 40; paintCP(); },
-  shp: function (v) { S.cpState.shp = v; paintCP(); },
+  shp: function (v) { if ($('#gsshare')) { gsS().shp = v; gsShare(); } else { S.cpState.shp = v; paintCP(); } },
   smore: function () { S.cpState.sn = (S.cpState.sn || 40) + 40; paintCP(); },
   nft: function (v) { if (v) openTg('https://t.me/nft/' + encodeURIComponent(v)); },
   cpmodels: function () { go({ type: 'models', id: S.cp.gid }); },
