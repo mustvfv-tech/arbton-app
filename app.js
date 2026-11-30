@@ -1190,13 +1190,28 @@ function paintModels(g) {
 }
 /* ---------- شارت الهدية الحي: مبيعات فعلية / فلور (لكل سوق) + تابات المبيعات والفوليوم ---------- */
 function salesNote(r) { return t('sales_note').replace('{n}', r.all).replace('{d}', r.since ? fmtDate(r.since) : '—'); }
+function shareHtml(rows, st) {
+  var per = st.shp || 'all', now = Math.floor(Date.now() / 1000), W = { d1: 86400, d7: 604800, d30: 2592000 };
+  var r = per === 'all' ? rows : rows.filter(function (x) { return x[0] >= now - W[per]; });
+  var by = {}, n = 0, vol = 0;
+  r.forEach(function (x) { if (!(x[1] > 0)) return; var m = String(x[2] || '?').toLowerCase(); m = m === 'telegram' ? 'tg' : m; var b = by[m] || (by[m] = { n: 0, v: 0 }); b.n++; b.v += x[1]; n++; vol += x[1]; });
+  var pills = [['d1', '24H'], ['d7', '7D'], ['d30', '30D'], ['all', t('w_all')]].map(function (p) { return '<button class="' + (per === p[0] ? 'on' : '') + '" data-act="shp" data-v="' + p[0] + '" style="flex:1">' + p[1] + '</button>'; }).join('');
+  var keys = Object.keys(by).sort(function (x, y) { return by[y].n - by[x].n; });
+  var body = !n ? '<div class="empty" style="padding:14px">' + t('no_sales') + '</div>' : keys.map(function (k, i) {
+    var pn = by[k].n / n * 100, pv = by[k].v / vol * 100;
+    return '<div class="vb"><div class="vbh"><span>' + (i === 0 ? '🔥 ' : '') + esc(mktName(k)) + '</span><b>' + nf(pn, 1) + '%</b><span>' + by[k].n + ' ' + t('sales_count') + '</span></div><div class="vbar"><i style="width:' + Math.max(3, pn).toFixed(0) + '%"></i></div>' +
+      '<div class="vbh" style="margin-top:4px;font-size:12px;color:var(--muted)"><span>' + t('sh_by_vol') + '</span><b style="color:var(--text)">' + nf(pv, 1) + '%</b><span>' + gvBig(by[k].v) + '</span></div></div>';
+  }).join('');
+  return '<div class="card" style="padding:12px"><div class="vt">' + t('sh_title') + '</div><div class="seg" style="display:flex;gap:6px;margin:8px 0">' + pills + '</div>' + body +
+    (n && n < 20 ? '<small style="color:var(--muted)">' + t('sh_few').replace('{n}', n) + '</small>' : '') + '</div>';
+}
 function renderSalesTab(g, model) {
   return function (box, st, alive) {
     Gifts.salesRows(g, st.market, model).then(function (r) {
       if (!alive()) return;
       if (!r.rows.length) { box.innerHTML = '<div class="empty">' + t('no_sales') + '</div>'; return; }
       var n = st.sn || 40;
-      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div><div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
+      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div>' + (st.market === 'all' ? shareHtml(r.rows, st) : '') + '<div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
         r.rows.slice(0, n).map(function (x) {
           var mdl = x[4] || model || '';
           return '<div class="srow ss" data-act="nft" data-v="' + esc(x[7]) + '"><span class="sd">' + fmtDate(x[0]) + '</span><b>' + gv(x[1]) + '</b><span>' + esc(mktName(x[2] === 'telegram' ? 'tg' : x[2])) + '</span><span class="sg">' + gsTile(g.name, mdl, x[5], 'sm') + '<span class="sn">' + (x[3] != null ? '#' + x[3] : '') + (mdl ? '<br>' + esc(mdl) : '') + (x[5] ? '<br><small>' + esc(x[5]) + '</small>' : '') + '</span></span></div>';
@@ -1951,6 +1966,7 @@ var A = {
   cpcur: function (v) { S.cpState.cur = v; paintCP(); },
   cpstyle: function (v) { S.cpState.style = v; paintCP(); },
   cpmkt: function (v) { S.cpState.market = v; S.cpState.sn = 40; paintCP(); },
+  shp: function (v) { S.cpState.shp = v; paintCP(); },
   smore: function () { S.cpState.sn = (S.cpState.sn || 40) + 40; paintCP(); },
   nft: function (v) { if (v) openTg('https://t.me/nft/' + encodeURIComponent(v)); },
   cpmodels: function () { go({ type: 'models', id: S.cp.gid }); },
