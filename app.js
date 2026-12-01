@@ -232,10 +232,20 @@ function calcUpdate(id) {
     '<div class="kv"><span>' + t('c_roi') + '</span><b class="' + (roi >= 0 ? 'up-t' : 'down-t') + '">' + (roi >= 0 ? '+' : '') + roi.toFixed(2) + '%</b></div>';
 }
 function workerOn() { return !!(CONFIG.WORKER_URL && window.Telegram && Telegram.WebApp && Telegram.WebApp.initData); }
-function workerPost(path, body) {
+// قاطع دائرة: لو مصدر الأسعار (Gift Satellite) رجّع أخطاء كتير ورا بعض، نوقف الفحوص الجماعية دقيقتين بدل ما نزوّد الضغط عليه
+var GSB = { fail: 0, until: 0 };
+function workerPost(path, body, bulk) {
+  var gsP = path === '/api/gs' && body.kind !== 'collections';
+  if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
   body.initData = Telegram.WebApp.initData;
   return fetch(CONFIG.WORKER_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; });
+    .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; }).then(function (r) {
+      if (gsP) {
+        var bad = !r || !r.ok || (r.errs && Object.keys(r.errs).length > 0);
+        if (bad) { GSB.fail++; if (GSB.fail >= 8 && Date.now() >= GSB.until) { GSB.until = Date.now() + 120000; GSB.fail = 0; try { toast(t('gs_paused')); } catch (e) {} } } else GSB.fail = 0;
+      }
+      return r;
+    });
 }
 function toast(msg) { try { Telegram.WebApp.showAlert(msg); } catch (e) { alert(msg); } }
 function modal(html) { var m = $('#modal'); m.innerHTML = '<div class="sheet">' + html + '</div>'; m.classList.remove('hidden'); }
@@ -793,6 +803,7 @@ function gsPickRows(kind) {
   var s = gsS(), a = s.attrs || {}, list, ph = { col: null, m: t('gs_models'), bd: t('gs_bds'), sym: t('gs_syms') }[kind];
   if (kind === 'col') list = S.gscols && S.gscols.length ? S.gscols : (S.cache.gifts || []).map(function (x) { return x.name; }).sort();
   else if (kind === 'bd' && !s.col) list = Object.keys(BDN).sort();
+  else if (kind === 'bd' && !(a.backdrops && a.backdrops.length)) list = Object.keys(BDN).sort();
   else list = ((kind === 'm' ? a.models : kind === 'bd' ? a.backdrops : (a.patterns || a.symbols)) || []).map(function (x) { return x.name; });
   var cur = kind === 'col' ? s.cols : s[kind], h = ph ? '<button class="opt gspr' + (cur.length ? '' : ' on') + '" data-act="gspsel" data-v="' + kind + '" data-n=""><span>' + esc(ph) + '</span></button>' : '';
   if (kind === 'col') h = '<button class="opt gspr' + (cur.length ? '' : ' on') + '" data-act="gspsel" data-v="col" data-n=""><span>' + esc(t('gs_gift')) + '</span></button><button class="opt gspr' + (list.length && cur.length === list.length ? ' on' : '') + '" data-act="gspsel" data-v="col" data-n="*all"><span>☑ ' + esc(t('gs_all')) + ' (' + list.length + ')</span></button>';
@@ -803,11 +814,18 @@ function gsPickRows(kind) {
 }
 function gsLoadAttrs() {
   var s = gsS(); if (!s.col || !workerOn()) return;
-  var col = s.col;
+  var col = s.col, g = giftByName(col);
   workerPost('/api/gs', { kind: 'attrs', collection: col }).then(function (r) {
     if (s.col !== col || !S.view || S.view.type !== 'gsearch') return;
-    s.attrs = r && r.ok && r.data ? r.data : { models: [], backdrops: [], patterns: [] };
-    paintGsearch();
+    var d = r && r.ok && r.data ? r.data : null, needM = !d || !(d.models && d.models.length), needB = !d || !(d.backdrops && d.backdrops.length);
+    // لو المصدر مش بيرد: نجيب النماذج من بيانات التطبيق والباجراوند من قائمة changes.tg
+    return Promise.all([needM && g ? Gifts.models(g.id).catch(function () { return []; }) : Promise.resolve(null), needB ? bdColors() : Promise.resolve()]).then(function (z) {
+      if (s.col !== col || !S.view || S.view.type !== 'gsearch') return;
+      d = d || { models: [], backdrops: [], patterns: [] };
+      if (needM && z[0]) d.models = z[0].map(function (m) { return { name: m.name }; });
+      if (needB) d.backdrops = Object.keys(BDN).sort().map(function (n) { return { name: n }; });
+      s.attrs = d; paintGsearch();
+    });
   });
 }
 function gsCard(x, mk) {
@@ -835,7 +853,7 @@ function gsMulti(list, fresh) {
   function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + done + ' / ' + tot + '</div>'; }
   function merge(c, data) { Object.keys(data || {}).forEach(function (k) { (data[k] || []).forEach(function (x) { var key = c + '|' + k + '|' + x[0]; if (s.seen[key]) return; s.seen[key] = 1; (s.perCol[c] = s.perCol[c] || []).push({ x: x, k: k }); }); }); }
   function fetchCol(c, attempt) {
-    return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
+    return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }, true).then(function (r) {
       var okd = !!(r && r.ok && r.data), partial = okd && Object.keys(r.errs || {}).length > 0;
       if (okd) merge(c, r.data);
       if ((!okd || partial) && attempt < 3) return delay(600 * attempt).then(function () { return fetchCol(c, attempt + 1); });
@@ -852,7 +870,7 @@ function gsMulti(list, fresh) {
       var jobs = []; arr.forEach(function (x) { x.names.forEach(function (n) { jobs.push([x.c, n]); }); }); jobs = jobs.slice(0, 3000); var d2 = 0, t2 = jobs.length;
       var dp = function () { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + t('gs_deep') + ' ' + d2 + ' / ' + t2 + ' · ' + capped.length + ' ' + t('gs_gifts_n') + '</div>'; };
       var w2 = function () { if (s.runTok !== tok || GM_QMAX <= gmQuota()) return Promise.resolve(); var j = jobs.shift(); if (!j) return Promise.resolve(); gmQ(1);
-        return workerPost('/api/gs', { kind: 'search', collection: j[0], models: [j[1]], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { if (r && r.ok && r.data) merge(j[0], r.data); }).catch(function () {}).then(function () { d2++; if (d2 % 5 === 0) dp(); return w2(); }); };
+        return workerPost('/api/gs', { kind: 'search', collection: j[0], models: [j[1]], backdrops: s.bd, symbols: s.sym, number: s.num }, true).then(function (r) { if (r && r.ok && r.data) merge(j[0], r.data); }).catch(function () {}).then(function () { d2++; if (d2 % 5 === 0) dp(); return w2(); }); };
       dp(); return Promise.all([w2(), w2(), w2()]);
     });
   }
@@ -867,7 +885,7 @@ function gsMulti(list, fresh) {
 function paintGsRes() {
   var s = gsS(), box = $('#gsres'); if (!box) return;
   if (s.busy) { box.innerHTML = loadingBox(); return; }
-  if (s.err) { box.innerHTML = '<div class="empty">' + esc(s.err) + '</div>'; return; }
+  if (s.err) { box.innerHTML = '<div class="empty" style="white-space:pre-line">' + esc(s.err) + '</div>'; return; }
   var h = '';
   if (s.mode === 'list') {
     if (s.multi && s.multi.length) {
@@ -989,7 +1007,7 @@ function gmPatNums() {
 }
 // from/cnt: شريحة النماذج اللي هتتفحص (فحص على مراحل). light: مجموعات أكبر لفحص أسرع (أعلى 8)
 function gmScanCol(g, from, cnt, light, short) {
-  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; return function () { gmQ(1); return workerPost('/api/gs', b).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
+  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; return function () { gmQ(1); return workerPost('/api/gs', b, true).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
   return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
     var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
     ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 0.5, U: 0.5 }[m.tier] != null ? 0.5 : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
@@ -1005,7 +1023,7 @@ function gmScanCol(g, from, cnt, light, short) {
     gmChunk(slice, light ? 5 : 3).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: ['Black'] })); });
     if (from === 0) { jobs.push(q({ models: [], backdrops: ['Black'] })); if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] })); }
     GM.jt += jobs.length;
-    return gmPool(jobs, 4, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
+    return gmPool(jobs, light ? 2 : 4, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
       var seen = {}, out = [], cf = g.floor || 0;
       L.forEach(function (d) { Object.keys(d || {}).forEach(function (mk) { (d[mk] || []).forEach(function (x) {
         var price = +x[5]; if (!(price > 0) || seen[x[0]] || GM.seen[x[0]]) return; seen[x[0]] = 1;
@@ -1056,7 +1074,7 @@ function gmAllCols(loop) {
         GM.ctot = cols.length - left().length; if (S.view && S.view.type === 'gem') gmProg();
       }).catch(function () {}).then(w);
     };
-    return Promise.all([w(), w(), w()]).then(function () { if (S.view && S.view.type === 'gem') paintGem(); if (loop && !GM.stop) return rnd(); });
+    return Promise.all([w(), w()]).then(function () { if (S.view && S.view.type === 'gem') paintGem(); if (loop && !GM.stop) return rnd(); });
   };
   paintGem(); rnd().catch(function () {}).then(function () { GM.busy = false; GM.at = Date.now(); GM.last = { n: GM.items.filter(function (x) { return x.b === GM.batch; }).length, wrap: false }; if (S.view && S.view.type === 'gem') paintGem(); });
 }
@@ -2282,8 +2300,9 @@ var A = {
   credit: function (v, el, e) { if (e && e.preventDefault) e.preventDefault(); openTg('https://t.me/GiftChanges'); },
   diag: function () {
     modal('<h3>' + t('diagnostics') + '</h3><div id="dg" class="loading">' + t('loading') + '</div>');
-    Gifts.diagnose().then(function (rows) {
-      var el = $('#dg'); if (!el) return;
+    Promise.all([Gifts.diagnose(), workerOn() ? workerPost('/api/gs', { kind: 'diag' }).catch(function () { return null; }) : Promise.resolve(null)]).then(function (z) {
+      var rows = z[0], gd = z[1] && z[1].ok && z[1].data, el = $('#dg'); if (!el) return;
+      if (gd) { var gl = { gs_collections: 'Gift Satellite (collections)', gs_search: 'Gift Satellite (search)', thermos: 'Thermos (fallback)' }; Object.keys(gl).forEach(function (k) { if (gd[k]) rows = rows.concat([[gl[k], gd[k].ok, 'HTTP ' + gd[k].s + (gd[k].b ? ' · ' + gd[k].b : '')]]); }); }
       var sc = document.querySelector('script[src^="app.js"]'), idata = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
       rows = rows.concat([['Worker URL (config.js)', !!CONFIG.WORKER_URL, CONFIG.WORKER_URL ? 'set' : 'empty'], ['Telegram initData', idata, idata ? 'ok' : 'missing — open from the bot menu button'], ['Files', true, sc ? sc.getAttribute('src') : '?']]);
       el.className = '';
@@ -2306,7 +2325,7 @@ var A = {
       var cnt = function (r) { var n = 0; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { n += (r.data[k] || []).length; }); return n; };
       var one = function (att) { return workerPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { var part = r && r.ok && Object.keys(r.errs || {}).length; if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return one(att + 1); }).then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; }); return r; }); };
       one(1).then(function (r) {
-        s.busy = false; if (!r || !r.ok) { s.err = t('gs_err') + (r && r.error ? ' (' + r.error + ')' : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')'; s.res = null; } } paintGsRes();
+        s.busy = false; if (!r || !r.ok) { s.err = t('gs_err') + (r && r.error ? ' (' + r.error + ')' : '') + (/50\d|429/.test(String(r && r.error || '')) ? ' — ' + t('gs_src_down') : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')' + (/HTTP 5|net /.test(r.errs[ek[0]]) ? '\n' + t('gs_down') : ''); s.res = null; } } paintGsRes();
       });
       return;
     }
