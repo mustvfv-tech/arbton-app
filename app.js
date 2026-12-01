@@ -242,7 +242,7 @@ function workerPost(path, body, bulk) {
     .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; }).then(function (r) {
       if (gsP) {
         var bad = !r || !r.ok || (r.errs && Object.keys(r.errs).length > 0);
-        if (bad) { GSB.fail++; if (GSB.fail >= 8 && Date.now() >= GSB.until) { GSB.until = Date.now() + 120000; GSB.fail = 0; try { toast(t('gs_paused')); } catch (e) {} } } else GSB.fail = 0;
+        if (bad) { GSB.fail++; if (GSB.fail >= 8 && Date.now() >= GSB.until) { GSB.until = Date.now() + 120000; GSB.fail = 0; if (bulk) { try { toast(t('gs_paused')); } catch (e) {} } } } else GSB.fail = 0;
       }
       return r;
     });
@@ -856,9 +856,9 @@ function gsMulti(list, fresh) {
     return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
       var d = r && r.ok && r.data, ks = d ? Object.keys(d) : [], nulls = ks.filter(function (k) { return d[k] == null; }).length, total = !d || (ks.length > 0 && nulls === ks.length), partial = !total && nulls > 0;
       if (d && !total) merge(c, d);
-      if ((total || partial) && attempt < 4) return delay(1200 * attempt).then(function () { return fetchCol(c, attempt + 1); });
+      if ((total || partial) && attempt < 3) return delay(700 * attempt).then(function () { return fetchCol(c, attempt + 1); });
       if (total) s.bad[c] = 'f'; else if (partial) s.bad[c] = 'p'; else delete s.bad[c];
-    }).catch(function () { if (attempt < 4) return delay(1200 * attempt).then(function () { return fetchCol(c, attempt + 1); }); s.bad[c] = 'f'; });
+    }).catch(function () { if (attempt < 3) return delay(700 * attempt).then(function () { return fetchCol(c, attempt + 1); }); s.bad[c] = 'f'; });
   }
   // بنمشي بالراحة (طلب واحد في المرة) ولو المصدر بدأ يرجّع أخطاء بنبطّأ ونستنى، ولو فضل واقع بنوقف بدل ما نضغط عليه
   var cf = 0, aborted = false;
@@ -866,8 +866,8 @@ function gsMulti(list, fresh) {
     if (s.runTok !== tok || aborted) return Promise.resolve(); var c = q.shift(); if (!c) return Promise.resolve();
     return fetchCol(c, 1).then(function () {
       done++; if (s.bad[c] === 'f') cf++; else cf = 0; prog();
-      if (cf >= 10) { aborted = true; q.forEach(function (x) { s.bad[x] = 'f'; }); q = []; s.down = true; return; }
-      return delay(cf >= 4 ? 15000 : cf >= 2 ? 3000 : 200).then(w);
+      if (cf >= 4) { aborted = true; q.forEach(function (x) { s.bad[x] = 'f'; }); q = []; s.down = true; return; }
+      return cf ? delay(1500).then(w) : w();
     });
   }
   // المرحلة 2: أي هدية سوق فيها وصل لحد 20 نتيجة (الحد الأقصى للـ API) نفحصها نموذج نموذج عشان نجيب الباقي
@@ -883,7 +883,7 @@ function gsMulti(list, fresh) {
       dp(); return Promise.all([w2(), w2()]);
     });
   }
-  w().then(deep).then(function () {
+  Promise.all([w(), w(), w()]).then(deep).then(function () {
     if (s.runTok !== tok) return; s.busy = false;
     s.multi = (s.order || []).map(function (c) { var it = (s.perCol[c] || []).slice(); it.sort(function (p, q2) { return p.x[5] - q2.x[5]; }); return { c: c, items: it }; });
     s.multi.sort(function (p, q2) { return (q2.items.length ? 1 : 0) - (p.items.length ? 1 : 0); });
