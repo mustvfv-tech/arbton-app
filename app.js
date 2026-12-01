@@ -850,7 +850,7 @@ function gsMulti(list, fresh) {
   s.res = s.res || {}; s.busy = true; s.err = ''; s.down = false; var tok = s.runTok = (s.runTok || 0) + 1, q = list.slice(), done = 0, tot = list.length;
   var delay = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   paintGsRes();
-  function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + done + ' / ' + tot + '</div>'; }
+  function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + Math.max(0, done) + ' / ' + tot + '</div>' + (coolUntil > Date.now() ? '<div class="note" style="text-align:center">⏳ ' + t('gs_wait') + ' (' + Math.ceil((coolUntil - Date.now()) / 1000) + 's)</div>' : ''); }
   function merge(c, data) { Object.keys(data || {}).forEach(function (k) { (data[k] || []).forEach(function (x) { var key = c + '|' + k + '|' + x[0]; if (s.seen[key]) return; s.seen[key] = 1; (s.perCol[c] = s.perCol[c] || []).push({ x: x, k: k }); }); }); }
   function fetchCol(c, attempt) {
     return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
@@ -860,14 +860,21 @@ function gsMulti(list, fresh) {
       if (total) s.bad[c] = 'f'; else if (partial) s.bad[c] = 'p'; else delete s.bad[c];
     }).catch(function () { if (attempt < 3) return delay(700 * attempt).then(function () { return fetchCol(c, attempt + 1); }); s.bad[c] = 'f'; });
   }
-  // بنمشي بالراحة (طلب واحد في المرة) ولو المصدر بدأ يرجّع أخطاء بنبطّأ ونستنى، ولو فضل واقع بنوقف بدل ما نضغط عليه
-  var cf = 0, aborted = false;
+  // لو المصدر حدّ السرعة (أخطاء ورا بعض) بنوقف 30 ثانية، نبطّأ، ونعيد اللي فشل تلقائيًا (لحد 3 مرات) بدل ما نوقف
+  var cf = 0, cools = 0, coolUntil = 0, slow = false, recent = [], aborted = false;
   function w() {
-    if (s.runTok !== tok || aborted) return Promise.resolve(); var c = q.shift(); if (!c) return Promise.resolve();
+    if (s.runTok !== tok || aborted) return Promise.resolve();
+    var wt = coolUntil - Date.now(); if (wt > 0) return delay(Math.min(wt, 1000)).then(function () { prog(); return w(); });
+    var c = q.shift(); if (!c) return Promise.resolve();
     return fetchCol(c, 1).then(function () {
-      done++; if (s.bad[c] === 'f') cf++; else cf = 0; prog();
-      if (cf >= 4) { aborted = true; q.forEach(function (x) { s.bad[x] = 'f'; }); q = []; s.down = true; return; }
-      return cf ? delay(1500).then(w) : w();
+      done++;
+      if (s.bad[c] === 'f') { cf++; recent.push(c); } else { cf = 0; recent = []; }
+      if (cf >= 3 && Date.now() >= coolUntil) {
+        cools++; cf = 0;
+        if (cools > 3) { aborted = true; q.forEach(function (x) { s.bad[x] = 'f'; }); q = []; s.down = true; return; }
+        recent.forEach(function (x) { delete s.bad[x]; done--; }); q = recent.concat(q); recent = []; coolUntil = Date.now() + 30000; slow = true;
+      }
+      prog(); return delay(slow ? 1200 : 0).then(w);
     });
   }
   // المرحلة 2: أي هدية سوق فيها وصل لحد 20 نتيجة (الحد الأقصى للـ API) نفحصها نموذج نموذج عشان نجيب الباقي
