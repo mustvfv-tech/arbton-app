@@ -847,20 +847,29 @@ function gsShare() {
 // بحث كل الهدايا: إعادة محاولة تلقائية + دمج بدون تكرار + عرض كل النتايج
 function gsMulti(list, fresh) {
   var s = gsS(); if (fresh) { s.perCol = {}; s.bad = {}; s.exp = {}; s.order = s.cols.slice(); s.seen = {}; }
-  s.res = s.res || {}; s.busy = true; s.err = ''; var tok = s.runTok = (s.runTok || 0) + 1, q = list.slice(), done = 0, tot = list.length;
+  s.res = s.res || {}; s.busy = true; s.err = ''; s.down = false; var tok = s.runTok = (s.runTok || 0) + 1, q = list.slice(), done = 0, tot = list.length;
   var delay = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   paintGsRes();
   function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + done + ' / ' + tot + '</div>'; }
   function merge(c, data) { Object.keys(data || {}).forEach(function (k) { (data[k] || []).forEach(function (x) { var key = c + '|' + k + '|' + x[0]; if (s.seen[key]) return; s.seen[key] = 1; (s.perCol[c] = s.perCol[c] || []).push({ x: x, k: k }); }); }); }
   function fetchCol(c, attempt) {
-    return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }, true).then(function (r) {
-      var okd = !!(r && r.ok && r.data), partial = okd && Object.keys(r.errs || {}).length > 0;
-      if (okd) merge(c, r.data);
-      if ((!okd || partial) && attempt < 3) return delay(600 * attempt).then(function () { return fetchCol(c, attempt + 1); });
-      if (!okd || partial) s.bad[c] = 1; else delete s.bad[c];
-    }).catch(function () { if (attempt < 3) return delay(600 * attempt).then(function () { return fetchCol(c, attempt + 1); }); s.bad[c] = 1; });
+    return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
+      var d = r && r.ok && r.data, ks = d ? Object.keys(d) : [], nulls = ks.filter(function (k) { return d[k] == null; }).length, total = !d || (ks.length > 0 && nulls === ks.length), partial = !total && nulls > 0;
+      if (d && !total) merge(c, d);
+      if ((total || partial) && attempt < 4) return delay(1200 * attempt).then(function () { return fetchCol(c, attempt + 1); });
+      if (total) s.bad[c] = 'f'; else if (partial) s.bad[c] = 'p'; else delete s.bad[c];
+    }).catch(function () { if (attempt < 4) return delay(1200 * attempt).then(function () { return fetchCol(c, attempt + 1); }); s.bad[c] = 'f'; });
   }
-  function w() { if (s.runTok !== tok) return Promise.resolve(); var c = q.shift(); if (!c) return Promise.resolve(); return fetchCol(c, 1).then(function () { done++; prog(); return w(); }); }
+  // بنمشي بالراحة (طلب واحد في المرة) ولو المصدر بدأ يرجّع أخطاء بنبطّأ ونستنى، ولو فضل واقع بنوقف بدل ما نضغط عليه
+  var cf = 0, aborted = false;
+  function w() {
+    if (s.runTok !== tok || aborted) return Promise.resolve(); var c = q.shift(); if (!c) return Promise.resolve();
+    return fetchCol(c, 1).then(function () {
+      done++; if (s.bad[c] === 'f') cf++; else cf = 0; prog();
+      if (cf >= 10) { aborted = true; q.forEach(function (x) { s.bad[x] = 'f'; }); q = []; s.down = true; return; }
+      return delay(cf >= 4 ? 15000 : cf >= 2 ? 3000 : 200).then(w);
+    });
+  }
   // المرحلة 2: أي هدية سوق فيها وصل لحد 20 نتيجة (الحد الأقصى للـ API) نفحصها نموذج نموذج عشان نجيب الباقي
   function deep() {
     if (s.runTok !== tok || !(s.bd.length || s.sym.length || s.num)) return Promise.resolve();
@@ -869,16 +878,17 @@ function gsMulti(list, fresh) {
     return Promise.all(capped.map(function (c) { var g = giftByName(c); return (g ? Gifts.models(g.id) : Promise.resolve([])).then(function (ms) { return { c: c, names: (ms || []).map(function (m) { return m.name; }).filter(Boolean) }; }).catch(function () { return { c: c, names: [] }; }); })).then(function (arr) {
       var jobs = []; arr.forEach(function (x) { x.names.forEach(function (n) { jobs.push([x.c, n]); }); }); jobs = jobs.slice(0, 3000); var d2 = 0, t2 = jobs.length;
       var dp = function () { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + t('gs_deep') + ' ' + d2 + ' / ' + t2 + ' · ' + capped.length + ' ' + t('gs_gifts_n') + '</div>'; };
-      var w2 = function () { if (s.runTok !== tok || GM_QMAX <= gmQuota()) return Promise.resolve(); var j = jobs.shift(); if (!j) return Promise.resolve(); gmQ(1);
+      var w2 = function () { if (s.down) return Promise.resolve(); if (s.runTok !== tok || GM_QMAX <= gmQuota()) return Promise.resolve(); var j = jobs.shift(); if (!j) return Promise.resolve(); gmQ(1);
         return workerPost('/api/gs', { kind: 'search', collection: j[0], models: [j[1]], backdrops: s.bd, symbols: s.sym, number: s.num }, true).then(function (r) { if (r && r.ok && r.data) merge(j[0], r.data); }).catch(function () {}).then(function () { d2++; if (d2 % 5 === 0) dp(); return w2(); }); };
-      dp(); return Promise.all([w2(), w2(), w2()]);
+      dp(); return Promise.all([w2(), w2()]);
     });
   }
-  Promise.all([w(), w(), w()]).then(deep).then(function () {
+  w().then(deep).then(function () {
     if (s.runTok !== tok) return; s.busy = false;
     s.multi = (s.order || []).map(function (c) { var it = (s.perCol[c] || []).slice(); it.sort(function (p, q2) { return p.x[5] - q2.x[5]; }); return { c: c, items: it }; });
     s.multi.sort(function (p, q2) { return (q2.items.length ? 1 : 0) - (p.items.length ? 1 : 0); });
-    if (!s.multi.some(function (g) { return g.items.length; }) && Object.keys(s.bad).length === s.multi.length) { s.err = t('gs_err'); s.multi = null; }
+    if (!s.multi.some(function (g) { return g.items.length; }) && Object.keys(s.bad).length === s.multi.length) { s.err = t('gs_err') + '\n' + t('gs_down'); s.multi = null; }
+    else if (s.down) toast(t('gs_down'));
     paintGsRes();
   });
 }
@@ -1007,7 +1017,7 @@ function gmPatNums() {
 }
 // from/cnt: شريحة النماذج اللي هتتفحص (فحص على مراحل). light: مجموعات أكبر لفحص أسرع (أعلى 8)
 function gmScanCol(g, from, cnt, light, short) {
-  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; return function () { gmQ(1); return workerPost('/api/gs', b, true).then(function (r) { return r && r.ok && r.data ? r.data : {}; }).catch(function () { return {}; }); }; };
+  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; var run = function (att) { gmQ(1); return workerPost('/api/gs', b, true).then(function (r) { if (r && r.error === 'paused' && att < 3) return new Promise(function (y) { setTimeout(y, Math.max(1000, GSB.until - Date.now() + 500)); }).then(function () { return run(att + 1); }); var d = r && r.ok && r.data ? r.data : null, ks = d ? Object.keys(d) : [], all = !d || (ks.length && ks.every(function (k) { return d[k] == null; })); if (all && att < 2) return new Promise(function (y) { setTimeout(y, 1500); }).then(function () { return run(att + 1); }); return d || {}; }).catch(function () { return {}; }); }; return function () { return run(0); }; };
   return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
     var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
     ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 0.5, U: 0.5 }[m.tier] != null ? 0.5 : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
@@ -1023,7 +1033,7 @@ function gmScanCol(g, from, cnt, light, short) {
     gmChunk(slice, light ? 5 : 3).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: ['Black'] })); });
     if (from === 0) { jobs.push(q({ models: [], backdrops: ['Black'] })); if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] })); }
     GM.jt += jobs.length;
-    return gmPool(jobs, light ? 2 : 4, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
+    return gmPool(jobs, light ? 2 : 3, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
       var seen = {}, out = [], cf = g.floor || 0;
       L.forEach(function (d) { Object.keys(d || {}).forEach(function (mk) { (d[mk] || []).forEach(function (x) {
         var price = +x[5]; if (!(price > 0) || seen[x[0]] || GM.seen[x[0]]) return; seen[x[0]] = 1;
