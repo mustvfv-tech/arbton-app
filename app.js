@@ -1273,7 +1273,7 @@ function paintRank(box) {
   box.innerHTML = loadingBox();
   workerPost('/api/rank', {}).then(function (r) {
     if (!box.isConnected || S.g.tab !== 'rank') return;
-    if (!r || !r.ok || !r.rows || !r.rows.length) return box.innerHTML = '<div class="empty"><p>' + t('rank_fail') + '</p><button class="btn" data-act="rankretry">' + t('retry') + '</button></div>';
+    if (!r || !r.ok || !r.rows || !r.rows.length) { S.rankErr = r || { error: 'no_response' }; return box.innerHTML = '<div class="empty"><p>' + t('rank_fail') + '</p><p class="note">' + esc((r && (r.error || '') + ' ' + (r.detail || '')) || 'no response') + '</p><button class="btn" data-act="rankretry">' + t('retry') + '</button> <button class="btn ghost" data-act="rankdiag">' + t('rank_diag') + '</button></div>'; }
     var prev = 0, h = '<div class="rk rkh"><span>#</span><span></span><span>' + t('rank_col') + '</span><span>' + t('rank_net') + '</span><span style="text-align:right">' + t('rank_cap') + '</span></div>';
     r.rows.forEach(function (x) {
       if (prev && x.rank > prev + 1) h += '<div class="rk rkg"><span>···</span><span></span><span>' + (x.rank - prev - 1) + ' ' + t('rank_more') + '</span><span></span><span></span></div>';
@@ -2383,6 +2383,7 @@ var A = {
   gretry: function () { Gifts.reset(); S.cache.gifts = null; render(); },
   gtab: function (v) { S.g.tab = v; paintGifts(); },
   rankretry: function () { var b = $('#glist'); if (b) workerPost('/api/rank', { fresh: true }).then(function () { paintRank(b); }); },
+  rankdiag: function () { var tx = JSON.stringify(S.rankErr || {}, null, 1).slice(0, 6000); try { navigator.clipboard.writeText(tx); } catch (e) {} modal('<h3>' + t('rank_diag') + '</h3><textarea style="width:100%;height:240px;direction:ltr" readonly>' + esc(tx) + '</textarea><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); },
   rankopen: function () { try { Telegram.WebApp.openLink('https://gramnews.org/numbers'); } catch (e) { window.open('https://gramnews.org/numbers', '_blank'); } },
   arb: function () { go({ type: 'arb' }); },
   gsrch: function (v) { gsS().mode = v === 'sales' ? 'sales' : 'list'; go({ type: 'gsearch' }); },
