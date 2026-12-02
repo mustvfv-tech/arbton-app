@@ -238,7 +238,7 @@ function workerPost(path, body, bulk) {
   var gsP = path === '/api/gs' && body.kind !== 'collections';
   if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
   body.initData = Telegram.WebApp.initData;
-  return fetch(CONFIG.WORKER_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  return fetch(CONFIG.WORKER_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(40000) : undefined })
     .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; }).then(function (r) {
       if (gsP) {
         var bad = !r || !r.ok || (r.errs && Object.keys(r.errs).length > 0);
@@ -2123,7 +2123,7 @@ var A = {
   stk: function (v) { go({ type: 'sticker', id: v }); },
   sttab: function (v) { S.st.tab = v; paintStickers(); },
   stview: function (v) { S.st.map = v === 'map'; paintStickers(); },
-  ckind: function (v) { S.c.kind = v; S.c.tab = 'all'; S.c.q = ''; S.c.map = S.c.map; vCrypto(S.tok); },
+  ckind: function (v) { S.c.kind = v; S.c.tab = 'all'; S.c.q = ''; vCrypto(S.tok); },
   nsrc: function (v) { S.c.nsrc = v; var b = $('#news_box'); if (b && S.cache.news) b.innerHTML = newsListHtml(S.cache.news); },
   nopen: function (v) { openExt(v); },
   ntr: function (v) { openExt('https://translate.google.com/translate?sl=auto&tl=ar&u=' + encodeURIComponent(v)); },

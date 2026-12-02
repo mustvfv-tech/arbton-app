@@ -1,3 +1,5 @@
+/* مهلة 25 ثانية لأي طلب شبكة بدل ما الشاشة تفضل تحمّل للأبد */
+(function () { var f = window.fetch; if (!f || typeof AbortSignal === 'undefined' || !AbortSignal.timeout) return; window.fetch = function (u, o) { o = o || {}; if (!o.signal && typeof u === 'string') o = Object.assign({}, o, { signal: AbortSignal.timeout(25000) }); return f.call(window, u, o); }; })();
 // ====== طبقة البيانات: العملات (CoinGecko + Binance) + الهدايا (TG Gifts حي، مع احتياطي تجريبي) ======
 (function () {
   const cache = new Map();
