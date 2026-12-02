@@ -991,7 +991,7 @@ function gramLoad() {
 }
 function paintGifts() {
   var g = S.g; gramLoad();
-  var tabs = [['all', ICON.gifts, t('all_gifts')], ['hot', ICON.fire, t('hot')], ['fav', ICON.heartS, t('favorites')], ['gain', ICON.up, t('gainers')], ['loss', ICON.down, t('losers')], ['deals', ICON.tagI, t('deals')], ['top', ICON.pulse, t('top_sales')]];
+  var tabs = [['all', ICON.gifts, t('all_gifts')], ['hot', ICON.fire, t('hot')], ['fav', ICON.heartS, t('favorites')], ['gain', ICON.up, t('gainers')], ['loss', ICON.down, t('losers')], ['deals', ICON.tagI, t('deals')], ['top', ICON.pulse, t('top_sales')], ['rank', '🌍 ', t('rank_top')]];
   var L = S.cache.gifts, sumHtml;
   if (Gifts.hasSupply) {
     var mc = L.reduce(function (a, x) { return a + x.floor * x.supply; }, 0);
@@ -1008,7 +1008,7 @@ function paintGifts() {
   var badge = Gifts.demo
     ? '<div class="demo">' + t('demo_note') + (Gifts.err ? ' — ' + esc(Gifts.err) : '') + ' <button data-act="gretry" style="color:var(--accent);font-weight:700">' + t('retry') + '</button></div>'
     : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + t('live') + ' · ' + esc(Gifts.source) + (Gifts.mk ? ' · Gift Satellite (' + Gifts.mk.hit + ')' : '') + (Gifts.rateSrc ? ' · $ ' + esc(Gifts.rateSrc) : '') + '</div>';
-  var special = g.tab === 'deals' || g.tab === 'top';
+  var special = g.tab === 'deals' || g.tab === 'top' || g.tab === 'rank';
   $('#view').innerHTML =
     badge + gramHtml() +
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">💎 ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
@@ -1267,6 +1267,20 @@ function paintMStat(box) { // ملخص السوق (24 ساعة)
     box.innerHTML = '<div class="sum"><div><small>' + t('vol24') + '</small><b>' + gvBig(d.v) + '</b>' + (chg != null ? pill(chg) : '') + '</div><div><small>' + t('sales24') + '</small><b>' + nf(d.n, 0) + '</b></div></div>';
   });
 }
+function usdBig(v) { return v >= 1e9 ? '$' + nf(v / 1e9, 2) + 'B' : v >= 1e6 ? '$' + nf(v / 1e6, 1) + 'M' : v >= 1e3 ? '$' + nf(v / 1e3, 1) + 'K' : '$' + nf(v, 0); }
+/* الترتيب العالمي بالقيمة السوقية — من gramnews.org/numbers فقط (الـ Worker بيقرا الصفحة ويحفظها 30 دقيقة) */
+function paintRank(box) {
+  box.innerHTML = loadingBox();
+  workerPost('/api/rank', {}).then(function (r) {
+    if (!box.isConnected || S.g.tab !== 'rank') return;
+    if (!r || !r.ok || !r.rows || !r.rows.length) return box.innerHTML = '<div class="empty"><p>' + t('rank_fail') + '</p><button class="btn" data-act="rankretry">' + t('retry') + '</button></div>';
+    box.innerHTML = '<div class="note" style="margin:0 0 8px">' + t('rank_note') + (r.more ? ' (+' + r.more + ' ' + t('rank_more') + ')' : '') + '</div>' + r.rows.map(function (x) {
+      return '<div class="row"><b style="min-width:28px;text-align:center;opacity:.75;font-size:14px">' + esc(x.rank) + '</b>' +
+        '<div class="nm">' + esc(x.name) + '<div class="sub">' + esc([x.network, x.launched].join(' · ')) + '</div><div class="sub">' + t('floor') + ': ' + esc(x.floor) + ' · ' + esc(x.items) + ' ' + t('rank_items') + '</div></div>' +
+        '<div class="pr"><b>' + (x.est ? '≈' : '') + esc(x.cap) + '</b></div></div>';
+    }).join('') + '<div class="empty" style="padding:12px"><button class="btn ghost" data-act="rankopen">gramnews.org/numbers ↗</button></div>';
+  });
+}
 function paintTop(box) {
   box.innerHTML = loadingBox();
   loadExtra().then(function (x) {
@@ -1331,6 +1345,7 @@ function paintGiftList() {
   if (!box) return;
   if (g.tab === 'deals') return paintDeals(box);
   if (g.tab === 'top') return paintTop(box);
+  if (g.tab === 'rank') return paintRank(box);
   var L = giftFiltered();
   if (g.tab === 'fav' && !L.length && !g.q) { box.innerHTML = '<div class="empty"><p>' + t('no_favs') + '</p><button class="btn" data-act="addgifts">+ ' + t('add_gifts') + '</button></div>'; return; }
   if (g.map) return paintMap(L, box);
@@ -2363,6 +2378,8 @@ var A = {
   },
   gretry: function () { Gifts.reset(); S.cache.gifts = null; render(); },
   gtab: function (v) { S.g.tab = v; paintGifts(); },
+  rankretry: function () { var b = $('#glist'); if (b) workerPost('/api/rank', { fresh: true }).then(function () { paintRank(b); }); },
+  rankopen: function () { try { Telegram.WebApp.openLink('https://gramnews.org/numbers'); } catch (e) { window.open('https://gramnews.org/numbers', '_blank'); } },
   arb: function () { go({ type: 'arb' }); },
   gsrch: function (v) { gsS().mode = v === 'sales' ? 'sales' : 'list'; go({ type: 'gsearch' }); },
   gsmode: function (v) { gsS().mode = v; paintGsearch(); },
