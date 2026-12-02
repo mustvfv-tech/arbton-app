@@ -139,7 +139,7 @@ img{display:block}
 .pk{display:flex;align-items:center;gap:12px;width:100%;padding:10px 2px;border-bottom:1px solid var(--line);text-align:start}
 .pk .nm{flex:1}.pk .ck{color:var(--accent);font-weight:800;width:20px}
 .sheet .search{margin-bottom:8px}
-.attr{color:var(--muted);font-size:11px;text-align:center;margin:20px 0 6px}
+.attr{color:var(--muted);font-size:10px;line-height:1.45;opacity:.75;text-align:center;margin:20px 0 6px}
 
 /* chips + sales + volume */
 .chips{display:flex;gap:6px;overflow-x:auto;margin:8px 0 2px;scrollbar-width:none}
