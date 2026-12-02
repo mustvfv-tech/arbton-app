@@ -242,10 +242,14 @@ function workerPost(path, body, bulk) {
     .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; }).then(function (r) {
       if (gsP) {
         var bad = !r || !r.ok || (r.errs && Object.keys(r.errs).length > 0);
-        if (bad) { GSB.fail++; if (GSB.fail >= 8 && Date.now() >= GSB.until) { GSB.until = Date.now() + 120000; GSB.fail = 0; if (bulk) { try { toast(t('gs_paused')); } catch (e) {} } } } else GSB.fail = 0;
+        if (bad) { GSB.fail++; if (GSB.fail >= 10 && Date.now() >= GSB.until) { GSB.until = Date.now() + 40000; GSB.fail = 0; if (bulk) softToast(t('gs_paused')); } } else GSB.fail = 0;
       }
       return r;
     });
+}
+function softToast(msg) {
+  var d = document.getElementById('softtoast'); if (!d) { d = document.createElement('div'); d.id = 'softtoast'; d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:96px;z-index:99;background:rgba(20,20,20,.92);color:#fff;padding:10px 14px;border-radius:12px;font-size:13px;text-align:center;pointer-events:none'; document.body.appendChild(d); }
+  d.textContent = msg; d.style.display = 'block'; clearTimeout(d._t); d._t = setTimeout(function () { d.style.display = 'none'; }, 5000);
 }
 function toast(msg) { try { Telegram.WebApp.showAlert(msg); } catch (e) { alert(msg); } }
 function modal(html) { var m = $('#modal'); m.innerHTML = '<div class="sheet">' + html + '</div>'; m.classList.remove('hidden'); }
@@ -1056,11 +1060,11 @@ function gmScanCol(g, from, cnt, light, short) {
     var isBlack = function (b) { return /^black$/i.test(String(b || '').trim()); }, bsm = {}, ball = [];
     sales.forEach(function (x) { if (isBlack(x[5]) && x[1] > 0) { (bsm[x[4]] = bsm[x[4]] || []).push(x[1]); ball.push(x[1]); } });
     var bref = function (m) { var a = (bsm[m] || []).slice(0, 5); return a.length >= 2 ? gmMedian(a) : (ball.length >= 3 ? gmMedian(ball.slice(0, 15)) : 0); };
-    var nums = gmPatNums().filter(function (n) { return !short || n.length <= 4; }), inNums = from >= names.length, slice = inNums ? [] : names.slice(from, from + cnt), nsl = inNums ? nums.slice(from - names.length, from - names.length + 60) : [], jobs = [];
-    if (!names.length && from === 0) jobs.push(q({ models: [], backdrops: [] }));
+    var nums = short ? [] : gmPatNums(), inNums = from >= names.length, slice = inNums ? [] : names.slice(from, from + cnt), nsl = inNums ? nums.slice(from - names.length, from - names.length + 60) : [], jobs = [];
+    if ((!names.length || short) && from === 0) jobs.push(q({ models: [], backdrops: [] }));
     nsl.forEach(function (n) { jobs.push(q({ models: [], backdrops: [], number: n })); });
-    slice.forEach(function (n) { jobs.push(q({ models: [n], backdrops: [] })); });
-    gmChunk(slice, light ? 5 : 3).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: ['Black'] })); });
+    if (!short) slice.forEach(function (n) { jobs.push(q({ models: [n], backdrops: [] })); });
+    gmChunk(slice, short ? 10 : (light ? 5 : 3)).forEach(function (grp) { jobs.push(q({ models: grp, backdrops: ['Black'] })); });
     if (from === 0) { jobs.push(q({ models: [], backdrops: ['Black'] })); if (rareNames.length) jobs.push(q({ models: rareNames, backdrops: [] })); }
     GM.jt += jobs.length;
     return gmPool(jobs, light ? 2 : 3, function () { GM.jd++; if (GM.jd % 6 === 0 && S.view && S.view.type === 'gem') gmProg(); }).then(function (L) {
@@ -1109,7 +1113,7 @@ function gmAllCols(loop) {
     GM.batch++; var i = 0;
     var w = function () {
       if (i >= todo.length || GM.stop || gmQuota() >= GM_QMAX) return Promise.resolve(); var g = todo[i++], from = GM.pos[g.name] || 0;
-      return gmScanCol(g, from, GM_BATCH, true, true).then(function (o) {
+      return gmScanCol(g, from, 40, true, true).then(function (o) {
         GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; if (o.next >= o.total) GM.round[g.name] = (GM.round[g.name] || 0) + 1;
         GM.ctot = cols.length - left().length; if (S.view && S.view.type === 'gem') gmProg();
       }).catch(function () {}).then(w);
@@ -1816,7 +1820,7 @@ document.addEventListener('change', function (e) {
 var PF_CF = { q: [], busy: 0, fl: {} };
 function pfCfKey(o) { return [o.g.name, o.model, o.bd].join('|').toLowerCase(); }
 function pfCfGet(o) {
-  var c = S.pfcf || (S.pfcf = store.get('pfcf', {})), k = pfCfKey(o), e = c[k];
+  var c = S.pfcf || (S.pfcf = store.get('pfcf2', {})), k = pfCfKey(o), e = c[k];
   if (e && Date.now() - e[0] < 900000) return e[1];
   if (workerOn() && !PF_CF.fl[k]) { PF_CF.fl[k] = Date.now(); PF_CF.q.push({ k: k, o: o }); pfCfRun(); }
   else if (PF_CF.fl[k] && PF_CF.fl[k] !== 1 && Date.now() - PF_CF.fl[k] > 120000 && !PF_CF.q.some(function (x) { return x.k === k; })) { PF_CF.fl[k] = null; }
@@ -1827,8 +1831,9 @@ function pfCfRun() {
   var it = PF_CF.q.shift(); PF_CF.busy++;
   workerPost('/api/gs', { kind: 'search', collection: it.o.g.name, models: [it.o.model], backdrops: [it.o.bd], symbols: [], number: '' }).then(function (r) {
     var best = 0;
-    if (r && r.ok && r.data) Object.keys(r.data).forEach(function (m) { var l = r.data[m]; if (l && l.length && +l[0][5] > 0 && (!best || +l[0][5] < best)) best = +l[0][5]; });
-    if (r && r.ok) { var c = S.pfcf || (S.pfcf = {}); c[it.k] = [Date.now(), best]; store.set('pfcf', c); }
+    if (r && r.ok && r.data) var wm = String(it.o.model || '').toLowerCase(), wb = String(it.o.bd || '').toLowerCase();
+    if (r && r.ok && r.data) Object.keys(r.data).forEach(function (m) { (r.data[m] || []).forEach(function (x) { if (x[7]) return; if (String(x[3] || '').toLowerCase() !== wb || String(x[2] || '').toLowerCase() !== wm) return; var pr = +x[5]; if (pr > 0 && (!best || pr < best)) best = pr; }); });
+    if (r && r.ok) { var c = S.pfcf || (S.pfcf = {}); c[it.k] = [Date.now(), best]; store.set('pfcf2', c); }
   }).catch(function () {}).then(function () { PF_CF.busy--; if (PF_CF.q.length) pfCfRun(); else pfRefresh(); });
   pfCfRun();
 }
@@ -1886,7 +1891,8 @@ function paintPf() {
   var pts = P.tf === 'ALL' ? pfHistPts() : (P.cache[P.tf] && P.cache[P.tf].d), chg = pts && pts.length > 1 && pts[0][1] > 0 ? (pts[pts.length - 1][1] / pts[0][1] - 1) * 100 : 0;
   var pills = PF_TFS.map(function (k) { return '<button class="' + (P.tf === k ? 'on' : '') + '" data-act="pftf" data-v="' + k + '" style="flex:1">' + (k === 'ALL' ? t('pf_all') : k) + '</button>'; }).join('');
   var pnl = st.cost > 0 ? st.cval - st.cost : null;
-  var sum = items.length ? '<div class="card" style="padding:12px"><div class="val"><b style="font-size:16px">' + t('pw_total_floor') + ': ' + gv(st.tf) + '</b><small>' + t('pw_total_model') + ': ' + gv(st.tm) + ' · ' + items.length + ' NFT</small></div>' +
+  var nfb = items.filter(function (o) { return o.k === 'g' && o.bd && !o.cfloor; }).length;
+  var sum = items.length ? '<div class="card" style="padding:12px"><div class="val"><small>' + t('pw_total_model') + '</small><b style="font-size:20px">' + gv(st.tm) + '</b><small>' + items.length + ' NFT' + (nfb ? ' · ' + nfb + ' ' + t('pf_nocombo') : '') + '</small></div>' +
     (pnl != null ? '<div class="kv"><span>' + t('pf_invested') + '</span><b>' + gv(st.cost) + '</b></div><div class="kv"><span>' + t('pf_pnl') + '</span><b class="' + (pnl >= 0 ? 'up-t' : 'down-t') + '">' + (pnl >= 0 ? '+' : '') + gv(pnl) + ' (' + (pnl >= 0 ? '+' : '') + nf(pnl / st.cost * 100, 1) + '%)</b></div>' : '<small style="color:var(--muted)">' + t('pf_costhint') + '</small>') + '</div>' : '';
   $('#view').innerHTML =
     '<div style="display:flex;align-items:center;gap:12px;margin:4px 0 12px">' + av + '<div style="flex:1;min-width:0"><b style="font-size:19px">' + esc(name) + '</b><div style="color:var(--muted)">' + esc(un) + '</div></div>' +
