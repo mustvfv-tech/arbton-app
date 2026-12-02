@@ -575,8 +575,20 @@
           im.src = t[1] + '?d=' + Date.now();
         });
       }));
+      // اختبار الرسوم المتحركة: مسارات محتملة جنب مسار الصور (png) لنفس الهدية
+      const aniB = CDN_MODELS + 'Plush%20Pepe/';
+      const aniTests = [['Animation — lottie/Original.json', aniB + 'lottie/Original.json'], ['Animation — lottie/Original.tgs', aniB + 'lottie/Original.tgs'], ['Animation — tgs/Original.tgs', aniB + 'tgs/Original.tgs'],
+                        ['Animation — webm/Original.webm', aniB + 'webm/Original.webm'], ['Animation — gif/Original.gif', aniB + 'gif/Original.gif'], ['Animation — webp/Original.webp', aniB + 'webp/Original.webp']];
+      const anis = await Promise.all(aniTests.map(async function (t) {
+        try {
+          const r = await fetch(t[1] + '?d=' + Date.now());
+          if (!r.ok) return [t[0], false, 'HTTP ' + r.status];
+          const b = await r.blob();
+          return [t[0], true, 'HTTP 200 · ' + (r.headers.get('content-type') || b.type || '?') + ' · ' + Math.round(b.size / 1024) + ' KB'];
+        } catch (e) { return [t[0], false, 'no access (' + String(e && e.message ? e.message : e).slice(0, 40) + ')']; }
+      }));
       const first = (G._list && G._list[0]) ? G._list[0] : null;
-      return out.concat(imgs).concat([['Active source', G.mode === 'live', G.mode + (G.source ? ' · ' + G.source : '') + (first ? ' · e.g. ' + first.id + ' → ' + (first.official || first.name) : '')]]);
+      return out.concat(imgs).concat(anis).concat([['Active source', G.mode === 'live', G.mode + (G.source ? ' · ' + G.source : '') + (first ? ' · e.g. ' + first.id + ' → ' + (first.official || first.name) : '')]]);
     },
     thumb: thumb,
     // صور التصدير: أصلية عالية الجودة عبر wsrv (CORS آمن)
