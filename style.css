@@ -334,3 +334,15 @@ input:-webkit-autofill{-webkit-text-fill-color:var(--text);box-shadow:0 0 0 40px
 .rk .c{min-width:0;display:flex;flex-direction:column}.rk .c b{font-size:14px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.rk .c small{opacity:.65;font-size:11px}
 .rk .w{opacity:.75;font-size:12px}.rk .m{font-weight:800;text-align:right;white-space:nowrap}
 .rk.ton{background:rgba(56,139,253,.16)}.rkg{opacity:.65;font-size:12px}
+
+/* أزرار بمود الزجاج (Glass) + أصغر في أزرار البروفايل */
+.pacts button,.card>.pacts button,.btn.ghost,.chip,.chip2,.pacts.wcb button{background:rgba(255,255,255,.07);-webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);border:1px solid rgba(255,255,255,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 4px 14px rgba(0,0,0,.22);color:var(--text)}
+.pacts button{padding:8px 0;border-radius:14px;gap:4px;font-size:11.5px;font-weight:600;color:var(--accent)}
+.pacts svg{width:18px;height:18px}
+.pacts.wcb button{padding:7px 4px;font-size:11.5px}
+.card>.pacts button{min-height:40px;padding:0 10px;font-size:13px;gap:6px;color:var(--text)}
+.card>.pacts button svg{width:16px;height:16px}
+.btn:not(.ghost):not(.on),.pacts button.on,.chip2.on,.card>.pacts button.on{background:linear-gradient(180deg,rgba(245,179,1,.5),rgba(245,179,1,.24));-webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);border:1px solid rgba(255,214,102,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 4px 16px rgba(245,179,1,.18);color:#fff}
+.btn{border:1px solid rgba(255,255,255,.18);padding:9px 16px;border-radius:14px}
+.btn:active,.pacts button:active,.chip2:active{transform:scale(.97)}
+:root[data-theme=light] .pacts button,:root[data-theme=light] .btn.ghost,:root[data-theme=light] .chip,:root[data-theme=light] .chip2{background:rgba(255,255,255,.55);border-color:rgba(0,0,0,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 3px 10px rgba(0,0,0,.08)}

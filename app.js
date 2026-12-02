@@ -817,7 +817,7 @@ function paintGsearch() {
     gsPickBtn('sym', gsLbl(s.sym, t('gs_syms')), '', !s.col) +
     '<input id="gs_n" maxlength="6" value="' + esc(s.num) + '" placeholder="' + esc(t('gs_num')) + '"></div>' +
     '<button class="btn" data-act="gsgo" style="width:100%;margin:10px 0 6px">' + t('gs_go') + '</button>' + (workerOn() ? '<button class="btn ghost" data-act="gssub" style="width:100%;margin:0 0 8px">🔔 ' + t('sub_btn') + '</button><button class="btn ghost" data-act="gstrack" style="width:100%;margin:0 0 10px">🎯 ' + t('tk_title') + '</button>' : '') + '<div id="gsres"></div>' +
-    '<div class="note">Data: Gift Satellite · Thanks to @GiftChanges for the API · ⭐ ≈ $' + STAR_USD + '</div>';
+    '<div class="note">⭐ ≈ $' + STAR_USD + '</div>';
   paintGsRes();
 }
 function gsPickBtn(kind, label, ic, dis) { return '<button class="gspick' + (dis ? ' dis' : '') + (kind === 'col' ? ' wide' : '') + '" data-act="gspick" data-v="' + kind + '">' + ic + '<span>' + esc(label) + '</span><i>▾</i></button>'; }
@@ -1007,7 +1007,7 @@ function paintGifts() {
   }
   var badge = Gifts.demo
     ? '<div class="demo">' + t('demo_note') + (Gifts.err ? ' — ' + esc(Gifts.err) : '') + ' <button data-act="gretry" style="color:var(--accent);font-weight:700">' + t('retry') + '</button></div>'
-    : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + t('live') + ' · ' + esc(Gifts.source) + (Gifts.mk ? ' · Gift Satellite (' + Gifts.mk.hit + ')' : '') + (Gifts.rateSrc ? ' · $ ' + esc(Gifts.rateSrc) : '') + '</div>';
+    : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + t('live') + '</div>';
   var special = g.tab === 'deals' || g.tab === 'top' || g.tab === 'rank';
   $('#view').innerHTML =
     badge + gramHtml() +
@@ -1282,7 +1282,7 @@ function paintRank(box) {
         (x.img ? '<img src="' + esc(x.img) + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility=\'hidden\'">' : '<span></span>') +
         '<span class="c"><b>' + esc(x.name) + '</b><small>' + esc(x.floor) + ' · ' + esc(x.items) + ' ' + t('rank_items') + '</small></span><span class="w">' + esc(x.network) + '</span><span class="m">' + (x.est ? '≈' : '') + esc(x.cap) + '</span></div>';
     });
-    box.innerHTML = '<div class="note" style="margin:0 0 8px">' + t('rank_note') + '</div><div class="card rkt">' + h + '</div><div class="empty" style="padding:12px"><button class="btn ghost" data-act="rankopen">gramnews.org/numbers ↗</button></div>';
+    box.innerHTML = '<div class="card rkt">' + h + '</div>';
   });
 }
 function paintTop(box) {
@@ -2107,7 +2107,7 @@ function vSettings() {
     '<button class="promo" data-act="grp" style="background:linear-gradient(135deg,var(--card),#7c4a1b55)"><span class="si" style="background:#f97316">' + ICON.users + '</span><b>' + t('to_group') + '</b><small>' + t('to_group_sub') + '</small></button>' +
     '<button class="promo" data-act="chn" style="background:linear-gradient(135deg,var(--card),#1b3f7c55)"><span class="si" style="background:#3b82f6">' + ICON.mega + '</span><b>' + t('to_channel') + '</b><small>' + t('to_channel_sub') + '</small></button></div>' +
     '<div style="text-align:center;margin-top:10px"><button class="chip" data-act="diag">' + t('diagnostics') + '</button> <button class="chip" data-act="stat">📊 ' + t('st_title') + '</button></div>' +
-    '<div class="attr">Data: <a href="https://see.tg" style="color:var(--accent)">see.tg</a><br>' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>' + t('prices_src') + ': Gift Satellite (@gift_satellite_app)<br>' + t('images_credit') + ': <a href="#" data-act="credit" style="color:var(--accent)">@GiftChanges</a> · wsrv.nl<br>Charts: TradingView Lightweight Charts™ · Crypto: CoinGecko, Binance · ' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
+    '<div class="attr">' + t('data_credit') + ': Baltic Assets (balticassets.eu) — CC BY 4.0<br>Crypto prices: CoinGecko<br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
 }
 
 /* ---------- actions ---------- */
