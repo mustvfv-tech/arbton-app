@@ -737,9 +737,32 @@ function applyBd() {
   var els = document.querySelectorAll('.gst[data-bd]');
   for (var i = 0; i < els.length; i++) { var c = BDMAP[els[i].dataset.bd]; if (c) els[i].style.background = 'radial-gradient(circle at 50% 35%,' + c[0] + ',' + c[1] + ')'; }
 }
-function gsTile(col, model, bd, cls) {
+function gsTile(col, model, bd, cls, ani) {
   var g = giftByName(col);
-  return '<div class="gst ' + (cls || '') + '" data-bd="' + esc(String(bd || '').toLowerCase()) + '">' + (g ? gImg(g, model || null, 'gsi') : '') + '</div>';
+  return '<div class="gst ' + (cls || '') + '" data-bd="' + esc(String(bd || '').toLowerCase()) + '"' + (ani ? ' data-ani="1" data-col="' + esc(col || '') + '" data-model="' + esc(model || '') + '"' : '') + '>' + (g ? gImg(g, model || null, 'gsi') : '') + '</div>';
+}
+/* ---------- الرسوم المتحركة للهدايا (Lottie من cdn.changes.tg) — بتشتغل بس في الأماكن اللي فيها هدية واحدة ---------- */
+var LOT = { lib: null, p: null, cache: {}, act: [] };
+function lotLoad() {
+  if (LOT.lib) return Promise.resolve(LOT.lib);
+  return LOT.p || (LOT.p = new Promise(function (res, rej) { var sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie_light.min.js'; sc.onload = function () { LOT.lib = window.lottie; LOT.lib ? res(LOT.lib) : rej(new Error('lottie')); }; sc.onerror = function () { LOT.p = null; rej(new Error('lottie lib')); }; document.head.appendChild(sc); }));
+}
+function aniUrl(col, model) { var g = giftByName(col), nm = (g && (g.official || g.name)) || col; return 'https://cdn.changes.tg/gifts/models/' + encodeURIComponent(nm) + '/lottie/' + encodeURIComponent(model || 'Original') + '.json'; }
+function aniPlay(el) {
+  if (!el || el.dataset.aniOn) return Promise.resolve(false); el.dataset.aniOn = '1';
+  var url = aniUrl(el.dataset.col, el.dataset.model);
+  var js = LOT.cache[url] || (LOT.cache[url] = fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }));
+  return Promise.all([lotLoad(), js]).then(function (z) {
+    if (!document.body.contains(el)) return false;
+    var box = document.createElement('div'); box.className = 'gsani'; el.appendChild(box);
+    var an = z[0].loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, animationData: JSON.parse(JSON.stringify(z[1])) });
+    LOT.act.push({ an: an, box: box }); an.addEventListener('DOMLoaded', function () { var im = el.querySelector('.gsi'); if (im) im.style.visibility = 'hidden'; });
+    return true;
+  }).catch(function () { el.dataset.aniOn = 'x'; delete LOT.cache[url]; return false; });
+}
+function aniScan(root) {
+  LOT.act = LOT.act.filter(function (a) { if (document.body.contains(a.box)) return true; try { a.an.destroy(); } catch (e) {} return false; });
+  var out = []; (root || document).querySelectorAll('.gst[data-ani]').forEach(function (el) { out.push(aniPlay(el)); }); return Promise.all(out);
 }
 function gsUsd(ton) { return ton * (Gifts.tonUsd || 0); }
 /* ---------- رادار فروق الأسعار بين الأسواق ---------- */
@@ -1156,14 +1179,14 @@ function paintApr() {
   if (AP.busy) body = '<div class="empty">' + t('loading') + '</div>'; else if (AP.err) body = '<div class="empty">' + esc(AP.err) + '</div>';
   else if (r) {
     var rows = [[t('pw_floor'), r.cf], [t('pw_model'), r.mf], [t('pw_combo'), r.cmb], [t('ap_lastsales') + ' (' + t('pw_combo') + ')', r.cs, r.csn], [t('ap_lastsales') + ' (' + t('pw_model') + ')', r.ms, r.msn]];
-    body = '<div class="card" style="padding:14px;text-align:center">' + gsTile(r.g.name, r.model, r.bd, 'pf') + '<div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
+    body = '<div class="card" style="padding:14px;text-align:center">' + gsTile(r.g.name, r.model, r.bd, 'pf', true) + '<div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
       '<div style="margin-top:10px;font-size:13px;color:var(--muted)">' + t('ap_est') + '</div><div style="font-size:26px;font-weight:800;color:var(--accent)">' + (r.est ? GEM + nf(r.est, 2) : '—') + '</div><small style="color:var(--muted)">' + t(r.basis) + '</small></div>' +
       (r.cscore != null ? '<div class="card" style="padding:8px 12px"><div class="kv"><span>🎨 ' + t('ap_color') + '</span><b class="' + (r.cscore >= GM_COLOR_MIN ? 'up-t' : '') + '">' + r.cscore + '/100</b></div></div>' : '') + '<div class="card" style="padding:8px 12px">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + (x[2] ? ' <small>(' + x[2] + ')</small>' : '') + '</span><b>' + (x[1] > 0 ? gv(x[1]) : '—') + '</b></div>'; }).join('') + '</div>' +
       (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
       aprMore(r) + '<div class="pacts"><button class="chip on" data-act="aprpf">➕ ' + t('ap_addpf') + '</button></div>';
   }
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">🧮 ' + t('ap_title') + '</div></div><div class="note">' + t('ap_note') + '</div>' +
-    '<div class="card" style="padding:12px"><textarea id="ap_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button class="chip" data-act="pwpaste" data-v="ap_link">📋 ' + t('pw_paste') + '</button><button class="chip on" data-act="aprgo">🧮 ' + t('ap_go') + '</button></div></div>' + body;
+    '<div class="card" style="padding:12px"><textarea id="ap_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button class="chip" data-act="pwpaste" data-v="ap_link">📋 ' + t('pw_paste') + '</button><button class="chip on" data-act="aprgo">🧮 ' + t('ap_go') + '</button></div></div>' + body; setTimeout(aniScan, 0);
   applyBd(); bdColors().then(applyBd);
 }
 function aprNk(k) { return k === 'telegram' ? 'tg' : k === 'getgems' ? 'onchain' : k; }
@@ -1557,7 +1580,7 @@ function renderVolTab(g, model) {
 function giftChartCfg(g, o) {
   var modes = ['floor', 'sales'].concat(!o.isModel && g.points && g.points.length > 1 ? ['frag'] : []);
   return {
-    imgHtml: gImg(g, o.isModel ? o.model : null, 'lg sq'), title: o.name, sub: !o.isModel && g.supply ? fmtBig(g.supply) : '', price: o.floor != null ? gv(o.floor) : '—', chg: o.chg,
+    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>', title: o.name, sub: !o.isModel && g.supply ? fmtBig(g.supply) : '', price: o.floor != null ? gv(o.floor) : '—', chg: o.chg,
     tfs: GTFS2, tf: '1W', curToggle: true, autoFallback: true, fname: g.name + (o.isModel ? '-' + o.model : ''), modes: modes, mode: modes[0], markets: true,
     hideMkt: o.isModel ? ['floor', 'frag'] : ['frag'], ovAsync: o.ovAsync,
     priceTxt: o.floor != null ? (S.cur === 'gem' ? '💎 ' + nf(o.floor, 2) : '$' + nf(o.floor * Gifts.tonUsd, 2)) : '',
@@ -1642,7 +1665,7 @@ function vGift(tok) {
       var cardInfo = { title: g.name, sub: isModel ? mdl : '', g: g, model: isModel ? mdl : null, price: floor, chg: chg, rows: cardRows };
       if (Gifts.mode === 'live') { var cfgG = giftChartCfg(g, { name: name, floor: floor, chg: chg, isModel: isModel, model: mdl, ov: ov, ovAsync: ovAsync }); cfgG.card = cardInfo; return chartPage(cfgG); }
       chartPage({
-        imgHtml: gImg(g, isModel ? S.view.model : null, 'lg sq'), title: name, price: floor != null ? gv(floor) : '—', chg: chg, tfs: GTFS, tf: '1d', fname: g.name,
+        imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(isModel ? S.view.model : '') + '">' + gImg(g, isModel ? S.view.model : null, 'lg sq') + '</span>', title: name, price: floor != null ? gv(floor) : '—', chg: chg, tfs: GTFS, tf: '1d', fname: g.name,
         fetch: function (tf) { return Gifts.chart(g.id, S.view.model || '', tf, floor); },
         isFav: function () { return S.favG.indexOf(g.id) >= 0; }, toggleFav: function () { toggle(S.favG, g.id, 'favG'); },
         forceStyle: Gifts.mode === 'live' ? 'area' : null, // المصدر لقطات يومية: خط حقيقي أصدق من شموع مصطنعة
@@ -2381,7 +2404,7 @@ var A = {
     var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link : MB[mk] || '', nft = hasNum ? 'https://t.me/nft/' + v : '';
     S.gsAct = { v: v, col: col, model: model, bd: bd, price: price, murl: murl, nft: nft };
     modal('<h3>' + esc(col ? col + (hasNum ? ' #' + num : '') : v) + '</h3>' +
-      '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">' + gsTile(col, model, bd, 'pf') + '<div><div>' + esc([model, bd].filter(Boolean).join(' · ')) + '</div><div style="font-weight:800;font-size:18px;margin-top:4px">' + GEM + nf(price, 2) + '</div><small style="color:var(--muted)">' + (mk ? mkTag(mk, GS_MKN[mk] || mk) : '') + '</small></div></div>' +
+      '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">' + gsTile(col, model, bd, 'pf', true) + '<div><div>' + esc([model, bd].filter(Boolean).join(' · ')) + '</div><div style="font-weight:800;font-size:18px;margin-top:4px">' + GEM + nf(price, 2) + '</div><small style="color:var(--muted)">' + (mk ? mkTag(mk, GS_MKN[mk] || mk) : '') + '</small></div></div>' +
       '<div class="btns" style="flex-direction:column;gap:8px">' +
       (murl ? '<button class="btn" data-act="gsmkt">🛒 ' + t('gs_open_in') + ' ' + esc(GS_MKN[mk] || mk || '') + '</button>' : '') +
       (nft ? '<button class="btn ghost" data-act="gsopen" data-v="' + esc(v) + '">🎁 ' + t('open_gift') + '</button>' : '') +
@@ -2389,7 +2412,12 @@ var A = {
       (g ? '<button class="btn ghost" data-act="gsremind">🔔 ' + t('gs_remind') + '</button>' : '') +
       (nft ? '<button class="btn ghost" data-act="gscopy">📋 ' + t('gs_copy') + '</button>' : '') +
       '<button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
-    applyBd(); bdColors().then(applyBd);
+    applyBd(); bdColors().then(applyBd); aniScan();
+  },
+  aniview: function (v, el) {
+    var col = el.dataset.col, model = el.dataset.model || '', g = giftByName(col); if (!g) return;
+    modal('<h3>' + esc(col) + (model ? ' · ' + esc(model) : '') + '</h3><div style="max-width:320px;margin:0 auto">' + gsTile(col, model, '', 'pf', true) + '</div><div id="ani_note" class="note" style="text-align:center;margin:8px 0"></div><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
+    aniScan().then(function (r) { var n = $('#ani_note'); if (n && !r[0]) n.textContent = t('ani_none'); });
   },
   gsmkt: function () { var a = S.gsAct; if (a && a.murl) { if (/^https:\/\/t\.me\//.test(a.murl)) openTg(a.murl); else openExt(a.murl); } },
   gsremind: function () { var a = S.gsAct; if (!a) return; S.cp = S.cp || {}; S.cp.alertName = a.col; S.cp.alertCoin = null; S.cp.alertModel = a.model; S.cp.alertBd = a.bd; S.cp.alertP = a.price > 0 ? Math.floor(a.price * 0.95 * 100) / 100 : ''; A.palert(); },

@@ -313,3 +313,4 @@ select option{background:var(--card);color:var(--text)}
 .gmo:active,.gmo.on{background:var(--card2)}
 .gmo .lg{width:36px;height:36px}
 .gsr.wrap{flex-wrap:wrap;overflow:visible}
+.gsani{position:absolute;inset:0;pointer-events:none}.gsani svg{width:100%!important;height:100%!important}.gst.pf .gsani{inset:6%}
