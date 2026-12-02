@@ -1274,11 +1274,15 @@ function paintRank(box) {
   workerPost('/api/rank', {}).then(function (r) {
     if (!box.isConnected || S.g.tab !== 'rank') return;
     if (!r || !r.ok || !r.rows || !r.rows.length) return box.innerHTML = '<div class="empty"><p>' + t('rank_fail') + '</p><button class="btn" data-act="rankretry">' + t('retry') + '</button></div>';
-    box.innerHTML = '<div class="note" style="margin:0 0 8px">' + t('rank_note') + (r.more ? ' (+' + r.more + ' ' + t('rank_more') + ')' : '') + '</div>' + r.rows.map(function (x) {
-      return '<div class="row"><b style="min-width:28px;text-align:center;opacity:.75;font-size:14px">' + esc(x.rank) + '</b>' +
-        '<div class="nm">' + esc(x.name) + '<div class="sub">' + esc([x.network, x.launched].join(' · ')) + '</div><div class="sub">' + t('floor') + ': ' + esc(x.floor) + ' · ' + esc(x.items) + ' ' + t('rank_items') + '</div></div>' +
-        '<div class="pr"><b>' + (x.est ? '≈' : '') + esc(x.cap) + '</b></div></div>';
-    }).join('') + '<div class="empty" style="padding:12px"><button class="btn ghost" data-act="rankopen">gramnews.org/numbers ↗</button></div>';
+    var prev = 0, h = '<div class="rk rkh"><span>#</span><span></span><span>' + t('rank_col') + '</span><span>' + t('rank_net') + '</span><span style="text-align:right">' + t('rank_cap') + '</span></div>';
+    r.rows.forEach(function (x) {
+      if (prev && x.rank > prev + 1) h += '<div class="rk rkg"><span>···</span><span></span><span>' + (x.rank - prev - 1) + ' ' + t('rank_more') + '</span><span></span><span></span></div>';
+      prev = x.rank;
+      h += '<div class="rk' + (/^ton$/i.test(x.network) ? ' ton' : '') + '"><span class="n">' + esc(x.rank) + '</span>' +
+        (x.img ? '<img src="' + esc(x.img) + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility=\'hidden\'">' : '<span></span>') +
+        '<span class="c"><b>' + esc(x.name) + '</b><small>' + esc(x.floor) + ' · ' + esc(x.items) + ' ' + t('rank_items') + '</small></span><span class="w">' + esc(x.network) + '</span><span class="m">' + (x.est ? '≈' : '') + esc(x.cap) + '</span></div>';
+    });
+    box.innerHTML = '<div class="note" style="margin:0 0 8px">' + t('rank_note') + '</div><div class="card rkt">' + h + '</div><div class="empty" style="padding:12px"><button class="btn ghost" data-act="rankopen">gramnews.org/numbers ↗</button></div>';
   });
 }
 function paintTop(box) {
