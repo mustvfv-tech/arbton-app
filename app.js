@@ -647,7 +647,7 @@ function paintStickerList() {
   if (c.map) return paintStickerMap(L, box);
   box.innerHTML = L.map(function (x) {
     return '<div class="row" data-act="stk" data-v="' + esc(x.id) + '">' + stImg(x) + '<div class="nm">' + esc(x.name) + '<div class="sub">' + esc(stSub(x)) + '</div></div><div class="pr">' + stP(x, x.floor) + '<div class="sub">' + stUsd(x, x.floor) + '</div></div>' + pillN(x.c1) + '</div>';
-  }).join('') + '<div class="note">' + t('stickers_credit') + '</div>';
+  }).join('');
 }
 function paintStickerMap(L, box) {
   var m = S.st.metric, top = S.st.top || 50;
@@ -2107,7 +2107,7 @@ function vSettings() {
     '<button class="promo" data-act="grp" style="background:linear-gradient(135deg,var(--card),#7c4a1b55)"><span class="si" style="background:#f97316">' + ICON.users + '</span><b>' + t('to_group') + '</b><small>' + t('to_group_sub') + '</small></button>' +
     '<button class="promo" data-act="chn" style="background:linear-gradient(135deg,var(--card),#1b3f7c55)"><span class="si" style="background:#3b82f6">' + ICON.mega + '</span><b>' + t('to_channel') + '</b><small>' + t('to_channel_sub') + '</small></button></div>' +
     '<div style="text-align:center;margin-top:10px"><button class="chip" data-act="diag">' + t('diagnostics') + '</button> <button class="chip" data-act="stat">📊 ' + t('st_title') + '</button></div>' +
-    '<div class="attr">' + t('data_credit') + ': Baltic Assets (balticassets.eu) — CC BY 4.0<br>Crypto prices: CoinGecko<br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
+    '<div class="attr">' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>' + t('images_credit') + ': <a href="#" data-act="credit" style="color:var(--accent)">@GiftChanges</a><br>NFT: <a href="https://opensea.io" target="_blank" rel="noopener" style="color:var(--accent)">OpenSea</a><br>Powered by <a href="https://www.coingecko.com" target="_blank" rel="noopener" style="color:var(--accent)">CoinGecko</a><br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
 }
 
 /* ---------- actions ---------- */
