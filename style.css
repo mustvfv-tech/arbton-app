@@ -314,3 +314,14 @@ select option{background:var(--card);color:var(--text)}
 .gmo .lg{width:36px;height:36px}
 .gsr.wrap{flex-wrap:wrap;overflow:visible}
 .gsani{position:absolute;inset:0;pointer-events:none}.gsani svg{width:100%!important;height:100%!important}.gst.pf .gsani{inset:6%}
+
+/* حقول الإدخال — شكل زجاجي داكن موحّد */
+:where(textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=color])){background:rgba(255,255,255,.07);color:var(--text);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:11px 14px;outline:0;font:inherit;line-height:1.4;box-sizing:border-box;-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s,background .15s}
+:where(textarea,input)::placeholder{color:var(--muted);opacity:.75}
+textarea:focus,input:not([type=checkbox]):not([type=radio]):not([type=range]):focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,179,1,.18);background:rgba(255,255,255,.1)}
+textarea{resize:none;min-height:64px;font-size:14px;direction:ltr;text-align:left}
+input:-webkit-autofill{-webkit-text-fill-color:var(--text);box-shadow:0 0 0 40px #1b1416 inset}
+:root[data-theme=light] :where(textarea,input:not([type=checkbox]):not([type=radio]):not([type=range])){background:rgba(0,0,0,.04);border-color:rgba(0,0,0,.14)}
+.card>.pacts{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.card>.pacts button{flex-direction:row;justify-content:center;min-height:46px;padding:0 12px;border-radius:14px;font-size:14px;font-weight:700;gap:8px}
+.card>.pacts button svg{width:18px;height:18px}
