@@ -260,14 +260,14 @@ function calcUpdate(id) {
   out.innerHTML = '<div class="kv"><span>' + t('c_net') + '</span><b class="' + (net >= 0 ? 'up-t' : 'down-t') + '">' + (net >= 0 ? '+' : '') + '💎 ' + nf(net, 2) + (r ? ' · $' + nf(net * r, 2) : '') + '</b></div>' +
     '<div class="kv"><span>' + t('c_roi') + '</span><b class="' + (roi >= 0 ? 'up-t' : 'down-t') + '">' + (roi >= 0 ? '+' : '') + roi.toFixed(2) + '%</b></div>';
 }
-function workerOn() { return !!(CONFIG.WORKER_URL && window.Telegram && Telegram.WebApp && Telegram.WebApp.initData); }
+function apiOn() { return !!(CONFIG.API_URL && window.Telegram && Telegram.WebApp && Telegram.WebApp.initData); }
 // قاطع دائرة: لو مصدر الأسعار (Gift Satellite) رجّع أخطاء كتير ورا بعض، نوقف الفحوص الجماعية دقيقتين بدل ما نزوّد الضغط عليه
 var GSB = { fail: 0, until: 0 };
-function workerPost(path, body, bulk) {
+function apiPost(path, body, bulk) {
   var gsP = path === '/api/gs' && body.kind !== 'collections';
   if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
   body.initData = Telegram.WebApp.initData;
-  return fetch(CONFIG.WORKER_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(40000) : undefined })
+  return fetch(CONFIG.API_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(40000) : undefined })
     .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; }).then(function (r) {
       if (gsP) {
         var bad = !r || !r.ok || (r.errs && Object.keys(r.errs).length > 0);
@@ -357,8 +357,8 @@ function chartPage(cfg) {
     (cfg.models ? '<button class="chip" data-act="cpmodels">' + t('models') + '</button>' : '') +
     '<button class="ib" data-act="share">' + ICON.share + '</button>' +
     '<button class="ib" data-act="dl">' + ICON.dl + '</button>' +
-    (cfg.analyze && workerOn() ? '<button class="chip" data-act="pan">' + t('an_btn') + '</button>' : '') +
-    (cfg.alertName && workerOn() ? '<button class="ib" data-act="palert">' + ICON.bell + '</button>' : '') +
+    (cfg.analyze && apiOn() ? '<button class="chip" data-act="pan">' + t('an_btn') + '</button>' : '') +
+    (cfg.alertName && apiOn() ? '<button class="ib" data-act="palert">' + ICON.bell + '</button>' : '') +
     (cfg.isFav ? '<button class="ib ' + (fav ? 'on' : '') + '" id="favbtn" data-act="fav">' + (fav ? ICON.heartF : ICON.heart) + '</button>' : '') +
     '</div>' +
     '<div class="tabs2"><button class="on" data-act="cptab" data-v="price">' + t('price') + '</button>' +
@@ -773,7 +773,7 @@ function getGifts() {
   if (S.cache.gifts) return Promise.resolve(S.cache.gifts);
   return Gifts.list().then(function (l) { S.cache.gifts = l; return l; });
 }
-/* ---------- بحث الهدايا بالفلاتر (Gift Satellite عبر الـ Worker) ---------- */
+/* ---------- بحث الهدايا بالفلاتر (Gift Satellite عبر الباك إند) ---------- */
 var STAR_USD = 0.015, BDMAP = {}, BDP = null, BDN = {};
 var GS_MKN = { portals: 'Portals', mrkt: 'MRKT', tonnel: 'Tonnel', onchain: 'On-chain', tg: 'Telegram' };
 function mkIc(k) { var u = MKI[k === 'onchain' ? 'getgems' : k]; return u ? '<img class="mki" src="' + u + '" alt="">' : ''; }
@@ -859,21 +859,21 @@ function paintGsearch() {
   var s = gsS();
   $('#view').innerHTML =
     '<div class="seg gsm"><button class="' + (s.mode === 'list' ? 'on' : '') + '" data-act="gsmode" data-v="list">' + t('gs_prices') + '</button><button class="' + (s.mode === 'sales' ? 'on' : '') + '" data-act="gsmode" data-v="sales">' + t('gs_sales') + '</button></div>' +
-    (workerOn() ? '' : '<div class="demo">' + t('gs_need_worker') + '</div>') +
+    (apiOn() ? '' : '<div class="demo">' + t('gs_need_backend') + '</div>') +
     '<div class="gsf">' + gsPickBtn('col', s.cols.length > 1 ? s.cols.length + ' ' + t('gs_gifts_n') : (s.cols[0] || t('gs_gift')), s.cols.length ? gsTile(s.cols[0], null, '', 'xs') : '', false) +
     gsPickBtn('m', gsLbl(s.m, t('gs_models')), s.m.length && s.col ? gsTile(s.col, s.m[0], '', 'xs') : '', !s.col) +
     gsPickBtn('bd', gsLbl(s.bd, t('gs_bds')), s.bd.length ? '<span class="gst xs" data-bd="' + esc(s.bd[0].toLowerCase()) + '"></span>' : '', !s.cols.length) +
     gsPickBtn('sym', gsLbl(s.sym, t('gs_syms')), '', !s.col) +
     '<input id="gs_n" maxlength="6" value="' + esc(s.num) + '" placeholder="' + esc(t('gs_num')) + '"></div>' +
-    '<button class="btn" data-act="gsgo" style="width:100%;margin:10px 0 6px">' + t('gs_go') + '</button>' + (workerOn() ? '<button class="btn ghost" data-act="gssub" style="width:100%;margin:0 0 8px">🔔 ' + t('sub_btn') + '</button><button class="btn ghost" data-act="gstrack" style="width:100%;margin:0 0 10px">🎯 ' + t('tk_title') + '</button>' : '') + '<div id="gsres"></div>' +
+    '<button class="btn" data-act="gsgo" style="width:100%;margin:10px 0 6px">' + t('gs_go') + '</button>' + (apiOn() ? '<button class="btn ghost" data-act="gssub" style="width:100%;margin:0 0 8px">🔔 ' + t('sub_btn') + '</button><button class="btn ghost" data-act="gstrack" style="width:100%;margin:0 0 10px">🎯 ' + t('tk_title') + '</button>' : '') + '<div id="gsres"></div>' +
     '<div class="note">⭐ ≈ $' + STAR_USD + '</div>';
   paintGsRes();
 }
 function gsPickBtn(kind, label, ic, dis) { return '<button class="gspick' + (dis ? ' dis' : '') + (kind === 'col' ? ' wide' : '') + '" data-act="gspick" data-v="' + kind + '">' + ic + '<span>' + esc(label) + '</span><i>▾</i></button>'; }
 function gsCols() {
   if (S.gscols) return Promise.resolve(S.gscols);
-  if (!workerOn()) return Promise.resolve([]);
-  return workerPost('/api/gs', { kind: 'collections' }).then(function (r) { S.gscols = r && r.ok && r.data && r.data.length ? r.data.slice().sort() : null; if (S.gscols) { var have = {}; S.gscols.forEach(function (x) { have[String(x).toLowerCase().replace(/[^a-z0-9]/g, '')] = 1; }); ['Hoarse Horse'].forEach(function (x) { if (!have[x.toLowerCase().replace(/[^a-z0-9]/g, '')]) { S.gscols.push(x); } }); S.gscols.sort(); } return S.gscols || []; });
+  if (!apiOn()) return Promise.resolve([]);
+  return apiPost('/api/gs', { kind: 'collections' }).then(function (r) { S.gscols = r && r.ok && r.data && r.data.length ? r.data.slice().sort() : null; if (S.gscols) { var have = {}; S.gscols.forEach(function (x) { have[String(x).toLowerCase().replace(/[^a-z0-9]/g, '')] = 1; }); ['Hoarse Horse'].forEach(function (x) { if (!have[x.toLowerCase().replace(/[^a-z0-9]/g, '')]) { S.gscols.push(x); } }); S.gscols.sort(); } return S.gscols || []; });
 }
 function gsPickRows(kind) {
   var s = gsS(), a = s.attrs || {}, list, ph = { col: null, m: t('gs_models'), bd: t('gs_bds'), sym: t('gs_syms') }[kind];
@@ -889,9 +889,9 @@ function gsPickRows(kind) {
   }).join('');
 }
 function gsLoadAttrs() {
-  var s = gsS(); if (!s.col || !workerOn()) return;
+  var s = gsS(); if (!s.col || !apiOn()) return;
   var col = s.col, g = giftByName(col);
-  workerPost('/api/gs', { kind: 'attrs', collection: col }).then(function (r) {
+  apiPost('/api/gs', { kind: 'attrs', collection: col }).then(function (r) {
     if (s.col !== col || !S.view || S.view.type !== 'gsearch') return;
     var d = r && r.ok && r.data ? r.data : null, needM = !d || !(d.models && d.models.length), needB = !d || !(d.backdrops && d.backdrops.length);
     // لو المصدر مش بيرد: نجيب النماذج من بيانات التطبيق والباجراوند من قائمة changes.tg
@@ -929,7 +929,7 @@ function gsMulti(list, fresh) {
   function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + Math.max(0, done) + ' / ' + tot + '</div>' + (coolUntil > Date.now() ? '<div class="note" style="text-align:center">⏳ ' + t('gs_wait') + ' (' + Math.ceil((coolUntil - Date.now()) / 1000) + 's)</div>' : ''); }
   function merge(c, data) { Object.keys(data || {}).forEach(function (k) { (data[k] || []).forEach(function (x) { var key = c + '|' + k + '|' + x[0]; if (s.seen[key]) return; s.seen[key] = 1; (s.perCol[c] = s.perCol[c] || []).push({ x: x, k: k }); }); }); }
   function fetchCol(c, attempt) {
-    return workerPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
+    return apiPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
       var d = r && r.ok && r.data, ks = d ? Object.keys(d) : [], nulls = ks.filter(function (k) { return d[k] == null; }).length, total = !d || (ks.length > 0 && nulls === ks.length), partial = !total && nulls > 0;
       if (d && !total) merge(c, d);
       if ((total || partial) && attempt < 3) return delay(700 * attempt).then(function () { return fetchCol(c, attempt + 1); });
@@ -962,7 +962,7 @@ function gsMulti(list, fresh) {
       var jobs = []; arr.forEach(function (x) { x.names.forEach(function (n) { jobs.push([x.c, n]); }); }); jobs = jobs.slice(0, 3000); var d2 = 0, t2 = jobs.length;
       var dp = function () { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + t('gs_deep') + ' ' + d2 + ' / ' + t2 + ' · ' + capped.length + ' ' + t('gs_gifts_n') + '</div>'; };
       var w2 = function () { if (s.down) return Promise.resolve(); if (s.runTok !== tok || GM_QMAX <= gmQuota()) return Promise.resolve(); var j = jobs.shift(); if (!j) return Promise.resolve(); gmQ(1);
-        return workerPost('/api/gs', { kind: 'search', collection: j[0], models: [j[1]], backdrops: s.bd, symbols: s.sym, number: s.num }, true).then(function (r) { if (r && r.ok && r.data) merge(j[0], r.data); }).catch(function () {}).then(function () { d2++; if (d2 % 5 === 0) dp(); return w2(); }); };
+        return apiPost('/api/gs', { kind: 'search', collection: j[0], models: [j[1]], backdrops: s.bd, symbols: s.sym, number: s.num }, true).then(function (r) { if (r && r.ok && r.data) merge(j[0], r.data); }).catch(function () {}).then(function () { d2++; if (d2 % 5 === 0) dp(); return w2(); }); };
       dp(); return Promise.all([w2(), w2()]);
     });
   }
@@ -1008,7 +1008,7 @@ function paintGsRes() {
 }
 function gsFetchSales(page) {
   var s = gsS(); s.busy = true; s.err = ''; paintGsRes();
-  workerPost('/api/gs', { kind: 'history', collection: s.col, models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num, page: page, sortBy: 'date' }).then(function (r) {
+  apiPost('/api/gs', { kind: 'history', collection: s.col, models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num, page: page, sortBy: 'date' }).then(function (r) {
     s.busy = false;
     if (!r || !r.ok) { s.err = t('gs_err'); } else { s.rows = (page ? s.rows : []).concat(r.data.rows || []); s.page = page + 1; s.pages = r.data.pages || 1; }
     paintGsRes();
@@ -1100,7 +1100,7 @@ function gmPatNums() {
 }
 // from/cnt: شريحة النماذج اللي هتتفحص (فحص على مراحل). light: مجموعات أكبر لفحص أسرع (أعلى 8)
 function gmScanCol(g, from, cnt, light, short) {
-  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; var run = function (att) { gmQ(1); return workerPost('/api/gs', b, true).then(function (r) { if (r && r.error === 'paused' && att < 3) return new Promise(function (y) { setTimeout(y, Math.max(1000, GSB.until - Date.now() + 500)); }).then(function () { return run(att + 1); }); var d = r && r.ok && r.data ? r.data : null, ks = d ? Object.keys(d) : [], all = !d || (ks.length && ks.every(function (k) { return d[k] == null; })); if (all && att < 2) return new Promise(function (y) { setTimeout(y, 1500); }).then(function () { return run(att + 1); }); return d || {}; }).catch(function () { return {}; }); }; return function () { return run(0); }; };
+  var q = function (b) { b.kind = 'search'; b.collection = g.name; b.symbols = []; if (b.number == null) b.number = ''; var run = function (att) { gmQ(1); return apiPost('/api/gs', b, true).then(function (r) { if (r && r.error === 'paused' && att < 3) return new Promise(function (y) { setTimeout(y, Math.max(1000, GSB.until - Date.now() + 500)); }).then(function () { return run(att + 1); }); var d = r && r.ok && r.data ? r.data : null, ks = d ? Object.keys(d) : [], all = !d || (ks.length && ks.every(function (k) { return d[k] == null; })); if (all && att < 2) return new Promise(function (y) { setTimeout(y, 1500); }).then(function () { return run(att + 1); }); return d || {}; }).catch(function () { return {}; }); }; return function () { return run(0); }; };
   return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), gmColors()]).then(function (r) {
     var ms = r[0] || [], sales = (r[1] && r[1].rows) || [], mcol = r[2], mf = {}, rar = {};
     ms.forEach(function (m) { if (m.floor > 0) mf[m.name] = m.floor; rar[m.name] = m.tier ? ({ L: 0.5, E: 0.5, U: 0.5 }[m.tier] != null ? 0.5 : null) : (m.rarity > 0 ? m.rarity / 10 : null); });
@@ -1264,11 +1264,11 @@ function aprRec(c10, mAll, list, est, cmb) {
 }
 function aprRun(slug) {
   AP.busy = true; AP.err = ''; AP.res = null; paintApr();
-  workerPost('/api/giftinfo', { slug: slug }).then(function (gi) {
+  apiPost('/api/giftinfo', { slug: slug }).then(function (gi) {
     if (!gi || !gi.ok || !gi.collection) throw new Error(t('ap_bad'));
     var g = giftByName(gi.collection); if (!g) throw new Error(t('ap_bad'));
     var model = gi.model || '', bd = gi.backdrop || '', sym = gi.symbol || '', num = String(slug).split('-').pop();
-    return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? workerPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null), gmColors()]).then(function (z) {
+    return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? apiPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null), gmColors()]).then(function (z) {
       var mc = z[3] || {}, ck = gmNorm(g.name), bk2 = String(bd).toLowerCase(), fam = mc.m && mc.m[ck] && mc.m[ck][model], bfm = mc.b && mc.b[bk2], cscore = (fam && bfm && fam === bfm) ? gmCScore(mc.mh && mc.mh[ck] && mc.mh[ck][model], mc.bh && mc.bh[bk2]) : (fam && bfm ? 0 : null);
       var mfv = 0; (z[0] || []).forEach(function (m) { if (m.name === model && m.floor > 0) mfv = m.floor; });
       var sr = (z[1] && z[1].rows) || [], csAll = sr.filter(function (x) { return x[4] === model && String(x[5]).toLowerCase() === bd.toLowerCase() && x[1] > 0; }), cs = csAll.slice(0, 5), ms = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 8);
@@ -1288,7 +1288,7 @@ var STAT_FILES = [['floors.json', 'st_floors', 'updated'], ['see.json', 'st_see'
 function vStat(tok) {
   $('#view').innerHTML = loadingBox();
   var t0 = Date.now();
-  Promise.all(STAT_FILES.map(function (f) { return Gifts.json(f[0]).then(function (j) { var ts = null; if (j) { if (f[2] === 'd') ts = (j.items || []).reduce(function (m, x) { return Math.max(m, +x.d || 0); }, 0) / 1000; else ts = +j[f[2]] || null; } return ts; }).catch(function () { return null; }); }).concat([workerPost('/api/ping', {}).then(function (r) { return r && r.ok ? Date.now() - t0 : -1; }).catch(function () { return -1; })])).then(function (r) {
+  Promise.all(STAT_FILES.map(function (f) { return Gifts.json(f[0]).then(function (j) { var ts = null; if (j) { if (f[2] === 'd') ts = (j.items || []).reduce(function (m, x) { return Math.max(m, +x.d || 0); }, 0) / 1000; else ts = +j[f[2]] || null; } return ts; }).catch(function () { return null; }); }).concat([apiPost('/api/ping', {}).then(function (r) { return r && r.ok ? Date.now() - t0 : -1; }).catch(function () { return -1; })])).then(function (r) {
     if (tok !== S.tok) return;
     var now = Date.now() / 1000, ping = r[r.length - 1];
     var dot = function (age, lim) { return age == null ? '🔴' : age < lim ? '🟢' : age < lim * 4 ? '🟡' : '🔴'; };
@@ -1297,8 +1297,8 @@ function vStat(tok) {
     var ago = function (age) { return age == null ? t('st_none') : age < 3600 ? Math.round(age / 60) + ' ' + t('u_min') : age < 86400 ? nf(age / 3600, 1) + ' ' + t('u_hr') : nf(age / 86400, 1) + ' ' + t('u_day'); };
     $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">📊 ' + t('st_title') + '</div></div><div class="note">' + t('st_note') + '</div>' +
       '<div class="card" style="padding:6px 12px">' + STAT_FILES.map(function (f, i) { var age = r[i] ? now - r[i] : null; return '<div class="kv"><span>' + dot(age, lim[keys[i]]) + ' ' + t(f[1]) + '</span><b>' + ago(age) + '</b></div>'; }).join('') +
-      '<div class="kv"><span>' + (ping >= 0 ? '🟢' : '🔴') + ' ' + t('st_worker') + '</span><b>' + (ping >= 0 ? ping + ' ms' : t('st_down')) + '</b></div></div>' +
-      '<div class="note">' + t('st_kv') + '</div>';
+      '<div class="kv"><span>' + (ping >= 0 ? '🟢' : '🔴') + ' ' + t('st_backend') + '</span><b>' + (ping >= 0 ? ping + ' ms' : t('st_down')) + '</b></div></div>' +
+      '<div class="note">' + t('st_store') + '</div>';
   });
 }
 /* ---------- بيانات الملخصات (top.json / opps.json) ---------- */
@@ -1322,10 +1322,10 @@ function paintMStat(box) { // ملخص السوق (24 ساعة)
   });
 }
 function usdBig(v) { return v >= 1e9 ? '$' + nf(v / 1e9, 2) + 'B' : v >= 1e6 ? '$' + nf(v / 1e6, 1) + 'M' : v >= 1e3 ? '$' + nf(v / 1e3, 1) + 'K' : '$' + nf(v, 0); }
-/* الترتيب العالمي بالقيمة السوقية — من gramnews.org/numbers فقط (الـ Worker بيقرا الصفحة ويحفظها 30 دقيقة) */
+/* الترتيب العالمي بالقيمة السوقية — من gramnews.org/numbers فقط (الباك إند بيقرا الصفحة ويحفظها 30 دقيقة) */
 function paintRank(box) {
   box.innerHTML = loadingBox();
-  workerPost('/api/rank', {}).then(function (r) {
+  apiPost('/api/rank', {}).then(function (r) {
     if (!box.isConnected || S.g.tab !== 'rank') return;
     if (!r || !r.ok || !r.rows || !r.rows.length) { S.rankErr = r || { error: 'no_response' }; return box.innerHTML = '<div class="empty"><p>' + t('rank_fail') + '</p><p class="note">' + esc((r && (r.error || '') + ' ' + (r.detail || '')) || 'no response') + '</p><button class="btn" data-act="rankretry">' + t('retry') + '</button> <button class="btn ghost" data-act="rankdiag">' + t('rank_diag') + '</button></div>'; }
     var prev = 0, h = '<div class="rk rkh"><span>#</span><span></span><span>' + t('rank_col') + '</span><span>' + t('rank_net') + '</span><span style="text-align:right">' + t('rank_cap') + '</span></div>';
@@ -1899,14 +1899,14 @@ function pfCfKey(o) { return [o.g.name, o.model, o.bd].join('|').toLowerCase(); 
 function pfCfGet(o) {
   var c = S.pfcf || (S.pfcf = store.get('pfcf2', {})), k = pfCfKey(o), e = c[k];
   if (e && Date.now() - e[0] < 900000) return e[1];
-  if (workerOn() && !PF_CF.fl[k]) { PF_CF.fl[k] = Date.now(); PF_CF.q.push({ k: k, o: o }); pfCfRun(); }
+  if (apiOn() && !PF_CF.fl[k]) { PF_CF.fl[k] = Date.now(); PF_CF.q.push({ k: k, o: o }); pfCfRun(); }
   else if (PF_CF.fl[k] && PF_CF.fl[k] !== 1 && Date.now() - PF_CF.fl[k] > 120000 && !PF_CF.q.some(function (x) { return x.k === k; })) { PF_CF.fl[k] = null; }
   return e ? e[1] : undefined;
 }
 function pfCfRun() {
   if (PF_CF.busy >= 2 || !PF_CF.q.length) return;
   var it = PF_CF.q.shift(); PF_CF.busy++;
-  workerPost('/api/gs', { kind: 'search', collection: it.o.g.name, models: [it.o.model], backdrops: [it.o.bd], symbols: [], number: '' }).then(function (r) {
+  apiPost('/api/gs', { kind: 'search', collection: it.o.g.name, models: [it.o.model], backdrops: [it.o.bd], symbols: [], number: '' }).then(function (r) {
     var best = 0;
     if (r && r.ok && r.data) var wm = String(it.o.model || '').toLowerCase(), wb = String(it.o.bd || '').toLowerCase();
     if (r && r.ok && r.data) Object.keys(r.data).forEach(function (m) { (r.data[m] || []).forEach(function (x) { if (x[7]) return; if (String(x[3] || '').toLowerCase() !== wb || String(x[2] || '').toLowerCase() !== wm) return; var pr = +x[5]; if (pr > 0 && (!best || pr < best)) best = pr; }); });
@@ -1918,7 +1918,7 @@ function pfEntries() {
   var out = [];
   ((S.pw && S.pw.items) || []).forEach(function (o) { out.push(o); });
   pwManualItems().forEach(function (o) { out.push(o); });
-  out.slice(0, 40).forEach(function (o) { if (o.k === 'g' && o.model && o.bd) { var v = pfCfGet(o); o.cfloor = v > 0 ? v : null; o.cdone = v !== undefined || !workerOn(); } });
+  out.slice(0, 40).forEach(function (o) { if (o.k === 'g' && o.model && o.bd) { var v = pfCfGet(o); o.cfloor = v > 0 ? v : null; o.cdone = v !== undefined || !apiOn(); } });
   return out;
 }
 function pfValue(o) {
@@ -2156,7 +2156,7 @@ function vSettings() {
     '<div class="card">' +
     '<div class="srow"><span class="si" style="background:#6d5dfc">' + ICON.brief + '</span><b>' + t('portfolio_summary') + '<small>' + t('portfolio_sub') + '</small></b>' + sw('portfolio') + '</div>' +
     '<div class="srow"><span class="si" style="background:#22c55e">' + ICON.bolt + '</span><b>' + t('pumps') + '<small>' + t('pumps_sub') + '</small></b>' + sw('pumps') + '</div></div>' +
-    (workerOn() ? '' : '<div class="note">' + t('needs_server') + '</div>') +
+    (apiOn() ? '' : '<div class="note">' + t('needs_server') + '</div>') +
     '<div class="promos">' +
     '<button class="promo" data-act="grp" style="background:linear-gradient(135deg,var(--card),#7c4a1b55)"><span class="si" style="background:#f97316">' + ICON.users + '</span><b>' + t('to_group') + '</b><small>' + t('to_group_sub') + '</small></button>' +
     '<button class="promo" data-act="chn" style="background:linear-gradient(135deg,var(--card),#1b3f7c55)"><span class="si" style="background:#3b82f6">' + ICON.mega + '</span><b>' + t('to_channel') + '</b><small>' + t('to_channel_sub') + '</small></button></div>' +
@@ -2252,7 +2252,7 @@ var A = {
     var b = S.expBlob; if (!b) return;
     var rd = new FileReader();
     rd.onload = function () {
-      workerPost('/api/photo', { image: rd.result, caption: '@' + CONFIG.BRAND + (S.expName ? ' · ' + S.expName.replace(/\.png$/, '') : '') })
+      apiPost('/api/photo', { image: rd.result, caption: '@' + CONFIG.BRAND + (S.expName ? ' · ' + S.expName.replace(/\.png$/, '') : '') })
         .then(function (r) { toast(r && r.ok ? t('sent_ok') : t('send_fail')); });
     };
     rd.readAsDataURL(b);
@@ -2271,7 +2271,7 @@ var A = {
   ansend: function () {
     var c = S.cp; if (!c || !c.analyze || S.anBusy) return; S.anBusy = true;
     var b = $('#an_go'); if (b) { b.disabled = true; b.textContent = t('an_sending'); }
-    workerPost('/api/analyze', { symbol: c.analyze.symbol, tf: S.an.tf, kind: S.an.kind, lang: S.lang }).then(function (r) {
+    apiPost('/api/analyze', { symbol: c.analyze.symbol, tf: S.an.tf, kind: S.an.kind, lang: S.lang }).then(function (r) {
       S.anBusy = false; closeModal();
       toast(r && r.ok ? t('an_ok') : t(r && r.error === 'nopair' ? 'an_nopair' : r && r.error === 'limit' ? 'an_limit' : 'an_fail') + (r && r.detail ? ' [' + r.detail + ']' : (r ? '' : ' [no response]')));
     }, function () { S.anBusy = false; closeModal(); toast(t('an_fail')); });
@@ -2301,7 +2301,7 @@ var A = {
     if (!(p > 0)) return;
     var body = S.cp.alertCoin ? { action: 'add', kind: 'coin', coinId: S.cp.alertCoin.id, name: S.cp.alertCoin.name, symbol: S.cp.alertCoin.symbol, price: p, op: ty === 'above' ? '>=' : '<=' }
       : { action: 'add', gift: S.cp.alertName, price: p, op: ty === 'above' ? '>=' : '<=', type: ['drop', 'rise', 'deal', 'vol'].indexOf(ty) >= 0 ? ty : undefined, model: ($('#al_m') || {}).value || undefined, backdrop: ($('#al_b') || {}).value || undefined };
-    workerPost('/api/alerts', body).then(function (r) { closeModal(); toast(r && r.ok ? t('alert_ok') : t('alert_fail')); });
+    apiPost('/api/alerts', body).then(function (r) { closeModal(); toast(r && r.ok ? t('alert_ok') : t('alert_fail')); });
   },
   // صفحة تنبيهاتي (من الملف الشخصي)
   gcard: function () { if (S.cp && S.cp.card) exportCard(S.cp.card); },
@@ -2322,10 +2322,10 @@ var A = {
       '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
   },
   myalerts: function () {
-    if (!workerOn()) return modal('<h3>' + t('my_alerts') + '</h3><div class="note">' + t('alerts_need_tg') + '</div><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
+    if (!apiOn()) return modal('<h3>' + t('my_alerts') + '</h3><div class="note">' + t('alerts_need_tg') + '</div><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
     modal('<h3>' + t('my_alerts') + '</h3><div id="al_list"><div class="loading">' + t('loading') + '</div></div><div id="sub_list"></div><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
-    workerPost('/api/alerts', { action: 'list' }).then(paintAlertList);
-    workerPost('/api/subs', { action: 'list' }).then(paintSubList);
+    apiPost('/api/alerts', { action: 'list' }).then(paintAlertList);
+    apiPost('/api/subs', { action: 'list' }).then(paintSubList);
   },
   wcedit: function () { S.wcEdit = !S.wcEdit; S.wcSel = S.wcEdit && WC().stk.length ? WC().stk.length - 1 : null; paintProfile(); },
   wctheme: function () {
@@ -2381,8 +2381,8 @@ var A = {
   wcsmall: function () { var w = WC(), st = w.stk[S.wcSel]; if (st) { st.s = Math.max(8, st.s - 5); wcSave(); paintProfile(); } },
   wcdel: function () { var w = WC(); if (S.wcSel != null && w.stk[S.wcSel]) { w.stk.splice(S.wcSel, 1); S.wcSel = w.stk.length ? w.stk.length - 1 : null; wcSave(); paintProfile(); } },
   wcsave: function () { wcExport(); },
-  subsave: function (v) { var el = $('#subp_' + v), p = el ? parseFloat(el.value) : NaN; if (!(p > 0)) return; workerPost('/api/subs', { action: 'edit', index: +v, price: p }).then(function (r) { paintSubList(r); }); },
-  subdel: function (v) { workerPost('/api/subs', { action: 'del', index: +v }).then(paintSubList); },
+  subsave: function (v) { var el = $('#subp_' + v), p = el ? parseFloat(el.value) : NaN; if (!(p > 0)) return; apiPost('/api/subs', { action: 'edit', index: +v, price: p }).then(function (r) { paintSubList(r); }); },
+  subdel: function (v) { apiPost('/api/subs', { action: 'del', index: +v }).then(paintSubList); },
   gssub: function () {
     var s = gsS(); if (!s.cols.length) { toast(t('gs_pick')); return; }
     var f = [s.m.length ? t('gs_models') + ': ' + s.m.join(', ') : '', s.bd.length ? t('gs_bds') + ': ' + s.bd.join(', ') : '', s.sym.length ? t('gs_syms') + ': ' + s.sym.join(', ') : ''].filter(Boolean).join(' · ');
@@ -2396,20 +2396,20 @@ var A = {
     var list = s.cols.slice(), n = list.length, okc = 0, lim = false;
     function nxt() {
       var c = list.shift(); if (!c) return Promise.resolve();
-      return workerPost('/api/subs', { action: 'add', collection: c, models: s.m, backdrops: s.bd, symbols: s.sym, price: p, quiet: n > 1 }).then(function (r) { if (r && r.ok) okc++; else if (r && r.error === 'limit') { lim = true; list = []; } return nxt(); });
+      return apiPost('/api/subs', { action: 'add', collection: c, models: s.m, backdrops: s.bd, symbols: s.sym, price: p, quiet: n > 1 }).then(function (r) { if (r && r.ok) okc++; else if (r && r.error === 'limit') { lim = true; list = []; } return nxt(); });
     }
     nxt().then(function () { closeModal(); toast(okc ? t('sub_ok') + (n > 1 ? ' (' + okc + '/' + n + ')' : '') : t(lim ? 'sub_limit' : 'alert_fail')); });
   },
   gstrack: function () {
     modal('<h3>🎯 ' + t('tk_title') + '</h3><div class="note">' + t('tk_note') + '</div><div class="frow"><input id="tk_link" placeholder="t.me/nft/PlushPepe-1234" autocomplete="off" style="width:100%"></div><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button><button class="btn" data-act="tkadd">' + t('tk_add') + '</button></div><div id="tk_list"></div>');
-    workerPost('/api/track', { action: 'list' }).then(paintTkList);
+    apiPost('/api/track', { action: 'list' }).then(paintTkList);
   },
   tkadd: function () {
     var el = $('#tk_link'), v = el ? el.value.trim() : ''; if (!v) return;
-    workerPost('/api/track', { action: 'add', link: v }).then(function (r) { if (r && r.ok) { el.value = ''; paintTkList(r); } else toast(t(r && r.error === 'limit' ? 'sub_limit' : r && r.error === 'dup' ? 'tk_dup' : 'tk_bad')); });
+    apiPost('/api/track', { action: 'add', link: v }).then(function (r) { if (r && r.ok) { el.value = ''; paintTkList(r); } else toast(t(r && r.error === 'limit' ? 'sub_limit' : r && r.error === 'dup' ? 'tk_dup' : 'tk_bad')); });
   },
-  tkdel: function (v) { workerPost('/api/track', { action: 'del', index: +v }).then(paintTkList); },
-  aldel: function (v) { workerPost('/api/alerts', { action: 'del', index: +v }).then(paintAlertList); },
+  tkdel: function (v) { apiPost('/api/track', { action: 'del', index: +v }).then(paintTkList); },
+  aldel: function (v) { apiPost('/api/alerts', { action: 'del', index: +v }).then(paintAlertList); },
   expshare: function () { try { navigator.share({ files: [S.expFile], title: CONFIG.BRAND }); } catch (e) {} },
   cpmode: function (v) { S.cpState.mode = v; S.cpState.userMode = true; paintCP(); },
   cpcur: function (v) { S.cpState.cur = v; paintCP(); },
@@ -2423,11 +2423,11 @@ var A = {
   credit: function (v, el, e) { if (e && e.preventDefault) e.preventDefault(); openTg('https://t.me/GiftChanges'); },
   diag: function () {
     modal('<h3>' + t('diagnostics') + '</h3><div id="dg" class="loading">' + t('loading') + '</div>');
-    Promise.all([Gifts.diagnose(), workerOn() ? workerPost('/api/gs', { kind: 'diag' }).catch(function () { return null; }) : Promise.resolve(null)]).then(function (z) {
+    Promise.all([Gifts.diagnose(), apiOn() ? apiPost('/api/gs', { kind: 'diag' }).catch(function () { return null; }) : Promise.resolve(null)]).then(function (z) {
       var rows = z[0], gd = z[1] && z[1].ok && z[1].data, el = $('#dg'); if (!el) return;
       if (gd) { var gl = { gs_collections: 'Gift Satellite (collections)', gs_search: 'Gift Satellite (search)', thermos: 'Thermos (fallback)' }; Object.keys(gl).forEach(function (k) { if (gd[k]) rows = rows.concat([[gl[k], gd[k].ok, 'HTTP ' + gd[k].s + (gd[k].b ? ' · ' + gd[k].b : '')]]); }); }
       var sc = document.querySelector('script[src^="app.js"]'), idata = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
-      rows = rows.concat([['Worker URL (config.js)', !!CONFIG.WORKER_URL, CONFIG.WORKER_URL ? 'set' : 'empty'], ['Telegram initData', idata, idata ? 'ok' : 'missing — open from the bot menu button'], ['Files', true, sc ? sc.getAttribute('src') : '?']]);
+      rows = rows.concat([['Backend URL (config.js)', !!CONFIG.API_URL, CONFIG.API_URL ? 'set' : 'empty'], ['Telegram initData', idata, idata ? 'ok' : 'missing — open from the bot menu button'], ['Files', true, sc ? sc.getAttribute('src') : '?']]);
       el.className = '';
       el.innerHTML = rows.map(function (r) {
         return '<div class="kv" style="padding:9px 0;gap:10px"><span style="flex:1">' + esc(r[0]) + '</span><b style="font-size:12px;text-align:end;color:var(--' + (r[1] ? 'up' : 'down') + ')">' + (r[1] ? '✓ ' : '✗ ') + esc(r[2]) + '</b></div>';
@@ -2436,20 +2436,20 @@ var A = {
   },
   gretry: function () { Gifts.reset(); S.cache.gifts = null; render(); },
   gtab: function (v) { S.g.tab = v; paintGifts(); },
-  rankretry: function () { var b = $('#glist'); if (b) workerPost('/api/rank', { fresh: true }).then(function () { paintRank(b); }); },
+  rankretry: function () { var b = $('#glist'); if (b) apiPost('/api/rank', { fresh: true }).then(function () { paintRank(b); }); },
   rankdiag: function () { var tx = JSON.stringify(S.rankErr || {}, null, 1).slice(0, 6000); try { navigator.clipboard.writeText(tx); } catch (e) {} modal('<h3>' + t('rank_diag') + '</h3><textarea style="width:100%;height:240px;direction:ltr" readonly>' + esc(tx) + '</textarea><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); },
   rankopen: function () { try { Telegram.WebApp.openLink('https://gramnews.org/numbers'); } catch (e) { window.open('https://gramnews.org/numbers', '_blank'); } },
   arb: function () { go({ type: 'arb' }); },
   gsrch: function (v) { gsS().mode = v === 'sales' ? 'sales' : 'list'; go({ type: 'gsearch' }); },
   gsmode: function (v) { gsS().mode = v; paintGsearch(); },
   gsgo: function () {
-    var s = gsS(); if (!s.cols.length) { toast(t('gs_pick')); return; } if (!workerOn()) { toast(t('gs_need_worker')); return; }
+    var s = gsS(); if (!s.cols.length) { toast(t('gs_pick')); return; } if (!apiOn()) { toast(t('gs_need_backend')); return; }
     if (s.mode === 'sales') { if (s.cols.length !== 1) { toast(t('gs_one_sales')); return; } gsFetchSales(0); return; }
     s.busy = true; s.err = ''; paintGsRes();
     if (s.cols.length === 1) {
       s.multi = null;
       var cnt = function (r) { var n = 0; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { n += (r.data[k] || []).length; }); return n; };
-      var one = function (att) { return workerPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { var part = r && r.ok && Object.keys(r.errs || {}).length; if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return one(att + 1); }).then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; }); return r; }); };
+      var one = function (att) { return apiPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { var part = r && r.ok && Object.keys(r.errs || {}).length; if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return one(att + 1); }).then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; }); return r; }); };
       one(1).then(function (r) {
         s.busy = false; if (!r || !r.ok) { s.err = t('gs_err') + (r && r.error ? ' (' + r.error + ')' : '') + (/50\d|429/.test(String(r && r.error || '')) ? ' — ' + t('gs_src_down') : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')' + (/HTTP 5|net /.test(r.errs[ek[0]]) ? '\n' + t('gs_down') : ''); s.res = null; } } paintGsRes();
       });
@@ -2509,7 +2509,7 @@ var A = {
   gsremind: function () { var a = S.gsAct; if (!a) return; S.cp = S.cp || {}; S.cp.alertName = a.col; S.cp.alertCoin = null; S.cp.alertModel = a.model; S.cp.alertBd = a.bd; S.cp.alertP = a.price > 0 ? Math.floor(a.price * 0.95 * 100) / 100 : ''; A.palert(); },
   gscopy: function () { var a = S.gsAct; if (!a || !a.nft) return; try { navigator.clipboard.writeText(a.nft).then(function () { toast(t('pf_copied')); }, function () { openTg(a.nft); }); } catch (e) { openTg(a.nft); } },
   tkrow: function (v) {
-    workerPost('/api/track', { action: 'add', link: v }).then(function (r) { closeModal(); toast(r && r.ok ? '🎯 ✓' : t(r && r.error === 'limit' ? 'sub_limit' : r && r.error === 'dup' ? 'tk_dup' : 'tk_bad')); });
+    apiPost('/api/track', { action: 'add', link: v }).then(function (r) { closeModal(); toast(r && r.ok ? '🎯 ✓' : t(r && r.error === 'limit' ? 'sub_limit' : r && r.error === 'dup' ? 'tk_dup' : 'tk_bad')); });
   },
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
@@ -2578,7 +2578,7 @@ var A = {
     slugs = slugs.filter(function (s) { return !pwManual().some(function (x) { return x.s.toLowerCase() === s.toLowerCase(); }); });
     if (!slugs.length) { toast(t('pw_nolink')); return; }
     S.pwBusy = 1; pfRefresh(); var ok = 0;
-    slugs.reduce(function (p, s) { return p.then(function () { return workerPost('/api/giftinfo', { slug: s }).then(function (r) { if (r && r.ok && r.collection) { pwManual().push({ s: s, c: r.collection, m: r.model || '', b: r.backdrop || '', y: r.symbol || '' }); ok++; } }); }); }, Promise.resolve()).then(function () {
+    slugs.reduce(function (p, s) { return p.then(function () { return apiPost('/api/giftinfo', { slug: s }).then(function (r) { if (r && r.ok && r.collection) { pwManual().push({ s: s, c: r.collection, m: r.model || '', b: r.backdrop || '', y: r.symbol || '' }); ok++; } }); }); }, Promise.resolve()).then(function () {
       S.pwBusy = 0; store.set('pwm', pwManual()); pfRefresh(); toast(ok + '/' + slugs.length + ' ✓');
     }).catch(function () { S.pwBusy = 0; pfRefresh(); });
   },
@@ -2704,7 +2704,7 @@ function showImage(canvas, fname) {
     modal('<img class="exp" src="' + url + '" alt=""><div class="note" style="text-align:center">' + t('long_press') + '</div>' +
       '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button>' +
       (file && navigator.canShare && navigator.canShare({ files: [file] }) ? '<button class="btn ghost" data-act="expshare">' + t('share_img') + '</button>' : '') +
-      (workerOn() ? '<button class="btn ghost" data-act="expsend">' + t('send_chat') + '</button>' : '') +
+      (apiOn() ? '<button class="btn ghost" data-act="expsend">' + t('send_chat') + '</button>' : '') +
       '<button class="btn" data-act="expsave">' + t('save_img') + '</button></div>');
   }, 'image/png');
 }

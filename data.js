@@ -118,10 +118,18 @@
     } catch (e) {}
   }
   function dataFetch(path, bucket) {
-    return fetch(dataBase() + path + '?t=' + bucket)
-      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-      .then(function (d) { if (d != null) dsWrite(path, d); return d; })
-      .catch(function () { return null; });
+    var url = dataBase() + path + '?t=' + bucket;
+    var attempt = function () {
+      return fetch(url)
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+        .then(function (d) { if (d != null) dsWrite(path, d); return d; });
+    };
+    // محاولة تانية واحدة بعد ~700ms لو الأولى وقعت (هزّة شبكة عابرة)، وبعدها نستسلم بـ null
+    return attempt().catch(function () {
+      return new Promise(function (resolve) { setTimeout(resolve, 700); })
+        .then(attempt)
+        .catch(function () { return null; });
+    });
   }
   function dataGet(path) {
     const bucket = Math.floor(Date.now() / 300000);
