@@ -13,6 +13,21 @@ var store = {
   set: function (k, v) { try { localStorage.setItem('arbton_' + k, JSON.stringify(v)); } catch (e) {} }
 };
 
+/* تحميل مكتبة الشارت عند الحاجة بس (مش في إقلاع التطبيق) */
+var __lwcP = null;
+function loadLWC() {
+  if (window.LightweightCharts) return Promise.resolve(true);
+  if (__lwcP) return __lwcP;
+  __lwcP = new Promise(function (res) {
+    var s = document.createElement('script');
+    s.src = 'https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';
+    s.onload = function () { res(true); };
+    s.onerror = function () { res(false); };
+    document.head.appendChild(s);
+  });
+  return __lwcP;
+}
+
 var GTFS = ['1d', '1w', '1M']; // الوضع التجريبي فقط
 var GTFS2 = ['1D', '1W', '1M', '3M', '6M', '1Y', 'All']; // شارت الهدايا الحي (مبيعات + لقطات الفلور)
 var MKT = ['all', 'portals', 'tonnel', 'mrkt', 'getgems', 'tg'];
@@ -213,10 +228,10 @@ function render() {
 function alertDesc(x) {
   if (x.k === 'coin') return esc(x.n + ' (' + x.s + ')') + ' ' + (x.op === '<=' ? '≤' : '≥') + ' $' + fmtPrice(x.p);
   var nm = esc(x.c + (x.m ? ' · ' + x.m : '') + (x.b ? ' · ' + x.b : ''));
-  if (x.t === 'drop') return nm + ' ⬇ ' + x.p + '% / 24h';
-  if (x.t === 'rise') return nm + ' ⬆ ' + x.p + '% / 24h';
-  if (x.t === 'deal') return nm + ' 🏷 ' + x.p + '% ' + t('a_deal').replace(/^%\s*/, '');
-  if (x.t === 'vol') return nm + ' 📈 ≥ ' + x.p + ' ' + t('sales7').split('/')[0].trim();
+  if (x.t === 'drop') return nm + ' ⬇ ' + esc(x.p) + '% / 24h';
+  if (x.t === 'rise') return nm + ' ⬆ ' + esc(x.p) + '% / 24h';
+  if (x.t === 'deal') return nm + ' 🏷 ' + esc(x.p) + '% ' + t('a_deal').replace(/^%\s*/, '');
+  if (x.t === 'vol') return nm + ' 📈 ≥ ' + esc(x.p) + ' ' + t('sales7').split('/')[0].trim();
   return nm + ' ' + (x.op === '<=' ? '≤' : '≥') + ' ' + '💎 ' + nf(x.p, 2);
 }
 function paintSubList(r) {
@@ -307,6 +322,7 @@ function addSeries(chart, data, forced) {
   return s;
 }
 function makeChart(box, data, forced) {
+  if (!window.LightweightCharts) { box.innerHTML = '<div class="empty">…</div>'; loadLWC().then(function (ok) { if (ok) makeChart(box, data, forced); }); return; }
   killChart();
   box.innerHTML = '';
   if (!data || !data.length) { box.innerHTML = '<div class="empty">' + t('no_history') + '</div>'; return; }
@@ -465,7 +481,7 @@ function paintFng() {
   var box = $('#fng'); if (!box) return;
   loadFng().then(function (d) {
     box = $('#fng'); if (!box) return;
-    var v = +d[0].value, row = function (k, x) { return x ? '<div><small>' + t(k) + '</small><b style="color:' + fngColor(+x.value) + '">' + x.value + ' · ' + fngLbl(+x.value) + '</b></div>' : ''; };
+    var v = +d[0].value, row = function (k, x) { return x ? '<div><small>' + t(k) + '</small><b style="color:' + fngColor(+x.value) + '">' + (+x.value || 0) + ' · ' + fngLbl(+x.value) + '</b></div>' : ''; };
     box.innerHTML = '<div class="fng"><div class="fngt"><div><small>' + t('fng_title') + '</small><div class="fngv" style="color:' + fngColor(v) + '">' + v + '<span>' + fngLbl(v) + '</span></div></div></div>' +
       '<div class="fngbar"><i style="left:' + v + '%"></i></div><div class="fngr">' + row('fng_yday', d[1]) + row('fng_week', d[7]) + '</div></div>';
   }).catch(function () { box.innerHTML = ''; });
@@ -554,6 +570,25 @@ function paintCryptoList() {
   }
   box.innerHTML = html + (c.tab === 'fav' ? addBtn : '') + (c.kind !== 'stock' && c.q && c.q.length >= 2 && (c.tab === 'all' || c.tab === 'fav') ? '<div id="xs"></div>' : '');
   if (c.kind !== 'stock' && c.q && c.q.length >= 2 && (c.tab === 'all' || c.tab === 'fav')) xSearch(c.q);
+}
+// تحديث الأسعار الحية في مكانها كل 5 ثواني من غير إعادة بناء القائمة (أخف بكتير على الموبايلات الضعيفة: مفيش هدم DOM ولا ضياع سكرول)
+function paintLivePrices() {
+  var box = $('#list'); if (!box || !S.cache.coins) return;
+  var byId = {};
+  S.cache.coins.forEach(function (c) { byId[c.id] = c; });
+  var els = box.querySelectorAll('.row[data-v], .cell[data-v]');
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i], c = byId[el.getAttribute('data-v')];
+    if (!c) continue;
+    var pr = el.querySelector('.pr') || el.querySelector('.p');
+    if (pr) pr.textContent = '$' + fmtPrice(c.current_price);
+    var pl = el.querySelector('.pill');
+    if (pl) {
+      var n = Math.round((+c.price_change_percentage_24h || 0) * 100) / 100;
+      pl.className = 'pill ' + (n > 0 ? 'up' : n < 0 ? 'down' : 'flat');
+      pl.textContent = (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+    }
+  }
 }
 // بحث بالاسم في كل العملات (أكتر من أول 100) عبر CoinGecko
 var xTimer = null, xTok = 0;
@@ -717,7 +752,7 @@ function vSticker(tok) {
       [t('market_cap'), stCap(x) > 0 ? '$' + fmtBig(stCap(x)) : '—'], [t('minted'), x.supply ? nf(x.supply, 0) : '—'], [t('owners'), x.owners != null ? nf(x.owners, 0) : '—']];
     if (x.listings != null) ov.push([t('listings'), nf(x.listings, 0)]);
     ov.push([t('tab_volume') + ' · ' + t('w24'), x.vol1 != null ? stP(x, x.vol1) : '—'], [t('tab_volume') + ' · ' + t('w7'), x.vol7 != null ? stP(x, x.vol7) : '—'], [t('tab_volume') + ' · ' + t('w_all'), x.volAll != null ? stP(x, x.volAll) : '—'],
-      [t('recent_sales'), x.salesAll != null ? nf(x.salesAll, 0) : '—'], ['', '<a href="' + esc(x.url) + '" target="_blank" rel="noopener" style="color:var(--accent)">' + (x.chain === 'ton' ? 'GetGems' : 'OpenSea') + ' ↗</a>']);
+      [t('recent_sales'), x.salesAll != null ? nf(x.salesAll, 0) : '—'], ['', '<a href="' + esc(/^https:\/\//i.test(x.url || '') ? x.url : '#') + '" target="_blank" rel="noopener" style="color:var(--accent)">' + (x.chain === 'ton' ? 'GetGems' : 'OpenSea') + ' ↗</a>']);
     chartPage({
       imgHtml: stImg(x, 'lg sq'), title: x.name, price: x.floor != null ? stP(x, x.floor) : '—', chg: x.c1,
       tfs: ['4h', '1d', '1w', '1M'], tf: '1d', autoFallback: true, sparse: true, fname: x.id, modes: ['floor', 'sales'], mode: 'floor',
@@ -800,7 +835,7 @@ function arbRows() {
 function arbListHtml() {
   var L = arbRows().slice(0, 60); if (!L.length) return '<div class="empty">' + t('arb_none') + '</div>';
   return L.map(function (r) {
-    return '<div class="arb" data-act="gift" data-v="' + r.g.id + '"><div class="ai">' + gImg(r.g, null, 'lg sq') + '</div><div class="ab"><b>' + esc(r.g.name) + '</b>' +
+    return '<div class="arb" data-act="gift" data-v="' + esc(r.g.id) + '"><div class="ai">' + gImg(r.g, null, 'lg sq') + '</div><div class="ab"><b>' + esc(r.g.name) + '</b>' +
       '<div class="al"><span>' + t('arb_buy') + '</span> ' + mkTag(r.buy.k, G_MK(r.buy.k)) + ' · <b>' + GEM + nf(r.buy.p, 2) + '</b></div>' +
       '<div class="al"><span>' + t('arb_sell') + '</span> ' + mkTag(r.sell.k, G_MK(r.sell.k)) + ' · <b>' + GEM + nf(r.sell.p, 2) + '</b></div></div>' +
       '<div class="ar ' + (r.net > 0 ? 'up-t' : 'down-t') + '"><b>' + (r.net > 0 ? '+' : '') + r.net.toFixed(1) + '%</b><small>' + (r.profit > 0 ? '+' : '') + nf(r.profit, 2) + '</small><small class="mu">' + t('arb_gap') + ' ' + r.spread.toFixed(1) + '%</small></div></div>';
@@ -1320,11 +1355,11 @@ function paintTop(box) {
     }).join('') + '</div>';
     html += '<div class="lbl">' + t('top_gifts') + '</div>' + (tp.gifts || []).slice(0, 10).map(function (r, i) {
       var g = giftByName(r.n), f = g ? g.floor : null;
-      return giftRowHtml(g, null, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(r.n) + '<small class="sub">' + r.c + ' · ' + gvBig(r.v) + '</small></div>', '<div class="pr">' + (f != null ? gv(f) : '') + '</div>', 'gift');
+      return giftRowHtml(g, null, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(r.n) + '<small class="sub">' + (+r.c || 0) + ' · ' + gvBig(r.v) + '</small></div>', '<div class="pr">' + (f != null ? gv(f) : '') + '</div>', 'gift');
     }).join('');
     html += '<div class="lbl">' + t('top_models') + '</div>' + (tp.models || []).slice(0, 10).map(function (r, i) {
       var g = giftByName(r.n);
-      return giftRowHtml(g, r.m, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(r.n) + ' · ' + esc(r.m) + '<small class="sub">' + r.c + ' · ' + gvBig(r.v) + '</small></div>', '', 'model');
+      return giftRowHtml(g, r.m, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(r.n) + ' · ' + esc(r.m) + '<small class="sub">' + (+r.c || 0) + ' · ' + gvBig(r.v) + '</small></div>', '', 'model');
     }).join('');
     box.innerHTML = html;
   });
@@ -1338,7 +1373,7 @@ function paintDeals(box) {
     var chips = [['all', t('f_all')], ['gifts', t('f_gifts')], ['models', t('f_models')]].map(function (c) { return '<button class="chip2 ' + (f === c[0] ? 'on' : '') + '" data-act="dfilter" data-v="' + c[0] + '">' + c[1] + '</button>'; }).join('');
     box.innerHTML = '<div class="chips">' + chips + '</div><div class="note">' + t('deals_note') + '</div>' + (L.length ? L.map(function (i) {
       var g = giftByName(i.n);
-      return giftRowHtml(g, i.m, '<div class="nm">' + esc(i.n) + (i.m ? ' · ' + esc(i.m) : '') + '<small class="sub">' + t('avg7') + ' ' + gv(i.avg) + ' · ' + t('last') + ' ' + (i.last != null ? gv(i.last) : '—') + ' · ' + i.c7 + ' ' + t('sales7') + '</small></div>',
+      return giftRowHtml(g, i.m, '<div class="nm">' + esc(i.n) + (i.m ? ' · ' + esc(i.m) : '') + '<small class="sub">' + t('avg7') + ' ' + gv(i.avg) + ' · ' + t('last') + ' ' + (i.last != null ? gv(i.last) : '—') + ' · ' + (+i.c7 || 0) + ' ' + t('sales7') + '</small></div>',
         '<div class="pr">' + gv(i.f) + '<small class="sub">' + mkTag(i.mk, mkName(i.mk)) + '</small></div><span class="pill up">-' + i.d.toFixed(1) + '%</span>', i.m ? 'model' : 'gift');
     }).join('') : '<div class="empty">' + t('no_data_yet') + '</div>') +
       '<div class="note" style="text-align:center">' + t('updated_at') + ': ' + fmtDate(o.u) + '</div>';
@@ -1373,9 +1408,9 @@ function paintGiftList() {
   if (g.tab === 'fav' && !L.length && !g.q) { box.innerHTML = '<div class="empty"><p>' + t('no_favs') + '</p><button class="btn" data-act="addgifts">+ ' + t('add_gifts') + '</button></div>'; return; }
   if (g.map) return paintMap(L, box);
   box.innerHTML = L.map(function (x) {
-    return '<div class="row"><button class="lgb" data-act="models" data-v="' + x.id + '">' + gImg(x, null, 'lg sq') + '</button>' +
-      '<div class="nm" data-act="gift" data-v="' + x.id + '">' + esc(x.name) + '</div>' +
-      '<button class="pr" data-act="gift" data-v="' + x.id + '">' + gv(x.floor) + '</button>' + pill(x.change) + '</div>';
+    return '<div class="row"><button class="lgb" data-act="models" data-v="' + esc(x.id) + '">' + gImg(x, null, 'lg sq') + '</button>' +
+      '<div class="nm" data-act="gift" data-v="' + esc(x.id) + '">' + esc(x.name) + '</div>' +
+      '<button class="pr" data-act="gift" data-v="' + esc(x.id) + '">' + gv(x.floor) + '</button>' + pill(x.change) + '</div>';
   }).join('') + (g.tab === 'fav' ? '<div class="empty" style="padding:16px"><button class="btn" data-act="addgifts">+ ' + t('add_gifts') + '</button></div>' : '');
 }
 function drawBrand(c, x, y, fs, ga) { // رمز الجرام + @ARBTON على الكانفس (x يسار، y منتصف)
@@ -2034,19 +2069,19 @@ function paintProfile() {
   var pch = total ? wch / total : 0;
   var tabs = '<button class="' + (p.tab === 'assets' ? 'on' : '') + '" data-act="ptab" data-v="assets">' + t('assets') + '</button>' +
     '<button class="' + (p.tab === 'all' ? 'on' : '') + '" data-act="ptab" data-v="all">' + t('all_gifts') + '</button>' +
-    P.cols.map(function (c) { return '<button class="' + (p.tab === c.id ? 'on' : '') + '" data-act="ptab" data-v="' + c.id + '">' + esc(c.name) + '</button>'; }).join('') +
+    P.cols.map(function (c) { return '<button class="' + (p.tab === c.id ? 'on' : '') + '" data-act="ptab" data-v="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') +
     '<button data-act="paddcol">+ ' + t('add_collection') + '</button>';
   var body;
   if (p.tab === 'all') {
     body = '<div class="grid">' + S.cache.gifts.map(function (g) {
-      return '<div class="cell" data-act="pgiftadd" data-v="' + g.id + '"><span class="addb">+</span>' + gImg(g, null, 'lg sq big') + '<b>' + esc(g.name) + '</b><span class="p">' + gv(g.floor) + '</span></div>';
+      return '<div class="cell" data-act="pgiftadd" data-v="' + esc(g.id) + '"><span class="addb">+</span>' + gImg(g, null, 'lg sq big') + '<b>' + esc(g.name) + '</b><span class="p">' + gv(g.floor) + '</span></div>';
     }).join('') + '</div>';
   } else {
     var items = p.tab === 'assets' ? P.items : P.items.filter(function (i) { return i.col === p.tab; });
     body = items.length ? '<div class="grid">' + items.map(function (it) {
       var g = giftById(it.gid); if (!g) return '';
-      return '<div class="cell" data-act="' + (p.edit ? 'noop' : 'pitem') + '" data-v="' + it.uid + '">' +
-        (p.edit ? '<button class="x" data-act="pdel" data-v="' + it.uid + '">×</button>' : (it.num ? '<span class="num">#' + esc(it.num) + '</span>' : '')) +
+      return '<div class="cell" data-act="' + (p.edit ? 'noop' : 'pitem') + '" data-v="' + esc(it.uid) + '">' +
+        (p.edit ? '<button class="x" data-act="pdel" data-v="' + esc(it.uid) + '">×</button>' : (it.num ? '<span class="num">#' + esc(it.num) + '</span>' : '')) +
         gImg(g, null, 'lg sq big') + '<b>' + esc(g.name) + (it.qty > 1 ? ' ×' + it.qty : '') + '</b><span class="p">' + gv(g.floor * it.qty) + '</span>' +
         (it.cost > 0 ? '<small class="' + (g.floor >= it.cost ? 'up-t' : 'down-t') + '">' + (g.floor >= it.cost ? '+' : '') + ((g.floor - it.cost) / it.cost * 100).toFixed(1) + '%</small>' : '') + '</div>';
     }).join('') + '</div>' : '<div class="empty">' + t('empty_assets') + '</div>';
@@ -2476,7 +2511,7 @@ var A = {
   tkrow: function (v) {
     workerPost('/api/track', { action: 'add', link: v }).then(function (r) { closeModal(); toast(r && r.ok ? '🎯 ✓' : t(r && r.error === 'limit' ? 'sub_limit' : r && r.error === 'dup' ? 'tk_dup' : 'tk_bad')); });
   },
-  gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + v; try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
+  gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
   gift: function (v) { go({ type: 'gift', id: v }); },
   models: function (v) { go({ type: 'models', id: v }); },
@@ -2759,6 +2794,7 @@ function exportMap() {
   });
 }
 function exportChart() {
+  if (!window.LightweightCharts) { loadLWC().then(function (ok) { if (ok) exportChart(); }); return; }
   var data = S.lastData, cfg = S.cp, st = S.cpState;
   if (!data || !data.length || !cfg) return;
   modal('<div class="loading">' + t('generating') + '</div>');
@@ -2851,7 +2887,7 @@ setInterval(function () {
       if (S.view) {
         var b = by[cp + 'USDT']; if (!b) return; var p = +b.lastPrice, el = document.querySelector('.dhead .dp'); if (el && p > 0) el.textContent = '$' + fmtPrice(p);
         var d = S.lastData, s = S.series; if (d && d.length && s && p > 0) { var l = d[d.length - 1]; try { if (l.open != null) { l.close = p; l.high = Math.max(l.high, p); l.low = Math.min(l.low, p); s.update({ time: l.time, open: l.open, high: l.high, low: l.low, close: p }); } else s.update({ time: l.time, value: p }); } catch (e) {} }
-      } else if (!S.c.map) paintCryptoList();
+      } else if (!S.c.map) paintLivePrices();
     }).catch(function () { liveFails++; }).then(function () { liveBusy = false; });
 }, 5000);
 })();

@@ -3,14 +3,26 @@
 // ====== طبقة البيانات: العملات (CoinGecko + Binance) + الهدايا (TG Gifts حي، مع احتياطي تجريبي) ======
 (function () {
   const cache = new Map();
+  const inflight = new Map();
   async function getJSON(url, ttl) {
     const c = cache.get(url);
     if (c && Date.now() - c.t < (ttl || 30000)) return c.d;
-    const r = await fetch(url);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json();
-    cache.set(url, { t: Date.now(), d: d });
-    return d;
+    // Singleton: الاستدعاءات المتزامنة لنفس الرابط بتشارك نفس الطلب بدل ما يتكرر
+    let p = inflight.get(url);
+    if (!p) {
+      p = (async function () {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const d = await r.json();
+        cache.set(url, { t: Date.now(), d: d });
+        return d;
+      })();
+      inflight.set(url, p);
+      // بعد النجاح الكاش العادي بيكمل، وبعد الفشل بنشيل الطلب فورًا عشان اللي جاي يعيد المحاولة
+      const evict = function () { if (inflight.get(url) === p) inflight.delete(url); };
+      p.then(evict, evict);
+    }
+    return p;
   }
   function clean(arr) {
     arr.sort(function (a, b) { return a.time - b.time; });
@@ -86,10 +98,43 @@
   }
   const FLOORS_URL = dataBase() + 'floors.json';
   const dataCache = {};
+  // لقطات محلية (localStorage) لملفات الداتا: فتح فوري من اللقطة + تحديث في الخلفية (stale-while-revalidate)
+  const DS_PREFIX = 'arbton_ds_v1:';
+  const DS_MAX_AGE = 24 * 3600 * 1000; // لقطة أقدم من 24 ساعة = كأنها مش موجودة
+  const DS_MAX_SIZE = 1500000;         // منخزّنش داتا حجمها أكبر من ~1.5MB
+  function dsRead(path) {
+    try {
+      const raw = localStorage.getItem(DS_PREFIX + path);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || typeof s.t !== 'number' || Date.now() - s.t > DS_MAX_AGE) return null;
+      return s;
+    } catch (e) { return null; }
+  }
+  function dsWrite(path, d) {
+    try {
+      const raw = JSON.stringify({ t: Date.now(), d: d });
+      if (raw.length < DS_MAX_SIZE) localStorage.setItem(DS_PREFIX + path, raw);
+    } catch (e) {}
+  }
+  function dataFetch(path, bucket) {
+    return fetch(dataBase() + path + '?t=' + bucket)
+      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (d) { if (d != null) dsWrite(path, d); return d; })
+      .catch(function () { return null; });
+  }
   function dataGet(path) {
-    const k = path + '|' + Math.floor(Date.now() / 300000);
-    if (!dataCache[k]) dataCache[k] = fetch(dataBase() + path + '?t=' + Math.floor(Date.now() / 300000))
-      .then(function (r) { if (!r.ok) throw 0; return r.json(); }).catch(function () { return null; });
+    const bucket = Math.floor(Date.now() / 300000);
+    const k = path + '|' + bucket;
+    if (dataCache[k]) return dataCache[k];
+    const snap = dsRead(path);
+    if (snap) {
+      // فيه لقطة: بنرجّعها فورًا، والتحديث بيحصل في الخلفية وبيحدّث الكاش واللقطة
+      dataCache[k] = Promise.resolve(snap.d);
+      dataFetch(path, bucket).then(function (d) { if (d != null) dataCache[k] = Promise.resolve(d); });
+      return dataCache[k];
+    }
+    dataCache[k] = dataFetch(path, bucket);
     return dataCache[k];
   }
   // صور مصغّرة عبر wsrv.nl (أخف بكتير من PNG الأصلي 300KB+، وبيدعم CORS للتصدير)
@@ -354,7 +399,7 @@
       firstJSON(MODEL_URLS).then(function (x) { return extractModels(x.json); }).catch(function () { return {}; }),
       fetch(RATE_URL).then(function (x) { return x.json(); }).then(findRate).catch(function () { return null; }),
       firstJSON(NAME_URLS).then(function (x) { return nameMap(x.json); }).catch(function () { return {}; }),
-      fetch(FLOORS_URL + '?t=' + Math.floor(Date.now() / 300000)).then(function (x) { if (!x.ok) throw 0; return x.json(); }).catch(function () { return null; })
+      dataGet('floors.json')
     ]);
     // الاسم الرسمي (زي "Plush Pepe") هو اللي بيتبني عليه مسار الصور في cdn.changes.tg
     const names = {};
@@ -432,25 +477,63 @@
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
   }
 
+  // لقطة محلية لقائمة الهدايا الجاهزة: الفتح المتكرر يعرض آخر نسخة فورًا والتحديث بيحصل في الخلفية
+  const GSNAP_KEY = 'arbton_gifts_v1', GSNAP_MAX_AGE = 24 * 3600 * 1000;
+  function gSnapRead() {
+    try {
+      const s = JSON.parse(localStorage.getItem(GSNAP_KEY) || 'null');
+      if (s && s.t && Date.now() - s.t < GSNAP_MAX_AGE && Array.isArray(s.gifts) && s.gifts.length) return s;
+    } catch (e) {}
+    return null;
+  }
+  function gSnapWrite(L) {
+    try {
+      const s = JSON.stringify({ t: Date.now(), gifts: L.gifts, models: L.models, rate: L.rate, mk: L.mk, source: L.source });
+      if (s.length < 1500000) localStorage.setItem(GSNAP_KEY, s);
+    } catch (e) {}
+  }
+  async function gApplySee(L) {
+    try { // see.tg: المعروض/الإجمالي + تغير 7/30 يوم لكل مجموعة (ملف صغير بيتحدث كل 3 ساعات)
+      const sj = await dataGet('see.json');
+      if (sj && sj.cols) L.gifts.forEach(function (g) {
+        const c = sj.cols[norm(g.official || g.name)]; if (!c) return;
+        g.issued = c.i; g.total = c.t; g.t0 = c.t0; g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk;
+        if (g.floor == null && c.f > 0) g.floor = c.f;
+      });
+    } catch (e) {}
+  }
+  async function gFresh() {
+    const L = await loadLive();
+    G._live = L; G.mode = 'live'; G.demo = false; G.err = null; G.source = L.source; G.hasSupply = false;
+    if (L.rate) { G.tonUsd = L.rate; G.rateSrc = 'Baltic Assets'; }
+    G.mk = L.mk;
+    G._list = L.gifts;
+    await gApplySee(L);
+    gSnapWrite(L);
+    return G._list;
+  }
+  function gFromSnap(s) {
+    G._live = { gifts: s.gifts, models: s.models, rate: s.rate, source: s.source, mk: s.mk };
+    G.mode = 'live'; G.demo = false; G.err = null; G.source = s.source; G.hasSupply = false;
+    if (s.rate) { G.tonUsd = s.rate; G.rateSrc = 'Baltic Assets'; }
+    G.mk = s.mk;
+    G._list = s.gifts;
+    return G._list;
+  }
+
   const G = {
     mode: 'demo', demo: true, err: null, source: '', hasSupply: true,
     tonUsd: 3, rateSrc: '', img: placeholder, _list: null, _live: null, mk: null, marketLabel: MARKET_LABEL,
     list: async function () {
       if (G._list) return G._list;
+      const snap = gSnapRead();
+      if (snap) { // عرض فوري من اللقطة المحلية + تحديث خلفي
+        const out = gFromSnap(snap);
+        gFresh().catch(function () {});
+        return out;
+      }
       try {
-        const L = await loadLive();
-        G._live = L; G.mode = 'live'; G.demo = false; G.err = null; G.source = L.source; G.hasSupply = false;
-        if (L.rate) { G.tonUsd = L.rate; G.rateSrc = 'Baltic Assets'; }
-        G.mk = L.mk;
-        G._list = L.gifts;
-        try { // see.tg: المعروض/الإجمالي + تغير 7/30 يوم لكل مجموعة (ملف صغير بيتحدث كل 3 ساعات)
-          const sj = await dataGet('see.json');
-          if (sj && sj.cols) L.gifts.forEach(function (g) {
-            const c = sj.cols[norm(g.official || g.name)]; if (!c) return;
-            g.issued = c.i; g.total = c.t; g.t0 = c.t0; g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk;
-            if (g.floor == null && c.f > 0) g.floor = c.f;
-          });
-        } catch (e) {}
+        return await gFresh();
       } catch (e) {
         G.mode = 'demo'; G.demo = true; G.hasSupply = true; G.source = '';
         G.err = String(e && e.message ? e.message : e);
