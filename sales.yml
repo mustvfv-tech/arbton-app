@@ -1,4 +1,4 @@
-name: Update sales
+name: Update sales 
 on:
   schedule:
     - cron: "15 */3 * * *"
