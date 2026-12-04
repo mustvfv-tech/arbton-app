@@ -1081,10 +1081,108 @@ function paintGifts() {
     badge + gramHtml() +
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">' + TIC_OPP + ' ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
-    '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
+    '<button class="ib" data-act="mcap" style="width:auto;padding:0 12px;font-weight:800;font-size:12px;letter-spacing:.3px">MCAP</button>' + '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
     '<button class="ib ' + (g.map ? 'act' : '') + '" data-act="gmap">' + (g.map ? ICON.list : ICON.grid) + '</button></div>' + sumHtml + '<div id="mstat"></div>') + '<div id="glist"></div>';
   if (!special) paintMStat($('#mstat'));
   paintGiftList();
+}
+
+
+/* ---------- MCAP: القيمة السوقية لكل الهدايا (بيانات من الباك إند) ---------- */
+var MC_TX = {
+  en: { sub: 'Market Cap', top: 'Top contributors', now: 'just now', ago: '{n} min ago', cov: 'Based on {a} of {b} collections', none: 'No data yet', fill: 'The chart fills in as data is collected', since: 'Data since', fail: 'Could not load MCAP right now.', retry: 'Retry', loading: 'Loading…' },
+  ar: { sub: 'القيمة السوقية', top: 'أعلى المساهمين', now: 'الآن', ago: 'من {n} دقيقة', cov: 'محسوبة من {a} من {b} مجموعة', none: 'مفيش بيانات لسه', fill: 'الشارت بيمتلي مع تجميع البيانات', since: 'البيانات من', fail: 'مقدرتش أحمّل MCAP دلوقتي.', retry: 'إعادة المحاولة', loading: 'جاري التحميل…' },
+  ru: { sub: 'Рыночная капитализация', top: 'Главные вкладчики', now: 'только что', ago: '{n} мин назад', cov: 'Рассчитано по {a} из {b} коллекций', none: 'Данных пока нет', fill: 'График заполнится по мере сбора данных', since: 'Данные с', fail: 'Не удалось загрузить MCAP.', retry: 'Повторить', loading: 'Загрузка…' }
+};
+function mct(k) { return (MC_TX[S.lang] || MC_TX.en)[k] || MC_TX.en[k] || k; }
+var MCS = { range: '7d', cur: null, data: null, at: 0, key: '', busy: false };
+function mcStyle() {
+  if (document.getElementById('mcstyle')) return;
+  var st = document.createElement('style'); st.id = 'mcstyle';
+  st.textContent = '.mcp{display:flex;flex-direction:column;gap:12px}.mch{display:flex;align-items:center;gap:12px;flex-wrap:wrap}' +
+    '.mcav{display:flex;flex:none}.mcav img{width:40px;height:40px;border-radius:50%;object-fit:cover;background:var(--card2);border:2px solid var(--card);margin-inline-start:-12px}.mcav img:first-child{margin-inline-start:0}' +
+    '.mct{min-width:0}.mct b{font-size:20px;display:block;line-height:1.1}.mct small{color:var(--muted);font-size:12px}' +
+    '.mcv{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.mcv .big{font-size:22px;font-weight:800;display:inline-flex;align-items:center;gap:6px}.mcv .gem{width:20px;height:20px}' +
+    '.mcago{margin-inline-start:auto;font-size:12px;color:var(--muted);background:var(--card2);padding:6px 10px;border-radius:999px;white-space:nowrap}' +
+    '.mcbox{background:var(--card2);border-radius:16px;padding:10px 10px 8px}.mcbar{display:flex;gap:8px;align-items:center;margin-bottom:6px}' +
+    '.mcpl{padding:6px 12px;border-radius:999px;background:var(--card);font-weight:700;font-size:13px;color:var(--text)}.mcpl.on{background:var(--accent);color:#fff}' +
+    '.mcrg{display:flex;gap:6px;justify-content:space-between;margin-top:8px}.mcrg button{flex:1;padding:8px 0;border-radius:999px;font-weight:700;font-size:13px;color:var(--muted);background:var(--card)}.mcrg button.on{background:var(--accent);color:#fff}' +
+    '.mcsv{width:100%;height:auto;display:block;direction:ltr}.mcc{padding:10px 12px;border-radius:14px;background:var(--card2)}' +
+    '.mcr{display:flex;align-items:center;gap:10px;padding:8px 0}.mcr img{width:38px;height:38px;border-radius:50%;object-fit:cover;background:var(--card);flex:none}' +
+    '.mcr .nm{flex:1;min-width:0}.mcr .nm b{display:block;font-size:14px}.mcr .nm small{color:var(--muted);font-size:12px;display:inline-flex;align-items:center;gap:4px}.mcr .nm .gem{width:12px;height:12px}' +
+    '.mcr .pc{font-weight:800;font-size:15px}.mcbar2{height:5px;border-radius:3px;background:var(--card);margin-top:5px;overflow:hidden}.mcbar2 i{display:block;height:100%;background:var(--accent);border-radius:3px}' +
+    '.mcnote{font-size:11px;color:var(--muted);text-align:center}';
+  document.head.appendChild(st);
+}
+function mcRanges(d) {
+  var all = ['24h', '3d', '7d', '1m', '3m', '6m'], r = d && d.ranges, out = [];
+  if (Array.isArray(r)) r.forEach(function (x) {
+    var id = typeof x === 'string' ? x : x && (x.range || x.id || x.key || x.r);
+    if (typeof x === 'object' && x && (x.available === false || x.ok === false)) return;
+    id = String(id || '').toLowerCase(); if (all.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+  });
+  return out.length ? out : ['24h', '3d', '7d', '1m'];
+}
+function mcShort(n, usd) {
+  n = +n || 0; var a = Math.abs(n), v;
+  if (a >= 1e9) v = (n / 1e9).toFixed(2) + 'B'; else if (a >= 1e6) v = (n / 1e6).toFixed(a >= 1e8 ? 0 : 2) + 'M'; else if (a >= 1e3) v = (n / 1e3).toFixed(1) + 'K'; else v = n.toFixed(2);
+  return v;
+}
+function mcChart(d, up) {
+  var pts = (d.series || []).filter(function (p) { return p && p.length >= 2 && isFinite(+p[0]) && isFinite(+p[1]); });
+  if (pts.length < 2) return '<div class="empty" style="padding:30px 10px"><p>' + mct('fill') + '</p>' + (d.availableFrom ? '<p class="note">' + mct('since') + ': ' + esc(String(d.availableFrom).slice(0, 10)) + '</p>' : '') + '</div>';
+  var W = 620, H = 270, pl = 8, pr = 64, pt = 14, pb = 26, xs = pts.map(function (p) { return +p[0]; }), ys = pts.map(function (p) { return +p[1]; });
+  var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), pad = (y1 - y0) * 0.08 || y1 * 0.02 || 1; y0 -= pad; y1 += pad;
+  var X = function (v) { return pl + (v - x0) / ((x1 - x0) || 1) * (W - pl - pr); }, Y = function (v) { return pt + (1 - (v - y0) / ((y1 - y0) || 1)) * (H - pt - pb); };
+  var col = up ? '#22c55e' : '#ef4444', line = pts.map(function (p, i) { return (i ? 'L' : 'M') + X(+p[0]).toFixed(1) + ' ' + Y(+p[1]).toFixed(1); }).join(' ');
+  var area = line + ' L' + X(x1).toFixed(1) + ' ' + (H - pb) + ' L' + X(x0).toFixed(1) + ' ' + (H - pb) + ' Z', g = '', i;
+  for (i = 0; i < 5; i++) { var yv = y0 + (y1 - y0) * i / 4, yy = Y(yv); g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy.toFixed(1) + '" y2="' + yy.toFixed(1) + '" stroke="rgba(255,255,255,.07)"/><text x="' + (W - pr + 6) + '" y="' + (yy + 4).toFixed(1) + '" fill="#8b93a1" font-size="12">' + mcShort(yv) + '</text>'; }
+  var span = x1 - x0, hrs = span < 3 * 864e5;
+  for (i = 0; i < 4; i++) { var tv = x0 + span * i / 3, dt = new Date(tv), lb = hrs ? ('0' + dt.getHours()).slice(-2) + ':' + ('0' + dt.getMinutes()).slice(-2) : dt.getDate() + '/' + (dt.getMonth() + 1); g += '<text x="' + Math.min(W - pr - 14, Math.max(pl + 4, X(tv))).toFixed(1) + '" y="' + (H - 7) + '" fill="#8b93a1" font-size="12" text-anchor="' + (i === 0 ? 'start' : i === 3 ? 'end' : 'middle') + '">' + lb + '</text>'; }
+  var ly = Y(ys[ys.length - 1]), lx = X(x1), tag = mcShort(ys[ys.length - 1]);
+  return '<svg class="mcsv" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="mcg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + col + '" stop-opacity=".32"/><stop offset="1" stop-color="' + col + '" stop-opacity="0"/></linearGradient></defs>' + g +
+    '<path d="' + area + '" fill="url(#mcg)"/><path d="' + line + '" fill="none" stroke="' + col + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>' +
+    '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + ly.toFixed(1) + '" y2="' + ly.toFixed(1) + '" stroke="' + col + '" stroke-dasharray="3 4" opacity=".7"/><circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="4.5" fill="#fff" stroke="' + col + '" stroke-width="2"/>' +
+    '<rect x="' + (W - pr + 2) + '" y="' + (ly - 11).toFixed(1) + '" width="' + (pr - 4) + '" height="22" rx="6" fill="' + col + '"/><text x="' + (W - pr + 2 + (pr - 4) / 2) + '" y="' + (ly + 4).toFixed(1) + '" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">' + tag + '</text></svg>';
+}
+function mcHtml() {
+  var d = MCS.data, usd = MCS.cur === 'usd', money = function (n, big) { return (usd ? '$' : GEM) + (big ? nf(n, 2) : mcShort(n)); };
+  var head = '<div class="mch"><div class="mcav">';
+  var av = (d && d.avatars || []).slice(0, 3);
+  av.forEach(function (n) { var g = giftByName(n) || { name: n }; head += gImg(g, null, ''); });
+  head += '</div><div class="mct"><b>MCAP</b><small>' + mct('sub') + '</small></div>';
+  if (d && d.ok) {
+    var mins = d.updatedAt ? Math.max(0, Math.round((Date.now() - new Date(d.updatedAt).getTime()) / 60000)) : null, up = (+d.changePct || 0) >= 0;
+    head += (mins != null ? '<span class="mcago">' + (mins < 1 ? mct('now') : mct('ago').replace('{n}', mins)) + '</span>' : '') + '<div class="mcv" style="flex-basis:100%"><span class="big">' + (usd ? '$' + nf(d.total, 2) : GEM + nf(d.total, 2)) + '</span>' + pill(d.changePct) + '</div>';
+  }
+  head += '</div>';
+  var rg = mcRanges(d), cb = '<div class="mcbar"><button class="mcpl ' + (usd ? '' : 'on') + '" data-act="mccur" data-v="gram">GRAM</button><button class="mcpl ' + (usd ? 'on' : '') + '" data-act="mccur" data-v="usd">USD</button></div>';
+  var body;
+  if (MCS.busy && !d) body = '<div class="loading">' + mct('loading') + '</div>';
+  else if (!d || !d.ok) body = '<div class="empty"><p>' + mct('fail') + '</p><button class="btn" data-act="mcretry">' + mct('retry') + '</button></div>';
+  else {
+    var up2 = (+d.changePct || 0) >= 0;
+    body = '<div class="mcbox">' + cb + mcChart(d, up2) + '</div><div class="mcrg">' + rg.map(function (r) { return '<button class="' + (MCS.range === r ? 'on' : '') + '" data-act="mcrange" data-v="' + r + '">' + r.toUpperCase() + '</button>'; }).join('') + '</div>';
+    var top = (d.top || []).slice(0, 5), mx = Math.max.apply(null, top.map(function (x) { return +x.pct || 0; }).concat([0.01]));
+    if (top.length) body += '<div class="lbl" style="margin-top:6px">' + mct('top') + '</div><div class="mcc">' + top.map(function (x) {
+      var g = giftByName(x.name) || giftByName(x.slug) || { name: x.name };
+      return '<div class="mcr">' + gImg(g, null, '') + '<div class="nm"><b>' + esc(x.name) + '</b><small>' + (usd ? '$' : GEM) + mcShort(x.mcap) + '</small><div class="mcbar2"><i style="width:' + Math.max(3, (+x.pct || 0) / mx * 100).toFixed(0) + '%"></i></div></div><span class="pc">' + (+x.pct || 0).toFixed(2) + '%</span></div>';
+    }).join('') + '</div>';
+    if (d.counted != null && d.skipped != null) body += '<div class="mcnote">' + mct('cov').replace('{a}', d.counted).replace('{b}', (+d.counted) + (+d.skipped)) + '</div>';
+  }
+  return '<div class="mcp">' + head + body + '</div>';
+}
+function mcLoad(force) {
+  mcStyle();
+  if (!MCS.cur) MCS.cur = S.cur === 'gem' ? 'gram' : 'usd';
+  var key = MCS.range + '|' + MCS.cur;
+  if (!force && MCS.data && MCS.key === key && Date.now() - MCS.at < 60000) { modal(mcHtml()); return; }
+  MCS.busy = true; modal(mcHtml());
+  apiPost('/api/mcap', { range: MCS.range, cur: MCS.cur }).then(function (r) {
+    MCS.busy = false; MCS.data = r; MCS.key = key; MCS.at = Date.now();
+    if (r && r.ok) { var rg = mcRanges(r); if (rg.indexOf(MCS.range) < 0) { MCS.range = rg[Math.min(2, rg.length - 1)]; } }
+    var m = $('#modal'); if (m && !m.classList.contains('hidden') && m.querySelector('.mcp')) modal(mcHtml());
+  });
 }
 
 /* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
@@ -2532,6 +2630,10 @@ var A = {
   },
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
+  mcap: function () { mcLoad(false); },
+  mcrange: function (v) { MCS.range = v; mcLoad(true); },
+  mccur: function (v) { MCS.cur = v; mcLoad(true); },
+  mcretry: function () { mcLoad(true); },
   gift: function (v) { go({ type: 'gift', id: v }); },
   models: function (v) { go({ type: 'models', id: v }); },
   model: function (v, el) { go({ type: 'gift', id: v, model: el.dataset.m }); },
