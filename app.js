@@ -30,8 +30,8 @@ function loadLWC() {
 
 var GTFS = ['1d', '1w', '1M']; // الوضع التجريبي فقط
 var GTFS2 = ['1D', '1W', '1M', '3M', '6M', '1Y', 'All']; // شارت الهدايا الحي (مبيعات + لقطات الفلور)
-var MKT = ['all', 'portals', 'tonnel', 'mrkt', 'getgems', 'tg'];
-var MKT_LABEL = { portals: 'Portals', tonnel: 'Tonnel', mrkt: 'MRKT', getgems: 'GetGems', tg: 'Telegram' };
+var MKT = ['all', 'portals', 'mrkt', 'getgems', 'tg'];
+var MKT_LABEL = { portals: 'Portals', mrkt: 'MRKT', getgems: 'GetGems', tg: 'Telegram' };
 function mktName(k) { return k === 'all' ? t('all_markets') : (MKT_LABEL[k] || k); }
 function fmtDate(ts) { return new Date(ts * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }); }
 var CTFS = ['5m', '15m', '1h', '4h', '1d', '1w', '1M', '1Y'];
@@ -267,14 +267,33 @@ function apiPost(path, body, bulk) {
   var gsP = path === '/api/gs' && body.kind !== 'collections';
   if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
   body.initData = Telegram.WebApp.initData;
-  return fetch(CONFIG.API_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(40000) : undefined })
-    .then(function (r) { return r.json(); }).catch(function () { return { ok: false }; }).then(function (r) {
-      if (gsP) {
-        var bad = !r || !r.ok || (r.errs && Object.keys(r.errs).length > 0);
-        if (bad) { GSB.fail++; if (GSB.fail >= 10 && Date.now() >= GSB.until) { GSB.until = Date.now() + 40000; GSB.fail = 0; if (bulk) softToast(t('gs_paused')); } } else GSB.fail = 0;
-      }
-      return r;
+  var url = CONFIG.API_URL.replace(/\/$/, '') + path, payload = JSON.stringify(body);
+  function once() {
+    return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(40000) : undefined })
+      .then(function (res) {
+        var ra = +res.headers.get('Retry-After') || 0;
+        return res.json().then(function (j) { return { j: j, st: res.status, ra: ra }; }, function () { return { j: { ok: false }, st: res.status, ra: ra }; });
+      }).catch(function () { return { j: { ok: false }, st: 0, ra: 0 }; });
+  }
+  // حد الطلبات (rate_limited / 429) أو خطأ مؤقت (502/503): نستنى Retry-After ونعيد مرة واحدة، ومش بنحسبه فشل في القاطع
+  return once().then(function (x) {
+    var soft = x.st === 429 || x.st === 502 || x.st === 503 || (x.j && x.j.error === 'rate_limited');
+    if (!soft) return x;
+    return new Promise(function (ok) { setTimeout(ok, Math.min(Math.max(x.ra, 1), 8) * 1000); }).then(once).then(function (y) {
+      var again = y.st === 429 || y.st === 502 || y.st === 503 || (y.j && y.j.error === 'rate_limited');
+      if (again) y.soft = true;
+      return y;
     });
+  }).then(function (x) {
+    var r = x.j;
+    if (x.soft) return r && r.ok === false ? r : { ok: false, error: 'rate_limited' };
+    if (gsP) {
+      // فشل جزئي (سوق واحد واقع) مش بيعتبر فشل: القاطع بيعدّ بس لما الطلب كله يفشل
+      var bad = !r || !r.ok;
+      if (bad) { GSB.fail++; if (GSB.fail >= 10 && Date.now() >= GSB.until) { GSB.until = Date.now() + 40000; GSB.fail = 0; if (bulk) softToast(t('gs_paused')); } } else GSB.fail = 0;
+    }
+    return r;
+  });
 }
 function softToast(msg) {
   var d = document.getElementById('softtoast'); if (!d) { d = document.createElement('div'); d.id = 'softtoast'; d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:96px;z-index:99;background:rgba(20,20,20,.92);color:#fff;padding:10px 14px;border-radius:12px;font-size:13px;text-align:center;pointer-events:none'; document.body.appendChild(d); }
@@ -775,7 +794,7 @@ function getGifts() {
 }
 /* ---------- بحث الهدايا بالفلاتر (Gift Satellite عبر الباك إند) ---------- */
 var STAR_USD = 0.015, BDMAP = {}, BDP = null, BDN = {};
-var GS_MKN = { portals: 'Portals', mrkt: 'MRKT', tonnel: 'Tonnel', onchain: 'On-chain', tg: 'Telegram' };
+var GS_MKN = { portals: 'Portals', mrkt: 'MRKT', onchain: 'On-chain', tg: 'Telegram' };
 function mkIc(k) { var u = MKI[k === 'onchain' ? 'getgems' : k]; return u ? '<img class="mki" src="' + u + '" alt="">' : ''; }
 function mkTag(k, name) { return mkIc(k) + esc(name || k); }
 function gsS() { return S.gsr || (S.gsr = { mode: 'list', col: '', cols: [], m: [], bd: [], sym: [], num: '', attrs: null, res: null, rows: [], page: 0, pages: 0, busy: false, err: '' }); }
@@ -2486,7 +2505,7 @@ var A = {
   gsact: function (v, el) {
     if (!v) return; var d = (el && el.dataset) || {}, mk = d.mk || '', col = d.col || '', model = d.model || '', bd = d.bdn || '', price = +d.price || 0, num = String(v).split('-').pop(), link = d.link || '';
     var hasNum = /^\d+$/.test(num) && String(v).indexOf('-') > 0, g = col && giftByName(col);
-    var MB = { portals: 'https://t.me/portals/market', mrkt: 'https://t.me/mrkt/app', tonnel: 'https://t.me/tonnel_network_bot/gift' };
+    var MB = { portals: 'https://t.me/portals/market', mrkt: 'https://t.me/mrkt/app' };
     var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link : MB[mk] || '', nft = hasNum ? 'https://t.me/nft/' + v : '';
     S.gsAct = { v: v, col: col, model: model, bd: bd, price: price, murl: murl, nft: nft };
     modal('<h3>' + esc(col ? col + (hasNum ? ' #' + num : '') : v) + '</h3>' +
