@@ -1185,6 +1185,90 @@ function mcLoad(force) {
   });
 }
 
+
+/* ---------- فرص Black الجاهزة من السيرفر (kind:"ready") + تنبيهات الخاص ---------- */
+var BK_TX = {
+  en: { title: 'Black gifts', all: 'All', good: 'Good price', num: 'Special number', rare: 'Rare model', below: 'Below floor', more: 'Show more', alert: 'Alerts', cov: '{a}/{b} collections scanned', ago: '{n}s ago', agem: '{n} min ago', cf: 'combo floor', none: 'No Black gifts right now — the scan is still running.', fail: 'Could not load Black gifts.', retry: 'Retry', r_special_number: 'Special number', r_rare_model: 'Rare model', r_symbol_match: 'Matching symbol', r_below_floor: 'Below floor', r_at_floor: 'At floor', buy: 'Buy', abt: 'Black gift alerts', abd: 'Get a private message from the bot when a Black gift opportunity appears.', aon: 'Alerts on', mode: 'Which gifts', m_all: 'All Black opportunities', m_special: 'Special number or rare model', m_below: 'Below floor only', amax: 'Max price (GRAM, optional)', save: 'Save', saved: 'Saved', afail: 'Alerts are not available yet.', ab: 'Open the bot chat once and press Start, or the bot cannot message you.' },
+  ar: { title: 'هدايا Black', all: 'الكل', good: 'سعر كويس', num: 'رقم مميز', rare: 'موديل نادر', below: 'تحت الفلور', more: 'عرض المزيد', alert: 'تنبيهات', cov: 'تم فحص {a}/{b} مجموعة', ago: 'من {n} ثانية', agem: 'من {n} دقيقة', cf: 'فلور الموديل+Black', none: 'مفيش هدايا Black دلوقتي — الفحص لسه شغال.', fail: 'مقدرتش أحمّل هدايا Black.', retry: 'إعادة المحاولة', r_special_number: 'رقم مميز', r_rare_model: 'موديل نادر', r_symbol_match: 'سيمبول مطابق', r_below_floor: 'تحت الفلور', r_at_floor: 'بسعر الفلور', buy: 'شراء', abt: 'تنبيهات هدايا Black', abd: 'يجيلك إشعار من البوت في الخاص لما تظهر فرصة هدية Black.', aon: 'التنبيهات شغالة', mode: 'أنهي هدايا', m_all: 'كل فرص Black', m_special: 'الرقم المميز أو الموديل النادر', m_below: 'اللي تحت الفلور بس', amax: 'أقصى سعر (GRAM، اختياري)', save: 'حفظ', saved: 'اتحفظ', afail: 'التنبيهات مش متاحة لسه.', ab: 'افتح شات البوت مرة واضغط Start، وإلا البوت مش هيقدر يبعتلك.' },
+  ru: { title: 'Black подарки', all: 'Все', good: 'Хорошая цена', num: 'Особый номер', rare: 'Редкая модель', below: 'Ниже флора', more: 'Показать ещё', alert: 'Уведомления', cov: 'Проверено {a}/{b} коллекций', ago: '{n} с назад', agem: '{n} мин назад', cf: 'флор модель+Black', none: 'Black подарков пока нет — сканирование идёт.', fail: 'Не удалось загрузить Black.', retry: 'Повторить', r_special_number: 'Особый номер', r_rare_model: 'Редкая модель', r_symbol_match: 'Совпадает символ', r_below_floor: 'Ниже флора', r_at_floor: 'По флору', buy: 'Купить', abt: 'Уведомления о Black', abd: 'Бот пришлёт личное сообщение, когда появится Black-возможность.', aon: 'Уведомления включены', mode: 'Какие подарки', m_all: 'Все Black', m_special: 'Особый номер или редкая модель', m_below: 'Только ниже флора', amax: 'Макс. цена (GRAM, необязательно)', save: 'Сохранить', saved: 'Сохранено', afail: 'Уведомления пока недоступны.', ab: 'Откройте чат с ботом и нажмите Start, иначе бот не сможет вам написать.' }
+};
+function bkt(k) { return (BK_TX[S.lang] || BK_TX.en)[k] || BK_TX.en[k] || k; }
+var BK = { items: [], cov: null, at: 0, busy: false, err: false, f: 'all', lim: 20, al: { on: false, mode: 'all', maxPrice: '' } };
+function bkStyle() {
+  if (document.getElementById('bkstyle')) return;
+  var st = document.createElement('style'); st.id = 'bkstyle';
+  st.textContent = '.bkh{display:flex;align-items:center;gap:8px;margin:12px 0 6px;flex-wrap:wrap}.bkh b{font-size:17px;flex:1;display:inline-flex;align-items:center;gap:8px}.bkh b i{width:14px;height:14px;border-radius:50%;background:#000;border:2px solid #666;display:inline-block}' +
+    '.bkal{padding:7px 12px;border-radius:999px;font-weight:700;font-size:13px;background:var(--card2);color:var(--accent)}.bkal.on{background:var(--accent);color:#fff}.bkcv{font-size:11px;color:var(--muted);width:100%}' +
+    '.bkc .rc{margin-inline-end:4px}.bkc .bkb{margin-top:4px;align-self:flex-start;padding:5px 10px;border-radius:999px;background:var(--accent);color:#fff;font-weight:700;font-size:12px}' +
+    '.bkm{display:flex;flex-direction:column;gap:8px;margin:10px 0}.bkm button{padding:12px;border-radius:12px;background:var(--card2);text-align:start;font-weight:600;border:2px solid transparent}.bkm button.on{border-color:var(--accent)}' +
+    '.bki{width:100%;padding:12px;border-radius:12px;background:var(--card2);color:var(--text);border:1px solid var(--line);font-size:15px}';
+  document.head.appendChild(st);
+}
+function bkReasons(x) {
+  var m = { special_number: 'r_special_number', num: 'r_special_number', rare_model: 'r_rare_model', rar: 'r_rare_model', symbol_match: 'r_symbol_match', below_floor: 'r_below_floor', at_floor: 'r_at_floor' }, out = [];
+  (x.reasons || []).forEach(function (r) { var k = m[r]; if (k && out.indexOf(k) < 0) out.push(k); });
+  if (x.under && out.indexOf('r_below_floor') < 0) out.push('r_below_floor');
+  return out;
+}
+function bkGood(x) { return x.comboGap != null && x.comboGap <= 15; }
+function bkList() {
+  var f = BK.f;
+  return BK.items.filter(function (x) {
+    if (f === 'good') return bkGood(x);
+    if (f === 'num') return (x.reasons || []).indexOf('special_number') >= 0 || (x.reasons || []).indexOf('num') >= 0;
+    if (f === 'rare') return (x.reasons || []).indexOf('rare_model') >= 0 || (x.reasons || []).indexOf('rar') >= 0;
+    if (f === 'below') return x.under || (x.reasons || []).indexOf('below_floor') >= 0 || (x.comboGap != null && x.comboGap < 0);
+    return true;
+  }).sort(function (a, b) { return (a.comboGap == null ? 1e9 : a.comboGap) - (b.comboGap == null ? 1e9 : b.comboGap) || (b.score || 0) - (a.score || 0); });
+}
+function bkHtml() {
+  var h = '<div class="bkh"><b><i></i>' + bkt('title') + '</b><button class="bkal ' + (BK.al.on ? 'on' : '') + '" data-act="bkalert">🔔 ' + bkt('alert') + '</button>';
+  if (BK.cov && BK.cov.total) { var ag = +BK.cov.ageSec || 0; h += '<span class="bkcv">' + bkt('cov').replace('{a}', BK.cov.scanned).replace('{b}', BK.cov.total) + (ag ? ' · ' + (ag >= 90 ? bkt('agem').replace('{n}', Math.round(ag / 60)) : bkt('ago').replace('{n}', Math.round(ag))) : '') + '</span>'; }
+  h += '</div>';
+  if (BK.busy && !BK.items.length) return h + '<div class="loading">' + t('loading') + '</div>';
+  if (BK.err && !BK.items.length) return h + '<div class="empty"><p>' + bkt('fail') + '</p><button class="btn" data-act="bkretry">' + bkt('retry') + '</button></div>';
+  var fl = [['all', 'all'], ['good', 'good'], ['num', 'num'], ['rare', 'rare'], ['below', 'below']], cnt = function (k) { var o = BK.f; BK.f = k; var n = bkList().length; BK.f = o; return n; };
+  h += '<div class="chips">' + fl.map(function (c) { return '<button class="chip2 ' + (BK.f === c[0] ? 'on' : '') + '" data-act="bkf" data-v="' + c[0] + '">' + bkt(c[1]) + ' <b>' + cnt(c[0]) + '</b></button>'; }).join('') + '</div>';
+  var L = bkList(), all = L.length; L = L.slice(0, BK.lim);
+  if (!L.length) return h + '<div class="empty">' + bkt('none') + '</div>';
+  h += '<div class="gmg">' + L.map(function (x) {
+    var i = BK.items.indexOf(x), dsc = x.comboGap != null ? -x.comboGap : null, rs = bkReasons(x);
+    return '<div class="gmc bkc" data-act="bkopen" data-v="' + i + '">' + gsTile(x.collection, x.model, x.backdrop, 'pf') + '<div class="gmi"><b>' + esc(x.collection) + ' #' + esc(x.number) + '</b><small>' + esc([x.model, x.backdrop, x.symbol].filter(Boolean).join(' · ')) + '</small>' +
+      '<div class="gmp">' + gv(x.price) + (dsc != null ? ' <span class="pill ' + (dsc >= 0 ? 'up' : 'down') + '">' + (dsc >= 0 ? '−' : '+') + nf(Math.abs(dsc), Math.abs(dsc) >= 100 ? 0 : 1) + '%</span>' : '') + '</div>' +
+      '<small>' + mkTag(x.market, mkName(x.market)) + (x.comboFloor ? ' · ' + bkt('cf') + ' ' + gv(x.comboFloor) : '') + '</small><div>' + rs.map(function (k) { return '<span class="rc">' + bkt(k) + '</span>'; }).join('') + '</div>' +
+      (x.buy ? '<button class="bkb" data-act="bkbuy" data-v="' + i + '">' + bkt('buy') + '</button>' : '') + '</div></div>';
+  }).join('') + '</div>';
+  if (all > L.length) h += '<div class="pacts" style="justify-content:center"><button class="chip on" data-act="bkmore">' + bkt('more') + ' (' + (all - L.length) + ')</button></div>';
+  return h;
+}
+function bkMount() {
+  bkStyle();
+  var v = $('#view'); if (!v) return;
+  var box = $('#bkbox');
+  if (!box) { box = document.createElement('div'); box.id = 'bkbox'; var hd = v.querySelector('.dhead'); if (hd && hd.nextSibling) v.insertBefore(box, hd.nextSibling); else v.insertBefore(box, v.firstChild); }
+  box.innerHTML = bkHtml();
+  if (!BK.busy && Date.now() - BK.at > 60000) bkLoad(false);
+}
+function bkLoad(force) {
+  if (BK.busy) return; BK.busy = true; BK.err = false;
+  apiPost('/api/gs', { kind: 'ready' }).then(function (r) {
+    BK.busy = false; BK.at = Date.now();
+    var d = r && (r.data || r);
+    if (r && r.ok !== false && d && Array.isArray(d.items)) {
+      BK.items = d.items.filter(function (x) { return x && (x.category === 'black' || String(x.backdrop || '').toLowerCase() === 'black'); });
+      BK.cov = d.coverage || r.coverage || (d.scannedCollections != null ? { scanned: d.scannedCollections, total: d.totalCollections, ageSec: d.updatedAt ? Math.round((Date.now() - d.updatedAt) / 1000) : 0 } : null);
+    } else if (!BK.items.length) BK.err = true;
+    var box = $('#bkbox'); if (box && S.view && S.view.type === 'gem') box.innerHTML = bkHtml();
+  });
+}
+function bkAlertSheet() {
+  var a = BK.al;
+  modal('<h3>🔔 ' + bkt('abt') + '</h3><p class="note">' + bkt('abd') + '</p>' +
+    '<button class="chip ' + (a.on ? 'on' : '') + '" data-act="bkon">' + bkt('aon') + ': ' + (a.on ? 'ON' : 'OFF') + '</button>' +
+    '<div class="lbl" style="margin-top:12px">' + bkt('mode') + '</div><div class="bkm">' + [['all', 'm_all'], ['special', 'm_special'], ['below', 'm_below']].map(function (m) { return '<button class="' + (a.mode === m[0] ? 'on' : '') + '" data-act="bkmode" data-v="' + m[0] + '">' + bkt(m[1]) + '</button>'; }).join('') + '</div>' +
+    '<div class="lbl">' + bkt('amax') + '</div><input id="bkmax" class="bki" type="number" inputmode="decimal" min="0" value="' + esc(a.maxPrice || '') + '"><p class="note">' + bkt('ab') + '</p><button class="btn" data-act="bksave">' + bkt('save') + '</button>');
+}
+
 /* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
 var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 }, GM_COLOR_MIN = 80;
 function gmCScore(mh, bh) { if (!mh || !mh.length || !bh || !bh.length) return null; var d = Math.abs(mh[0] - bh[0]) % 360; if (d > 180) d = 360 - d; return Math.round(100 * (0.7 * Math.max(0, 1 - d / 45) + 0.3 * Math.min(1, mh[1] / 0.85))); }
@@ -1330,7 +1414,7 @@ function paintGem() {
     (GM.busy ? '<small id="gm_prog" style="color:var(--muted)">' + t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + '</small>' : (GM.at ? '<small style="color:var(--muted)">' + t('gm_live') + ' ' + agoTxt(GM.at) + ' · ' + GM.items.length + (GM.last ? ' · ' + t('gm_new').replace('{n}', GM.last.n) + (GM.last.wrap ? ' · ' + t('gm_wrap') : '') : '') + '</small>' : '')) + '<small style="display:block;color:var(--muted);margin-top:4px">' + t('gm_quota') + ' ' + nf(gmQuota(), 0) + ' / ' + nf(GM_QMAX, 0) + '</small></div>' +
     '<div class="chips">' + fl.map(function (c) { return '<button class="chip2 ' + (GM.f === c[0] ? 'on' : '') + '" data-act="gmf" data-v="' + c[0] + '">' + t(c[1]) + ' <b>' + cnt(c[0]) + '</b></button>'; }).join('') + '</div>' +
     (L.length ? '<div class="gmg">' + cards + '</div>' + (allL > L.length ? '<div class="pacts" style="justify-content:center"><button class="chip on" data-act="gmmore">' + t('gm_more') + ' (' + (allL - L.length) + ')</button></div>' : '') : (GM.busy ? '' : '<div class="empty">' + t('gm_none') + '</div>'));
-  applyBd(); bdColors().then(applyBd);
+  bkMount(); applyBd(); bdColors().then(applyBd);
 }
 /* ---- تقييم هدية برابطها ---- */
 var AP = { busy: false, res: null, err: '' };
@@ -2680,6 +2764,28 @@ var A = {
     if (L.length) gmRun(L);
   },
   gmf: function (v) { GM.f = v; paintGem(); },
+  bkf: function (v) { BK.f = v; BK.lim = 20; var b = $('#bkbox'); if (b) b.innerHTML = bkHtml(); },
+  bkmore: function () { BK.lim += 20; var b = $('#bkbox'); if (b) b.innerHTML = bkHtml(); },
+  bkretry: function () { BK.err = false; bkLoad(true); var b = $('#bkbox'); if (b) b.innerHTML = bkHtml(); },
+  bkopen: function (v, el) { var x = BK.items[+v]; if (x && x.link) openTg(x.link); },
+  bkbuy: function (v, el) { var x = BK.items[+v]; if (x && x.buy) openTg(x.buy); },
+  bkalert: function () {
+    bkStyle(); bkAlertSheet();
+    apiPost('/api/blackalerts', { action: 'get' }).then(function (r) {
+      var d = r && (r.data || r); if (!r || r.ok === false || !d) return;
+      BK.al = { on: !!d.on, mode: d.mode || 'all', maxPrice: d.maxPrice || '' };
+      var m = $('#modal'); if (m && !m.classList.contains('hidden') && m.querySelector('#bkmax')) bkAlertSheet();
+    });
+  },
+  bkon: function () { BK.al.on = !BK.al.on; BK.al.maxPrice = ($('#bkmax') || {}).value || BK.al.maxPrice; bkAlertSheet(); },
+  bkmode: function (v) { BK.al.maxPrice = ($('#bkmax') || {}).value || ''; BK.al.mode = v; bkAlertSheet(); },
+  bksave: function () {
+    var mp = +(($('#bkmax') || {}).value || 0) || 0;
+    apiPost('/api/blackalerts', { action: 'set', on: BK.al.on, mode: BK.al.mode, maxPrice: mp || null }).then(function (r) {
+      if (r && r.ok) { var d = r.data || r; BK.al = { on: d.on != null ? !!d.on : BK.al.on, mode: d.mode || BK.al.mode, maxPrice: d.maxPrice || (mp || '') }; closeModal(); softToast(bkt('saved')); var b = $('#bkbox'); if (b) b.innerHTML = bkHtml(); }
+      else softToast(bkt('afail'));
+    });
+  },
   aprgo: function () {
     var el = $('#ap_link'), m = String(el ? el.value : '').match(/([A-Za-z0-9_]+-\d+)/); if (!m) { AP.err = t('ap_bad'); AP.res = null; paintApr(); return; }
     aprRun(m[1]);
