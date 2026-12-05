@@ -549,7 +549,7 @@ function paintCrypto() {
     '<div class="mrow">' + ckSeg(stock ? 'stock' : 'coin') + '</div>' + (stock ? '' : '<div id="fng"></div>') +
     '<div class="tabs">' + tabs.map(function (x) { return '<button class="' + (c.tab === x[0] ? 'on' : '') + '" data-act="ctab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(c.q) + '" placeholder="' + t(stock ? 'search_stocks' : 'search_coins') + '"></label>' +
-    '<button class="ib" data-act="csort">' + ICON.sort + '</button>' +
+    (stock ? '' : '<button class="ib" data-act="liq" style="width:auto;padding:0 12px;font-weight:800;font-size:12px">LIQ</button>') +     '<button class="ib" data-act="csort">' + ICON.sort + '</button>' +
     '<button class="ib ' + (!c.grid && !c.map ? 'act' : '') + '" data-act="cview" data-v="list">' + ICON.list + '</button>' +
     '<button class="ib ' + (c.grid && !c.map ? 'act' : '') + '" data-act="cview" data-v="grid">' + ICON.grid + '</button>' +
     '<button class="ib ' + (c.map ? 'act' : '') + '" data-act="cview" data-v="map">' + ICON.tmap + '</button></div>' +
@@ -1267,6 +1267,94 @@ function bkAlertSheet() {
     '<button class="chip ' + (a.on ? 'on' : '') + '" data-act="bkon">' + bkt('aon') + ': ' + (a.on ? 'ON' : 'OFF') + '</button>' +
     '<div class="lbl" style="margin-top:12px">' + bkt('mode') + '</div><div class="bkm">' + [['all', 'm_all'], ['special', 'm_special'], ['below', 'm_below']].map(function (m) { return '<button class="' + (a.mode === m[0] ? 'on' : '') + '" data-act="bkmode" data-v="' + m[0] + '">' + bkt(m[1]) + '</button>'; }).join('') + '</div>' +
     '<div class="lbl">' + bkt('amax') + '</div><input id="bkmax" class="bki" type="number" inputmode="decimal" min="0" value="' + esc(a.maxPrice || '') + '"><p class="note">' + bkt('ab') + '</p><button class="btn" data-act="bksave">' + bkt('save') + '</button>');
+}
+
+
+/* ---------- خريطة التصفيات (Liquidations) في الكريبتو — بيانات من /api/liq ---------- */
+var LQ_TX = {
+  en: { title: 'Liquidations', total: 'Total liquidated', cnt: 'Liquidations', longs: 'Longs', shorts: 'Shorts', hm: 'Liquidation Heatmap', assets: 'Assets', ex: 'Exchanges', exa: 'Exchange › Asset', part: 'Partial data: collecting since {t} ({c}% of the window)', src: 'Sources: {s}', fail: 'Could not load liquidations.', retry: 'Retry', loading: 'Loading…', none: 'No data yet', oth: 'Others' },
+  ar: { title: 'التصفيات', total: 'إجمالي التصفيات', cnt: 'عدد التصفيات', longs: 'لونج', shorts: 'شورت', hm: 'خريطة التصفيات', assets: 'العملات', ex: 'البورصات', exa: 'بورصة › عملة', part: 'بيانات جزئية: بنجمع من {t} ({c}% من الفترة)', src: 'المصادر: {s}', fail: 'مقدرتش أحمّل التصفيات.', retry: 'إعادة المحاولة', loading: 'جاري التحميل…', none: 'مفيش بيانات لسه', oth: 'أخرى' },
+  ru: { title: 'Ликвидации', total: 'Всего ликвидировано', cnt: 'Ликвидаций', longs: 'Лонги', shorts: 'Шорты', hm: 'Карта ликвидаций', assets: 'Активы', ex: 'Биржи', exa: 'Биржа › Актив', part: 'Неполные данные: сбор с {t} ({c}% периода)', src: 'Источники: {s}', fail: 'Не удалось загрузить ликвидации.', retry: 'Повторить', loading: 'Загрузка…', none: 'Данных пока нет', oth: 'Прочие' }
+};
+function lqt(k) { return (LQ_TX[S.lang] || LQ_TX.en)[k] || LQ_TX.en[k] || k; }
+var LQ = { w: '12h', view: 'assets', data: null, busy: false, err: false, timer: null };
+function lqStyle() {
+  if (document.getElementById('lqstyle')) return;
+  var st = document.createElement('style'); st.id = 'lqstyle';
+  st.textContent = '.lqp{display:flex;flex-direction:column;gap:10px}.lqt{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}.lqt small{color:var(--muted);font-size:12px;display:block}.lqt b{font-size:30px;line-height:1.1;font-weight:800}.lqt .r{text-align:end}.lqt .r b{font-size:20px}' +
+    '.lqw{display:flex;gap:6px}.lqw button,.lqv button{flex:1;padding:8px 0;border-radius:999px;background:var(--card2);color:var(--muted);font-weight:700;font-size:13px}.lqw button.on,.lqv button.on{background:var(--accent);color:#fff}' +
+    '.lqb{height:10px;border-radius:6px;overflow:hidden;display:flex;background:var(--card2)}.lqb i{display:block;height:100%}.lqls{display:flex;justify-content:space-between;font-size:13px;gap:8px}.lqls span b{font-weight:800}' +
+    '.lqtm{position:relative;width:100%;height:420px;border-radius:12px;overflow:hidden;background:var(--card2);direction:ltr}.lqc{position:absolute;box-sizing:border-box;border:1.5px solid var(--card);border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;overflow:hidden;padding:2px;line-height:1.15}' +
+    '.lqc img{width:34%;max-width:56px;min-width:14px;aspect-ratio:1;border-radius:50%;object-fit:cover;background:#fff2}.lqc b{font-weight:800;font-size:14px}.lqc span{font-size:12px;opacity:.9}.lqc small{font-size:10px;opacity:.75}' +
+    '.lqn{font-size:11px;color:var(--muted);text-align:center}';
+  document.head.appendChild(st);
+}
+function lqMoney(n) { n = +n || 0; var a = Math.abs(n); return '$' + (a >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (n / 1e6).toFixed(a >= 1e8 ? 0 : 1) + 'M' : a >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : n.toFixed(0)); }
+function lqSquarify(items, W, H) {
+  var out = [], list = items.filter(function (x) { return x.v > 0; }).sort(function (a, b) { return b.v - a.v; }), tot = list.reduce(function (s, x) { return s + x.v; }, 0);
+  if (!tot) return out;
+  var area = W * H; list.forEach(function (x) { x.a = x.v / tot * area; });
+  var x0 = 0, y0 = 0, w = W, h = H, row = [], i = 0;
+  function worst(r, side) { var s = r.reduce(function (p, c) { return p + c.a; }, 0), mx = Math.max.apply(null, r.map(function (c) { return c.a; })), mn = Math.min.apply(null, r.map(function (c) { return c.a; })); return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); }
+  function layout(r) {
+    var s = r.reduce(function (p, c) { return p + c.a; }, 0), side = Math.min(w, h), k;
+    if (w >= h) { var cw = s / h, yy = y0; r.forEach(function (c) { var ch = c.a / cw; out.push({ it: c, x: x0, y: yy, w: cw, h: ch }); yy += ch; }); x0 += cw; w -= cw; }
+    else { var rh = s / w, xx = x0; r.forEach(function (c) { var cw2 = c.a / rh; out.push({ it: c, x: xx, y: y0, w: cw2, h: rh }); xx += cw2; }); y0 += rh; h -= rh; }
+  }
+  while (i < list.length) {
+    var c = list[i], side = Math.min(w, h);
+    if (!row.length || worst(row.concat([c]), side) <= worst(row, side)) { row.push(c); i++; } else { layout(row); row = []; }
+  }
+  if (row.length) layout(row);
+  return out;
+}
+function lqIcon(sym) {
+  var l = (S.cache.coins || []), s = String(sym || '').toLowerCase(), i;
+  for (i = 0; i < l.length; i++) if (String(l[i].symbol).toLowerCase() === s) return l[i].image || '';
+  return '';
+}
+function lqItems(d) {
+  var v = LQ.view, o = [];
+  if (v === 'exchanges') (d.exchangesList || []).forEach(function (x) { o.push({ k: x.name, l: String(x.name).toUpperCase(), v: +x.total, lo: +x.longs, sh: +x.shorts }); });
+  else if (v === 'exa') (d.byExchangeAsset || []).forEach(function (x) { o.push({ k: x.symbol, l: x.symbol, s: x.exchange, v: +x.total, lo: +x.longs, sh: +x.shorts, ic: 1 }); });
+  else (d.assets || []).forEach(function (x) { o.push({ k: x.symbol, l: x.symbol === 'Others' ? lqt('oth') : x.symbol, v: +x.total, lo: +x.longs, sh: +x.shorts, ic: x.symbol !== 'Others' }); });
+  return o;
+}
+function lqTree(d) {
+  var W = 360, H = 420, items = lqItems(d), rects = lqSquarify(items, W, H);
+  if (!rects.length) return '<div class="empty" style="padding:30px 0"><p>' + lqt('none') + '</p></div>';
+  return '<div class="lqtm">' + rects.map(function (r) {
+    var x = r.it, tot = (x.lo + x.sh) || 1, lp = x.lo / tot, red = lp >= 0.5, k = Math.abs(lp - 0.5) * 2, bg = red ? 'rgba(' + Math.round(170 - k * 20) + ',' + Math.round(80 - k * 20) + ',80,1)' : 'rgba(' + Math.round(70 - k * 20) + ',' + Math.round(150 + k * 20) + ',110,1)';
+    var big = r.w > 64 && r.h > 58, mid = r.w > 36 && r.h > 30, ic = x.ic ? lqIcon(x.k) : '';
+    return '<div class="lqc" style="left:' + (r.x / W * 100).toFixed(2) + '%;top:' + (r.y / H * 100).toFixed(2) + '%;width:' + (r.w / W * 100).toFixed(2) + '%;height:' + (r.h / H * 100).toFixed(2) + '%;background:' + bg + '">' +
+      (big && ic ? '<img src="' + esc(ic) + '" alt="">' : '') + (mid ? '<b>' + esc(x.l) + '</b>' : '') + (big ? '<span>' + lqMoney(x.v) + '</span>' : '') + (big && x.s ? '<small>' + esc(x.s) + '</small>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+function lqHtml() {
+  var d = LQ.data, w = ['1h', '4h', '12h', '24h'];
+  var head = '<h3 style="margin:0">' + lqt('title') + '</h3><div class="lqw">' + w.map(function (x) { return '<button class="' + (LQ.w === x ? 'on' : '') + '" data-act="lqw" data-v="' + x + '">' + x.toUpperCase() + '</button>'; }).join('') + '</div>';
+  if (!d) return '<div class="lqp">' + head + (LQ.err ? '<div class="empty"><p>' + lqt('fail') + '</p><button class="btn" data-act="lqretry">' + lqt('retry') + '</button></div>' : '<div class="loading">' + lqt('loading') + '</div>') + '</div>';
+  var tot = (+d.longs || 0) + (+d.shorts || 0) || 1, lp = (+d.longs || 0) / tot * 100, sp = 100 - lp;
+  var h = '<div class="lqp">' + head + '<div class="lqt"><div><small>' + lqt('total') + ' (' + LQ.w + ')</small><b>' + lqMoney(d.total) + '</b></div><div class="r"><small>' + lqt('cnt') + '</small><b>' + nf(d.count || 0, 0) + '</b></div></div>' +
+    '<div class="lqb"><i style="width:' + lp.toFixed(1) + '%;background:#d9534f"></i><i style="width:' + sp.toFixed(1) + '%;background:#3fb27f"></i></div>' +
+    '<div class="lqls"><span style="color:#d9534f">' + lqt('longs') + ' <b>' + lqMoney(d.longs) + '</b> ' + lp.toFixed(0) + '%</span><span style="color:#3fb27f">' + sp.toFixed(0) + '% <b>' + lqMoney(d.shorts) + '</b> ' + lqt('shorts') + '</span></div>' +
+    '<div class="lbl" style="margin:4px 0 0">' + lqt('hm') + '</div><div class="lqv" style="display:flex;gap:6px">' + [['assets', 'assets'], ['exchanges', 'ex'], ['exa', 'exa']].map(function (v) { return '<button class="' + (LQ.view === v[0] ? 'on' : '') + '" data-act="lqv" data-v="' + v[0] + '">' + lqt(v[1]) + '</button>'; }).join('') + '</div>' + lqTree(d);
+  if (d.partial) { var cv = Math.round((+d.coverage || 0) * 100), at = d.availableFrom ? new Date(d.availableFrom) : null; h += '<div class="lqn">' + lqt('part').replace('{t}', at ? ('0' + at.getHours()).slice(-2) + ':' + ('0' + at.getMinutes()).slice(-2) : '—').replace('{c}', cv) + '</div>'; }
+  if (d.exchanges && d.exchanges.length) h += '<div class="lqn">' + lqt('src').replace('{s}', d.exchanges.map(function (e) { return String(e).charAt(0).toUpperCase() + String(e).slice(1); }).join(' · ')) + '</div>';
+  return h + '</div>';
+}
+function lqLoad(show) {
+  lqStyle(); if (show) { LQ.data = LQ.data || null; modal(lqHtml()); }
+  if (LQ.busy) return; LQ.busy = true; LQ.err = false;
+  var w = LQ.w;
+  apiPost('/api/liq', { window: w }).then(function (r) {
+    if (w !== LQ.w) return;
+    LQ.busy = false;
+    if (r && r.ok) { LQ.data = r; } else if (!LQ.data) LQ.err = true;
+    var m = $('#modal'); if (m && !m.classList.contains('hidden') && m.querySelector('.lqp')) modal(lqHtml());
+  });
+  clearInterval(LQ.timer);
+  LQ.timer = setInterval(function () { var m = $('#modal'); if (!m || m.classList.contains('hidden') || !m.querySelector('.lqp')) { clearInterval(LQ.timer); LQ.timer = null; return; } lqLoad(false); }, 20000);
 }
 
 /* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
@@ -2715,6 +2803,10 @@ var A = {
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
   mcap: function () { mcLoad(false); },
+  liq: function () { LQ.data = LQ.data; lqLoad(true); },
+  lqw: function (v) { LQ.w = v; LQ.data = null; LQ.err = false; modal(lqHtml()); LQ.busy = false; lqLoad(false); },
+  lqv: function (v) { LQ.view = v; modal(lqHtml()); },
+  lqretry: function () { LQ.err = false; LQ.busy = false; modal(lqHtml()); lqLoad(false); },
   mcrange: function (v) { MCS.range = v; mcLoad(true); },
   mccur: function (v) { MCS.cur = v; mcLoad(true); },
   mcretry: function () { mcLoad(true); },
