@@ -3240,20 +3240,22 @@ function exportChart() {
 }
 
 /* ---------- فيديو افتتاحي (اختياري): ضع الملف intro.mp4 في الريبو. لو مش موجود مش بيظهر حاجة ---------- */
+function introCover() { var c = document.getElementById('intro0'); if (c) { c.style.opacity = '0'; setTimeout(function () { c.remove(); }, 400); } }
 function intro() {
-  var src = CONFIG.INTRO; if (!src) return;
-  try { if (sessionStorage.getItem('intro_seen')) return; } catch (e) {}
+  var src = CONFIG.INTRO; if (!src) { introCover(); return; }
+  try { if (sessionStorage.getItem('intro_seen')) { introCover(); return; } } catch (e) {}
   var box = document.createElement('div'); box.id = 'intro';
   box.innerHTML = '<video muted playsinline webkit-playsinline autoplay preload="auto"></video>';
   var v = box.querySelector('video'), done = false;
-  function close() { if (done) return; done = true; try { sessionStorage.setItem('intro_seen', '1'); } catch (e) {} box.classList.add('out'); setTimeout(function () { box.remove(); }, 350); }
-  v.addEventListener('error', function () { done = true; box.remove(); });
+  function drop() { done = true; box.remove(); introCover(); }
+  function close() { if (done) return; done = true; try { sessionStorage.setItem('intro_seen', '1'); } catch (e) {} box.classList.add('out'); introCover(); setTimeout(function () { box.remove(); }, 350); }
+  v.addEventListener('error', drop);
   v.addEventListener('ended', close);
-  v.addEventListener('playing', function () { box.classList.add('on'); });
-  setTimeout(function () { if (!box.classList.contains('on')) { done = true; box.remove(); } }, 4000); // ما بدأش في 4 ثواني: نتجاهله
-  setTimeout(close, 12000);
+  v.addEventListener('playing', function () { box.classList.add('on'); setTimeout(function () { var c = document.getElementById('intro0'); if (c) c.remove(); }, 450); });
+  setTimeout(function () { if (!box.classList.contains('on')) drop(); }, 5000); // ما بدأش: نتجاهله
+  setTimeout(close, 9000);
   v.src = src; document.body.appendChild(box);
-  var p = v.play(); if (p && p.catch) p.catch(function () { done = true; box.remove(); });
+  var p = v.play(); if (p && p.catch) p.catch(drop);
 }
 
 /* ---------- boot ---------- */
