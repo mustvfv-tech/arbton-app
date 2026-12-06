@@ -1465,9 +1465,10 @@ function gmNumPat(n) {
   return null;
 }
 function gmMedian(a) { a = a.filter(function (x) { return x > 0; }).sort(function (x, y) { return x - y; }); if (!a.length) return 0; var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
-var GM = { pk: false, ctot: 0, stop: 0, items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0, seen: {}, pos: {}, tot: {}, round: {}, batch: 0, lim: 60, last: null };
+var GM = { pk: false, ctot: 0, stop: 0, items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0, seen: {}, pos: {}, tot: {}, round: {}, batch: 0, lim: 60, last: null, rid: 0, mode: '' };
+(function () { try { var s = document.createElement('style'); s.textContent = '.pacts .chip{transition:transform .08s,filter .08s}.pacts .chip:active:not([disabled]){transform:scale(.94);filter:brightness(1.35)}.pacts .chip[disabled]{opacity:.45}.pacts .chip.gmrun[disabled]{opacity:1;animation:gmpulse 1s ease-in-out infinite}@keyframes gmpulse{50%{filter:brightness(1.5)}}'; document.head.appendChild(s); } catch (e) {} })();
 function gmColors() { return S.cache.mcol ? Promise.resolve(S.cache.mcol) : Gifts.json('mcolor.json').then(function (j) { return S.cache.mcol = j || { b: {}, m: {} }; }).catch(function () { return { b: {}, m: {} }; }); }
-function gmPool(fns, n, onDone) { var i = 0; function w() { if (i >= fns.length) return Promise.resolve(); var f = fns[i++]; return f().catch(function () { return {}; }).then(function (r) { if (onDone) onDone(); return r; }).then(function (r) { return w().then(function (rest) { return [r].concat(rest); }); }); } var ws = []; for (var k = 0; k < n; k++) ws.push(w()); return Promise.all(ws).then(function (z) { return [].concat.apply([], z); }); }
+function gmPool(fns, n, onDone) { var i = 0; function w() { if (i >= fns.length || GM.stop) return Promise.resolve(); var f = fns[i++]; return f().catch(function () { return {}; }).then(function (r) { if (onDone) onDone(); return r; }).then(function (r) { return w().then(function (rest) { return [r].concat(rest); }); }); } var ws = []; for (var k = 0; k < n; k++) ws.push(w()); return Promise.all(ws).then(function (z) { return [].concat.apply([], z); }); }
 function gmChunk(a, n) { var o = []; for (var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
 var GM_BATCH = 20, GM_QMAX = 80000;
 function gmDay() { return new Date().toISOString().slice(0, 10); }
@@ -1523,21 +1524,22 @@ function gmProg() { var e = $('#gm_prog'); if (e) e.textContent = t('gm_scanning
 // فحص مرحلة واحدة (أو كل المراحل لو all) لهدية واحدة — النتايج بتتراكم ومفيش تكرار
 function gmNext(name, all) {
   if (GM.busy) return; var g = giftByName(name); if (!g) return;
-  GM.busy = true; GM.jd = 0; GM.jt = 0; GM.done = 0; GM.total = 1; paintGem();
+  var rid = ++GM.rid; GM.mode = all ? 'all' : 'next'; GM.stop = 0; GM.busy = true; GM.jd = 0; GM.jt = 0; GM.done = 0; GM.total = 1; paintGem();
   var step = function () {
     GM.batch++; var from = GM.pos[g.name] || 0;
     return gmScanCol(g, from, GM_BATCH, false).then(function (o) {
+      if (rid !== GM.rid || GM.stop) return;
       GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; GM.round[g.name] = o.next >= o.total ? (GM.round[g.name] || 0) + 1 : (GM.round[g.name] || 0);
       GM.last = { n: o.out.length, wrap: o.next >= o.total };
       if (S.view && S.view.type === 'gem') paintGem();
-      if (all && o.next < o.total) return step();
+      if (all && o.next < o.total && rid === GM.rid && !GM.stop) return step();
     });
   };
-  step().catch(function () {}).then(function () { GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
+  step().catch(function () {}).then(function () { if (rid !== GM.rid) return; GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
 }
 // كل الهدايا: كل ضغطة = دفعة لكل هدية (أو تكمل لحد ما تخلص الكل لو loop). مفيش تكرار
 function gmAllCols(loop) {
-  if (GM.busy) return; GM.busy = true; GM.stop = 0; GM.jd = 0; GM.jt = 0; GM.ctot = 0;
+  if (GM.busy) return; var rid = ++GM.rid; GM.mode = loop ? 'all' : 'next'; GM.busy = true; GM.stop = 0; GM.jd = 0; GM.jt = 0; GM.ctot = 0;
   var cols = (S.cache.gifts || []).slice(), r0 = {}; cols.forEach(function (g) { r0[g.name] = GM.round[g.name] || 0; });
   var left = function () { return cols.filter(function (g) { return (GM.round[g.name] || 0) === r0[g.name]; }); };
   var rnd = function () {
@@ -1546,23 +1548,24 @@ function gmAllCols(loop) {
     var w = function () {
       if (i >= todo.length || GM.stop || gmQuota() >= GM_QMAX) return Promise.resolve(); var g = todo[i++], from = GM.pos[g.name] || 0;
       return gmScanCol(g, from, 40, true, true).then(function (o) {
+        if (rid !== GM.rid || GM.stop) return;
         GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; if (o.next >= o.total) GM.round[g.name] = (GM.round[g.name] || 0) + 1;
         GM.ctot = cols.length - left().length; if (S.view && S.view.type === 'gem') gmProg();
       }).catch(function () {}).then(w);
     };
     return Promise.all([w(), w()]).then(function () { if (S.view && S.view.type === 'gem') paintGem(); if (loop && !GM.stop) return rnd(); });
   };
-  paintGem(); rnd().catch(function () {}).then(function () { GM.busy = false; GM.at = Date.now(); GM.last = { n: GM.items.filter(function (x) { return x.b === GM.batch; }).length, wrap: false }; if (S.view && S.view.type === 'gem') paintGem(); });
+  paintGem(); rnd().catch(function () {}).then(function () { if (rid !== GM.rid) return; GM.busy = false; GM.at = Date.now(); GM.last = { n: GM.items.filter(function (x) { return x.b === GM.batch; }).length, wrap: false }; if (S.view && S.view.type === 'gem') paintGem(); });
 }
 // أعلى 8 بالمبيعات: فحص خفيف لأول دفعة من كل هدية
 function gmRun(names) {
-  if (GM.busy) return; GM.busy = true; GM.items = []; GM.seen = {}; GM.done = 0; GM.total = names.length; GM.jd = 0; GM.jt = 0; GM.at = 0; GM.batch++; paintGem();
+  if (GM.busy) return; var rid = ++GM.rid; GM.mode = 'top'; GM.stop = 0; GM.busy = true; GM.items = []; GM.seen = {}; GM.done = 0; GM.total = names.length; GM.jd = 0; GM.jt = 0; GM.at = 0; GM.batch++; paintGem();
   var i = 0, next = function () {
-    if (i >= names.length) return Promise.resolve();
+    if (i >= names.length || GM.stop || rid !== GM.rid) return Promise.resolve();
     var g = giftByName(names[i++]); if (!g) { GM.done++; return next(); }
-    return gmScanCol(g, 0, 60, true).then(function (o) { GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; }).catch(function () {}).then(function () { GM.done++; return next(); });
+    return gmScanCol(g, 0, 60, true).then(function (o) { if (rid !== GM.rid || GM.stop) return; GM.items = GM.items.concat(o.out); GM.pos[g.name] = o.next >= o.total ? 0 : o.next; GM.tot[g.name] = o.total; }).catch(function () {}).then(function () { GM.done++; return next(); });
   };
-  Promise.all([next(), next()]).then(function () { GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
+  Promise.all([next(), next()]).then(function () { if (rid !== GM.rid) return; GM.busy = false; GM.at = Date.now(); if (S.view && S.view.type === 'gem') paintGem(); });
 }
 function vGem(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { loadExtra().catch(function () {}).then(function () { if (tok !== S.tok) return; paintGem(); var last = store.get('gm_last', ''); if (!GM.auto && !GM.busy && !GM.items.length && last && last !== '__all__' && giftByName(last)) { GM.auto = 1; gmNext(last, false); } }); }); }
 function gmStack() {
@@ -1592,7 +1595,7 @@ function paintGem() {
   }).join('');
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px"><span style="display:inline-flex;align-items:center;gap:6px">' + TIC_OPP + t('gm_title') + '</span></div></div><div class="note">' + t('gm_note') + '</div>' +
     '<div class="card" style="padding:12px"><input type="hidden" id="gm_c" value="' + esc(keep || '__all__') + '">' + gmPickBtn(keep || '__all__') + (GM.pk ? gmPickList(gs, keep || '__all__') : '') +
-    '<div class="pacts" style="margin-top:8px">' + (GM.busy ? '<button class="chip on" data-act="gmstop">' + SIC.stop + ' ' + t('gm_stop') + '</button>' : '') + '<button class="chip on" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>' + SIC.next + ' ' + t('gm_next') + curN + '</button><button class="chip" data-act="gmall"' + (GM.busy ? ' disabled' : '') + '>' + SIC.layers + ' ' + t('gm_all') + '</button><button class="chip" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>' + SIC.chart + ' ' + t('gm_top') + '</button></div>' +
+    '<div class="pacts" style="margin-top:8px">' + (GM.busy ? '<button class="chip on" data-act="gmstop">' + SIC.stop + ' ' + t('gm_stop') + '</button>' : '') + '<button class="chip on' + (GM.busy && GM.mode === 'next' ? ' gmrun' : '') + '" data-act="gmscan"' + (GM.busy ? ' disabled' : '') + '>' + SIC.next + ' ' + t('gm_next') + curN + '</button><button class="chip' + (GM.busy && GM.mode === 'all' ? ' on gmrun' : '') + '" data-act="gmall"' + (GM.busy ? ' disabled' : '') + '>' + SIC.layers + ' ' + t('gm_all') + '</button><button class="chip' + (GM.busy && GM.mode === 'top' ? ' on gmrun' : '') + '" data-act="gmtop"' + (GM.busy ? ' disabled' : '') + '>' + SIC.chart + ' ' + t('gm_top') + '</button></div>' +
     (GM.busy ? '<small id="gm_prog" style="color:var(--muted)">' + t('gm_scanning') + ' ' + Math.min(GM.jd, GM.jt) + '/' + GM.jt + '</small>' : (GM.at ? '<small style="color:var(--muted)">' + t('gm_live') + ' ' + agoTxt(GM.at) + ' · ' + GM.items.length + (GM.last ? ' · ' + t('gm_new').replace('{n}', GM.last.n) + (GM.last.wrap ? ' · ' + t('gm_wrap') : '') : '') + '</small>' : '')) + '<small style="display:block;color:var(--muted);margin-top:4px">' + t('gm_quota') + ' ' + nf(gmQuota(), 0) + ' / ' + nf(GM_QMAX, 0) + '</small></div>' +
     '<div class="chips">' + fl.map(function (c) { return '<button class="chip2 ' + (GM.f === c[0] ? 'on' : '') + '" data-act="gmf" data-v="' + c[0] + '">' + t(c[1]) + ' <b>' + cnt(c[0]) + '</b></button>'; }).join('') + '</div>' +
     (L.length ? '<div class="gmg">' + cards + '</div>' + (allL > L.length ? '<div class="pacts" style="justify-content:center"><button class="chip on" data-act="gmmore">' + t('gm_more') + ' (' + (allL - L.length) + ')</button></div>' : '') : (GM.busy ? '' : '<div class="empty">' + t('gm_none') + '</div>'));
@@ -2941,7 +2944,7 @@ var A = {
   stat: function () { go({ type: 'stat' }); },
   apr: function () { go({ type: 'apr' }); },
   gmscan: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); if (c === '__all__') gmAllCols(false); else gmNext(c, false); } },
-  gmstop: function () { GM.stop = 1; },
+  gmstop: function () { GM.stop = 1; GM.rid++; GM.busy = false; GM.at = Date.now(); GM.last = null; if (S.view && S.view.type === 'gem') paintGem(); softToast(t('gm_stopped')); },
   gmpick: function () { GM.pk = !GM.pk; paintGem(); },
   gmsel: function (v) { store.set('gm_last', v); GM.pk = false; var h = $('#gm_c'); if (h) h.value = v; paintGem(); },
   gmall: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); if (c === '__all__') gmAllCols(true); else gmNext(c, true); } },
