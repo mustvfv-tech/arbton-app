@@ -1440,7 +1440,7 @@ function lqLoad(show) {
 }
 
 /* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
-var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 }, GM_COLOR_MIN = 90;
+var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 }, GM_COLOR_MIN = 88;
 // تطابق لون النموذج مع الباجراوند (v2): Lab — الدرجة (hue) أولًا، وبعدها التشبّع والإضاءة. null = مفيش بيانات كفاية (مش بنخمّن)
 function gmColorMatch(mc, ck, model, bk) {
   var m = mc && mc.ml && mc.ml[ck] && mc.ml[ck][model], b = mc && mc.bl && mc.bl[bk]; if (!m || m.length < 4 || !b || b.length < 6) return null;
