@@ -1449,7 +1449,7 @@ function gmColorMatch(mc, ck, model, bk) {
   if (m[3] < 35) return 0; // مفيش لون سائد واضح في النموذج
   if (cm >= CMIN && cb >= CMIN) {
     var hb = cc >= ce ? hu(b[1], b[2]) : hu(b[4], b[5]), d = Math.abs(hu(m[1], m[2]) - hb); if (d > 180) d = 360 - d;
-    return Math.max(0, Math.round(100 - d - Math.min(8, Math.abs(cm - cb) / 5) - Math.max(0, (55 - m[3]) / 5)));
+    return Math.max(0, Math.round(100 - d / 3 - Math.min(8, Math.abs(cm - cb) / 5) - Math.max(0, (55 - m[3]) / 5)));
   }
   if (cm < CMIN && cb < CMIN) { var dl = Math.abs(m[0] - (b[0] + b[3]) / 2); return Math.max(0, Math.round(100 - dl * 0.8)); } // أحادي (أسود/أبيض/رمادي) مع باجراوند أحادي
   return 0; // واحد ملوّن والتاني لأ
