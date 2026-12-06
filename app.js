@@ -1467,7 +1467,14 @@ function gmNumPat(n) {
 function gmMedian(a) { a = a.filter(function (x) { return x > 0; }).sort(function (x, y) { return x - y; }); if (!a.length) return 0; var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
 var GM = { pk: false, ctot: 0, stop: 0, items: [], busy: false, f: 'all', done: 0, total: 0, jd: 0, jt: 0, at: 0, auto: 0, seen: {}, pos: {}, tot: {}, round: {}, batch: 0, lim: 60, last: null, rid: 0, mode: '' };
 (function () { try { var s = document.createElement('style'); s.textContent = '.pacts .chip{transition:transform .08s,filter .08s}.pacts .chip:active:not([disabled]){transform:scale(.94);filter:brightness(1.35)}.pacts .chip[disabled]{opacity:.45}.pacts .chip.gmrun[disabled]{opacity:1;animation:gmpulse 1s ease-in-out infinite}@keyframes gmpulse{50%{filter:brightness(1.5)}}'; document.head.appendChild(s); } catch (e) {} })();
-function gmColors() { return S.cache.mcol ? Promise.resolve(S.cache.mcol) : Gifts.json('mcolor.json').then(function (j) { return S.cache.mcol = j || { b: {}, m: {} }; }).catch(function () { return { b: {}, m: {} }; }); }
+function gmColors() {
+  if (S.cache.mcol) return Promise.resolve(S.cache.mcol);
+  var ok = function (j) { return j && j.ml && j.bl; }, empty = { b: {}, m: {} };
+  // اللقطة المحلية ممكن تبقى بالشكل القديم (من غير ml/bl): لو كده نجيب النسخة الحالية مباشرة بدل ما نثبّت القديمة طول الجلسة
+  return Gifts.json('mcolor.json').then(function (j) { return ok(j) ? j : Gifts.jsonFresh('mcolor.json').then(function (f) { return ok(f) ? f : (j || f || empty); }); })
+    .catch(function () { return Gifts.jsonFresh('mcolor.json').catch(function () { return empty; }).then(function (f) { return f || empty; }); })
+    .then(function (j) { if (ok(j)) S.cache.mcol = j; return j || empty; });
+}
 function gmPool(fns, n, onDone) { var i = 0; function w() { if (i >= fns.length || GM.stop) return Promise.resolve(); var f = fns[i++]; return f().catch(function () { return {}; }).then(function (r) { if (onDone) onDone(); return r; }).then(function (r) { return w().then(function (rest) { return [r].concat(rest); }); }); } var ws = []; for (var k = 0; k < n; k++) ws.push(w()); return Promise.all(ws).then(function (z) { return [].concat.apply([], z); }); }
 function gmChunk(a, n) { var o = []; for (var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
 var GM_BATCH = 20, GM_QMAX = 80000;

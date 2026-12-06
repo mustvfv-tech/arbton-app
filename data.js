@@ -698,6 +698,7 @@
     },
     // ---- شارت الهدايا الحقيقي: مبيعات فعلية + فلور الأسواق (لقطات كل 30 دقيقة) ----
     json: function (p) { return dataGet(p); },
+    jsonFresh: function (p) { return dataFetch(p, Math.floor(Date.now() / 300000)); }, // يتخطى اللقطة المحلية (localStorage) ويجيب النسخة الحالية
     hist: function (g) { return dataGet('h/' + norm(g.official || g.name) + '.json'); },
     sales: function (g) { return dataGet('sales/' + norm(g.official || g.name) + '.json'); },
     // الفريمات زي المرجع: مدى زمني (1D…All) وكل مدى له حجم شمعة مناسب
