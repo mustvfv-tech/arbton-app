@@ -3254,7 +3254,7 @@ function intro() {
   v.addEventListener('playing', function () { box.classList.add('on'); setTimeout(function () { var c = document.getElementById('intro0'); if (c) c.remove(); }, 450); });
   setTimeout(function () { if (!box.classList.contains('on')) drop(); }, 5000); // ما بدأش: نتجاهله
   setTimeout(close, 9000);
-  v.style.objectFit = (innerWidth / innerHeight < 0.47) ? 'cover' : 'contain'; v.src = src; document.body.appendChild(box);
+  v.src = src; document.body.appendChild(box);
   var p = v.play(); if (p && p.catch) p.catch(drop);
 }
 
