@@ -1440,8 +1440,20 @@ function lqLoad(show) {
 }
 
 /* ---------- فرص داخل التطبيق + تقييم هدية ---------- */
-var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 }, GM_COLOR_MIN = 80;
-function gmCScore(mh, bh) { if (!mh || !mh.length || !bh || !bh.length) return null; var d = Math.abs(mh[0] - bh[0]) % 360; if (d > 180) d = 360 - d; return Math.round(100 * (0.7 * Math.max(0, 1 - d / 45) + 0.3 * Math.min(1, mh[1] / 0.85))); }
+var GM_FAM_SKIP = { dark: 1, light: 1, gray: 1, '': 1 }, GM_COLOR_MIN = 90;
+// تطابق لون النموذج مع الباجراوند (v2): Lab — الدرجة (hue) أولًا، وبعدها التشبّع والإضاءة. null = مفيش بيانات كفاية (مش بنخمّن)
+function gmColorMatch(mc, ck, model, bk) {
+  var m = mc && mc.ml && mc.ml[ck] && mc.ml[ck][model], b = mc && mc.bl && mc.bl[bk]; if (!m || m.length < 4 || !b || b.length < 6) return null;
+  var ch = function (a1, b1) { return Math.sqrt(a1 * a1 + b1 * b1); }, hu = function (a1, b1) { return (Math.atan2(b1, a1) * 180 / Math.PI + 360) % 360; };
+  var cm = ch(m[1], m[2]), cc = ch(b[1], b[2]), ce = ch(b[4], b[5]), cb = Math.max(cc, ce), CMIN = 15;
+  if (m[3] < 35) return 0; // مفيش لون سائد واضح في النموذج
+  if (cm >= CMIN && cb >= CMIN) {
+    var hb = cc >= ce ? hu(b[1], b[2]) : hu(b[4], b[5]), d = Math.abs(hu(m[1], m[2]) - hb); if (d > 180) d = 360 - d;
+    return Math.max(0, Math.round(100 - d - Math.min(8, Math.abs(cm - cb) / 5) - Math.max(0, (55 - m[3]) / 5)));
+  }
+  if (cm < CMIN && cb < CMIN) { var dl = Math.abs(m[0] - (b[0] + b[3]) / 2); return Math.max(0, Math.round(100 - dl * 0.8)); } // أحادي (أسود/أبيض/رمادي) مع باجراوند أحادي
+  return 0; // واحد ملوّن والتاني لأ
+}
 function gmNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function gmNumPat(n) {
   var s = String(n == null ? '' : n).replace(/\D/g, ''); if (s.length < 2) return null;
@@ -1495,8 +1507,8 @@ function gmScanCol(g, from, cnt, light, short) {
         if (m0 > 0 && price < m0 - 0.0005) { R.push('under'); ref = m0; }
         var isRare = rp != null && rp >= 0.1 && rp <= 1; if (isRare && ((m0 > 0 && price <= m0 * 1.10) || (!(m0 > 0) && cf > 0 && price <= cf * 1.10))) { R.push('rare'); if (!ref && m0 > 0) ref = m0; }
         var np = gmNumPat(num); if (np) R.push('num');
-        var ck = gmNorm(g.name), bk2 = String(bd || '').toLowerCase(), fm = mcol.m && mcol.m[ck] && mcol.m[ck][model], fb = mcol.b && mcol.b[bk2], cs = null;
-        if (fm && fb && fm === fb && !GM_FAM_SKIP[fm]) { cs = gmCScore(mcol.mh && mcol.mh[ck] && mcol.mh[ck][model], mcol.bh && mcol.bh[bk2]); if (cs != null && cs >= GM_COLOR_MIN) R.push('color'); }
+        var ck = gmNorm(g.name), bk2 = String(bd || '').toLowerCase(), fm = mcol.m && mcol.m[ck] && mcol.m[ck][model], cs = gmColorMatch(mcol, ck, model, bk2);
+        if (cs != null && cs >= GM_COLOR_MIN) R.push('color');
         if (isBlack(bd)) { var br = bref(model), lim = m0 > 0 ? m0 * 1.10 : (cf > 0 ? cf * 1.10 : 0); if ((br > 0 && price < br * 0.9) || (lim > 0 && price <= lim && (!(br > 0) || price <= br))) { R.push('black'); if (br > 0 && (!ref || br > ref)) ref = br; } }
         if (!R.length) return;
         if (!(ref > 0) && m0 > 0) ref = m0;
@@ -1640,7 +1652,7 @@ function aprRun(slug) {
     var g = giftByName(gi.collection); if (!g) throw new Error(t('ap_bad'));
     var model = gi.model || '', bd = gi.backdrop || '', sym = gi.symbol || '', num = String(slug).split('-').pop();
     return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? apiPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null), gmColors()]).then(function (z) {
-      var mc = z[3] || {}, ck = gmNorm(g.name), bk2 = String(bd).toLowerCase(), fam = mc.m && mc.m[ck] && mc.m[ck][model], bfm = mc.b && mc.b[bk2], cscore = (fam && bfm && fam === bfm) ? gmCScore(mc.mh && mc.mh[ck] && mc.mh[ck][model], mc.bh && mc.bh[bk2]) : (fam && bfm ? 0 : null);
+      var mc = z[3] || {}, ck = gmNorm(g.name), bk2 = String(bd).toLowerCase(), cscore = gmColorMatch(mc, ck, model, bk2);
       var mfv = 0; (z[0] || []).forEach(function (m) { if (m.name === model && m.floor > 0) mfv = m.floor; });
       var sr = (z[1] && z[1].rows) || [], csAll = sr.filter(function (x) { return x[4] === model && String(x[5]).toLowerCase() === bd.toLowerCase() && x[1] > 0; }), cs = csAll.slice(0, 5), ms = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 8);
       var list = [], cmb = 0; if (z[2] && z[2].ok && z[2].data) Object.keys(z[2].data).forEach(function (mk) { (z[2].data[mk] || []).forEach(function (x) { if (+x[5] > 0) { list.push({ mk: mk, slug: x[0], price: +x[5] }); if (!cmb || +x[5] < cmb) cmb = +x[5]; } }); });
