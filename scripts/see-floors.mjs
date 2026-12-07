@@ -62,7 +62,7 @@ if (MODE === "cols") {
     const cols = JSON.parse(fs.readFileSync(OUT + "/see.json", "utf8")).cols || {}, seen = new Set(Object.keys(by));
     const miss = Object.entries(cols).filter(([k]) => !seen.has(k) && !fs.existsSync(OUT + "/see/m/" + k + ".json")).slice(0, 12);
     for (const [k, c] of miss) {
-      const names = [...new Set([c.n, String(c.n || "").replace(/[^A-Za-z0-9]/g, "")])].filter(Boolean);
+      const names = [...new Set([String(c.n || "").replace(/[^A-Za-z0-9]/g, ""), c.n])].filter(Boolean); // من غير مسافات الأول (ده اللي بينجح مع see.tg)
       for (const nm of names) {
         const before = got; let o2 = 0, t2 = 1, pg = 0;
         while (o2 < t2 && pg < 3) {
