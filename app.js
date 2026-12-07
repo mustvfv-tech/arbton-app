@@ -263,6 +263,7 @@ function calcUpdate(id) {
 function apiOn() { return !!(CONFIG.API_URL && window.Telegram && Telegram.WebApp && Telegram.WebApp.initData); }
 // قاطع دائرة: لو مصدر الأسعار (Gift Satellite) رجّع أخطاء كتير ورا بعض، نوقف الفحوص الجماعية دقيقتين بدل ما نزوّد الضغط عليه
 var GSB = { fail: 0, until: 0 };
+function gsBusyMsg(e) { return e === 'busy' ? t('gs_busy') : ''; }
 function apiPost(path, body, bulk) {
   var gsP = path === '/api/gs' && body.kind !== 'collections';
   if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
@@ -942,13 +943,14 @@ function gsShare() {
 // بحث كل الهدايا: إعادة محاولة تلقائية + دمج بدون تكرار + عرض كل النتايج
 function gsMulti(list, fresh) {
   var s = gsS(); if (fresh) { s.perCol = {}; s.bad = {}; s.exp = {}; s.order = s.cols.slice(); s.seen = {}; }
-  s.res = s.res || {}; s.busy = true; s.err = ''; s.down = false; var tok = s.runTok = (s.runTok || 0) + 1, q = list.slice(), done = 0, tot = list.length;
+  s.res = s.res || {}; s.busy = true; s.err = ''; s.lastErr = ''; s.down = false; var tok = s.runTok = (s.runTok || 0) + 1, q = list.slice(), done = 0, tot = list.length;
   var delay = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   paintGsRes();
   function prog() { var b = $('#gsres'); if (b && s.busy) b.innerHTML = loadingBox() + '<div class="note" style="text-align:center">' + Math.max(0, done) + ' / ' + tot + '</div>' + (coolUntil > Date.now() ? '<div class="note" style="text-align:center">⏳ ' + t('gs_wait') + ' (' + Math.ceil((coolUntil - Date.now()) / 1000) + 's)</div>' : ''); }
   function merge(c, data) { Object.keys(data || {}).forEach(function (k) { (data[k] || []).forEach(function (x) { var key = c + '|' + k + '|' + x[0]; if (s.seen[key]) return; s.seen[key] = 1; (s.perCol[c] = s.perCol[c] || []).push({ x: x, k: k }); }); }); }
   function fetchCol(c, attempt) {
     return apiPost('/api/gs', { kind: 'search', collection: c, models: [], backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) {
+      if (r && r.error === 'busy') s.lastErr = 'busy';
       var d = r && r.ok && r.data, ks = d ? Object.keys(d) : [], nulls = ks.filter(function (k) { return d[k] == null; }).length, total = !d || (ks.length > 0 && nulls === ks.length), partial = !total && nulls > 0;
       if (d && !total) merge(c, d);
       if ((total || partial) && attempt < 3) return delay(700 * attempt).then(function () { return fetchCol(c, attempt + 1); });
@@ -989,7 +991,7 @@ function gsMulti(list, fresh) {
     if (s.runTok !== tok) return; s.busy = false;
     s.multi = (s.order || []).map(function (c) { var it = (s.perCol[c] || []).slice(); it.sort(function (p, q2) { return p.x[5] - q2.x[5]; }); return { c: c, items: it }; });
     s.multi.sort(function (p, q2) { return (q2.items.length ? 1 : 0) - (p.items.length ? 1 : 0); });
-    if (!s.multi.some(function (g) { return g.items.length; }) && Object.keys(s.bad).length === s.multi.length) { s.err = t('gs_err') + '\n' + t('gs_down'); s.multi = null; }
+    if (!s.multi.some(function (g) { return g.items.length; }) && Object.keys(s.bad).length === s.multi.length) { s.err = gsBusyMsg(s.lastErr) || (t('gs_err') + '\n' + t('gs_down')); s.multi = null; }
     else if (s.down) toast(t('gs_down'));
     paintGsRes();
   });
@@ -1029,7 +1031,7 @@ function gsFetchSales(page) {
   var s = gsS(); s.busy = true; s.err = ''; paintGsRes();
   apiPost('/api/gs', { kind: 'history', collection: s.col, models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num, page: page, sortBy: 'date' }).then(function (r) {
     s.busy = false;
-    if (!r || !r.ok) { s.err = t('gs_err'); } else { s.rows = (page ? s.rows : []).concat(r.data.rows || []); s.page = page + 1; s.pages = r.data.pages || 1; }
+    if (!r || !r.ok) { s.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err'); } else { s.rows = (page ? s.rows : []).concat(r.data.rows || []); s.page = page + 1; s.pages = r.data.pages || 1; }
     paintGsRes();
   });
 }
@@ -2844,7 +2846,7 @@ var A = {
       var cnt = function (r) { var n = 0; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { n += (r.data[k] || []).length; }); return n; };
       var one = function (att) { return apiPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { var part = r && r.ok && Object.keys(r.errs || {}).length; if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return one(att + 1); }).then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; }); return r; }); };
       one(1).then(function (r) {
-        s.busy = false; if (!r || !r.ok) { s.err = t('gs_err') + (r && r.error ? ' (' + r.error + ')' : '') + (/50\d|429/.test(String(r && r.error || '')) ? ' — ' + t('gs_src_down') : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')' + (/HTTP 5|net /.test(r.errs[ek[0]]) ? '\n' + t('gs_down') : ''); s.res = null; } } paintGsRes();
+        s.busy = false; if (!r || !r.ok) { s.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err') + (r && r.error ? ' (' + r.error + ')' : '') + (/50\d|429/.test(String(r && r.error || '')) ? ' — ' + t('gs_src_down') : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')' + (/HTTP 5|net /.test(r.errs[ek[0]]) ? '\n' + t('gs_down') : ''); s.res = null; } } paintGsRes();
       });
       return;
     }
