@@ -46,16 +46,35 @@ if (MODE === "cols") {
   console.log("collections:", Object.keys(cols).length);
 } else {
   const by = {}; let off = 0, total = 1, pages = 0, got = 0;
+  const ingest = items => { for (const x of items) {
+    (by[norm(x.title)] ||= {})[x.key] = { p: r1(x.floorTon), m: x.floorMarket, r: x.rarityPermille ?? null, t: ({ uncommon: "U", rare: "R", epic: "E", legendary: "L" })[String(x.rarityTier || "").toLowerCase()] || null, a: r1(x.actualPermille), c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x, true) };
+    got++;
+  } };
   while (off < total && pages < 14) {
     const res = await get("by=model&limit=500&offset=" + off); if (!res) break;
     total = res.totalCount || 0; pages++;
     const items = res.items || []; if (!items.length) break;
-    for (const x of items) {
-      (by[norm(x.title)] ||= {})[x.key] = { p: r1(x.floorTon), m: x.floorMarket, r: x.rarityPermille ?? null, t: ({ uncommon: "U", rare: "R", epic: "E", legendary: "L" })[String(x.rarityTier || "").toLowerCase()] || null, a: r1(x.actualPermille), c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x, true) };
-      got++;
-    }
+    ingest(items);
     off += items.length;
   }
+  // مجموعات ملهاش ملف نماذج (الصفحات الـ14 بتخلص قبل ما توصل لها — غالبًا الغالية): نجيبها بفلتر المجموعة، وبس لو ملفها مش موجود (فبعد أول نجاح مفيش طلبات زيادة)
+  try {
+    const cols = JSON.parse(fs.readFileSync(OUT + "/see.json", "utf8")).cols || {}, seen = new Set(Object.keys(by));
+    const miss = Object.entries(cols).filter(([k]) => !seen.has(k) && !fs.existsSync(OUT + "/see/m/" + k + ".json")).slice(0, 12);
+    for (const [k, c] of miss) {
+      const names = [...new Set([c.n, String(c.n || "").replace(/[^A-Za-z0-9]/g, "")])].filter(Boolean);
+      for (const nm of names) {
+        const before = got; let o2 = 0, t2 = 1, pg = 0;
+        while (o2 < t2 && pg < 3) {
+          const res = await get("by=model&collection=" + encodeURIComponent(nm) + "&limit=500&offset=" + o2); if (!res) break;
+          t2 = res.totalCount || 0; pg++; const its = (res.items || []).filter(x => norm(x.title) === k); if (!its.length) break;
+          ingest(its); o2 += (res.items || []).length;
+        }
+        if (got > before) { console.log("filled missing collection", k, "via", nm, "models", got - before); break; }
+      }
+      if (!by[k]) console.log("still missing:", k);
+    }
+  } catch (e) { console.log("missing-collections pass failed:", e && e.message); }
   const u = Math.floor(Date.now() / 1000);
   for (const [k, m] of Object.entries(by)) {
     const file = OUT + "/see/m/" + k + ".json";
