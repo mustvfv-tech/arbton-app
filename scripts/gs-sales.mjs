@@ -7,7 +7,9 @@ const TOKEN = process.env.GS_TOKEN;
 const OUT = process.env.OUT_DIR || "data";
 const FAST = !!process.env.GS_FAST;
 const MAX_PAGES = 10;      // 10 صفحات × 20 = آخر 200 عملية في كل تشغيل
-const KEEP = 800;          // أقصى عدد عمليات محفوظة لكل كوليكشن
+const KEEP = 800;
+const REQ_TIMEOUT = 30000;                  // مهلة كل طلب (قبل كده fetch كان ممكن يعلّق للأبد)
+const DEADLINE = Date.now() + 30 * 60000;   // بعد 30 دقيقة نوقف ونحفظ اللي اتجمع بدل ما الـ workflow يتلغي          // أقصى عدد عمليات محفوظة لكل كوليكشن
 if (!TOKEN) { console.error("GS_TOKEN غير موجود"); process.exit(1); }
 const sleep = ms => new Promise(r => setTimeout(r, FAST ? 2 : ms));
 const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -23,7 +25,7 @@ async function call(path, opt = {}, tries = 5) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(BASE + path, { ...opt, headers: { Authorization: "Token " + TOKEN, accept: "application/json", "content-type": "application/json" } });
+      const r = await fetch(BASE + path, { ...opt, headers: { Authorization: "Token " + TOKEN, accept: "application/json", "content-type": "application/json" }, signal: AbortSignal.timeout(REQ_TIMEOUT) });
       if (r.status === 401 || r.status === 403) { const e = new Error("AUTH " + r.status); e.fatal = true; throw e; }
       if (!r.ok) throw new Error("HTTP " + r.status);
       return await r.json();
@@ -43,7 +45,11 @@ fs.mkdirSync(OUT + "/sales", { recursive: true });
 const now = Math.floor(Date.now() / 1000);
 let ok = 0, fail = 0, newSales = 0, shapeLogged = false;
 
+let idx = 0, stopped = false;
 for (const name of names) {
+  idx++;
+  if (Date.now() > DEADLINE) { stopped = true; console.log("deadline reached at", idx - 1, "/", names.length, "— saving what we have"); break; }
+  if (idx % 10 === 0) console.log("progress", idx, "/", names.length, "ok", ok, "fail", fail);
   try {
     const got = [];
     for (let page = 0; page < MAX_PAGES; page++) {
@@ -74,6 +80,6 @@ for (const name of names) {
     fail++; console.log("skip", name, e.message);
   }
 }
-console.log(`done: ok=${ok} fail=${fail} new=${newSales}`);
-if (fail > names.length * 0.3) process.exit(1);
+console.log(`done: ok=${ok} fail=${fail} new=${newSales}${stopped ? " (partial)" : ""}`);
+if (!stopped && fail > names.length * 0.3) process.exit(1);
 
