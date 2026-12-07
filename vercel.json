@@ -1,0 +1,14 @@
+{
+  "rewrites": [
+    { "source": "/d/:path*", "destination": "https://raw.githubusercontent.com/mustvfv-tech/arbton-app/data/:path*" }
+  ],
+  "headers": [
+    {
+      "source": "/d/:path*",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=60, s-maxage=300, stale-while-revalidate=600" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
    - الأصول المرقّمة: من الكاش أولًا (هي ثابتة بحكم الترقيم، والتحديث بييجي برقم جديد)
    - index.html و config.js: من الشبكة أولًا (هم اللي بيحملوا أرقام الإصدارات)
    - أي طلب برّه دومين التطبيق (APIs والداتا): ملناش دعوة بيه خالص */
-var CACHE = 'arbton-static-v111';
+var CACHE = 'arbton-static-v112';
 
 self.addEventListener('install', function (e) {
   self.skipWaiting();
@@ -21,6 +21,7 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // APIs والداتا برّه نطاقنا
+  if (url.pathname.indexOf('/d/') === 0) return; // الداتا عبر Vercel: من الشبكة دايمًا
 
   if (/[?&]v=/.test(url.search)) {
     // أصل مرقّم: كاش أولًا، ولو مش موجود هاته من الشبكة وخزّنه

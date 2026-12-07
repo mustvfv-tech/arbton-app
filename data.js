@@ -96,7 +96,15 @@
     } catch (e) {}
     return 'data/';
   }
-  const FLOORS_URL = dataBase() + 'floors.json';
+  // عبر Vercel لو احنا على نطاقه: أسرع وبيشيل الضغط عن GitHub. بنرجع لـ dataBase() لو فشل
+  function dataProxy() {
+    try {
+      const cf = window.CONFIG || {};
+      if (cf.DATA_PROXY && (cf.DATA_PROXY_HOSTS || []).indexOf(location.hostname) >= 0) return String(cf.DATA_PROXY).replace(/\/?$/, '/');
+    } catch (e) {}
+    return '';
+  }
+  const FLOORS_URL = (dataProxy() || dataBase()) + 'floors.json';
   const dataCache = {};
   // لقطات محلية (localStorage) لملفات الداتا: فتح فوري من اللقطة + تحديث في الخلفية (stale-while-revalidate)
   const DS_PREFIX = 'arbton_ds_v1:';
@@ -118,8 +126,10 @@
     } catch (e) {}
   }
   function dataFetch(path, bucket) {
-    var url = dataBase() + path + '?t=' + bucket;
+    var px = dataProxy(), n = 0;
     var attempt = function () {
+      // أول محاولة عبر Vercel، وأي محاولة بعدها مباشرة من GitHub
+      var url = ((px && n++ === 0) ? px : dataBase()) + path + '?t=' + bucket;
       return fetch(url)
         .then(function (r) { if (!r.ok) throw 0; return r.json(); })
         .then(function (d) { if (d != null) dsWrite(path, d); return d; });
