@@ -2543,6 +2543,7 @@ function seg(act, opts, cur) {
 }
 function sw(key) { return '<button class="sw ' + (S.alerts[key] ? 'on' : '') + '" data-act="alert" data-v="' + key + '"><i></i></button>'; }
 function vSettings() {
+  if (apiOn() && !S.pumpSynced) { S.pumpSynced = 1; apiPost('/api/pumpalerts', { action: 'get' }).then(function (x) { var r = x && x.j ? x.j : x; if (r && r.ok && !!r.on !== !!S.alerts.pumps) { S.alerts.pumps = !!r.on; store.set('alerts', S.alerts); if (S.tab === 'settings') vSettings(); } }); }
   var csNames = { candles: t('candles'), line: t('line'), area: t('area') };
   $('#view').innerHTML =
     '<div class="card">' +
@@ -2680,7 +2681,7 @@ var A = {
   },
   palert: function () {
     var c = S.cp, name = c && c.alertName; if (!name) return;
-    var coin = !!c.alertCoin, types = coin ? [['below', 'a_below'], ['above', 'a_above']]
+    var coin = !!c.alertCoin, types = coin ? [['below', 'a_below'], ['above', 'a_above'], ['rise', 'a_rise'], ['drop', 'a_drop']]
       : [['below', 'a_below'], ['above', 'a_above'], ['drop', 'a_drop'], ['rise', 'a_rise'], ['deal', 'a_deal'], ['vol', 'a_vol']];
     S.altype = 'below';
     modal('<h3>' + t('alert_title') + ' · ' + esc(name) + '</h3>' +
@@ -3081,7 +3082,18 @@ var A = {
   mcur: function (v) { S.mcur = v; store.set('mcur', v); if (S.tab === 'crypto') paintCryptoList(); else paintGiftList(); },
   csToggle: function () { S.csOpen = !S.csOpen; vSettings(); },
   cs: function (v) { S.cs = v; store.set('cs', v); vSettings(); },
-  alert: function (v) { S.alerts[v] = !S.alerts[v]; store.set('alerts', S.alerts); vSettings(); },
+  alert: function (v) {
+    if (v === 'pumps' && apiOn()) {
+      if (S.pumpBusy) return; S.pumpBusy = 1; var want = !S.alerts.pumps;
+      apiPost('/api/pumpalerts', { action: 'set', on: want }).then(function (x) {
+        S.pumpBusy = 0; var r = x && x.j ? x.j : x;
+        if (r && r.ok) { S.alerts.pumps = !!r.on; store.set('alerts', S.alerts); } else softToast(t('error'));
+        if (S.tab === 'settings') vSettings();
+      });
+      return;
+    }
+    S.alerts[v] = !S.alerts[v]; store.set('alerts', S.alerts); vSettings();
+  },
   grp: function () { openTg('https://t.me/' + CONFIG.BOT_USERNAME + '?startgroup=true'); },
   chn: function () { openTg('https://t.me/' + CONFIG.BOT_USERNAME + '?startchannel=true'); }
 };
