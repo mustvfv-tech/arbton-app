@@ -2645,10 +2645,12 @@ var A = {
   gsapply: function () { S.gs.min = $('#gs_min').value.trim(); S.gs.max = $('#gs_max').value.trim(); store.set('gs', S.gs); closeModal(); paintGifts(); },
   gsreset: function () { S.gs = { sort: 'floor_d', min: '', max: '' }; store.set('gs', S.gs); closeModal(); paintGifts(); },
   expsend: function () {
-    var b = S.expBlob; if (!b) return;
-    var rd = new FileReader();
+    var b = S.expDoc || S.expBlob; if (!b) return;
+    var rd = new FileReader(), asDoc = !!S.expDoc;
     rd.onload = function () {
-      apiPost('/api/photo', { image: rd.result, caption: '@' + CONFIG.BRAND + (S.expName ? ' · ' + S.expName.replace(/\.png$/, '') : '') })
+      var body = { image: rd.result, caption: '@' + CONFIG.BRAND + (S.expName ? ' · ' + S.expName.replace(/\.png$/, '') : '') };
+      if (asDoc) { body.doc = true; body.name = (S.expName || 'arbton.png').replace(/\.png$/, '.jpg'); }
+      apiPost('/api/photo', body)
         .then(function (r) { toast(r && r.ok ? t('sent_ok') : t('send_fail')); });
     };
     rd.readAsDataURL(b);
@@ -3123,12 +3125,12 @@ function iconFor(n) { // صورة المربع للتصدير: CORS-safe عبر 
 }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 function fitText(c, txt, maxW) { if (c.measureText(txt).width <= maxW) return txt; while (txt.length > 1 && c.measureText(txt + '…').width > maxW) txt = txt.slice(0, -1); return txt + '…'; }
-function showImage(canvas, fname) {
+function showImage(canvas, fname, doc) {
   canvas.toBlob(function (b) {
     if (!b) return modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>');
     var url = URL.createObjectURL(b), file = null;
     try { file = new File([b], fname, { type: 'image/png' }); } catch (e) {}
-    S.expFile = file; S.expUrl = url; S.expName = fname; S.expBlob = b;
+    S.expFile = file; S.expUrl = url; S.expName = fname; S.expBlob = b; S.expDoc = doc || null;
     modal('<img class="exp" src="' + url + '" alt=""><div class="note" style="text-align:center">' + t('long_press') + '</div>' +
       '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button>' +
       (file && navigator.canShare && navigator.canShare({ files: [file] }) ? '<button class="btn ghost" data-act="expshare">' + t('share_img') + '</button>' : '') +
@@ -3161,10 +3163,10 @@ function bulPrices() {
 function bulletin() {
   modal('<div class="loading">' + t('generating') + '</div>');
   var img = new Image();
-  var pi = new Promise(function (ok, no) { img.onload = ok; img.onerror = no; img.src = 'bulletin.jpg?v=113'; });
+  var pi = new Promise(function (ok, no) { img.onload = ok; img.onerror = no; img.src = 'bulletin.jpg?v=114'; });
   Promise.all([pi, bulPrices()]).then(function (r) {
-    var p = r[1], W = 1122, H = 1402, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    var c = cv.getContext('2d'); c.drawImage(img, 0, 0, W, H);
+    var p = r[1], W = 1122, H = 1402, K = 2, cv = document.createElement('canvas'); cv.width = W * K; cv.height = H * K; // دقة مضاعفة 2244×2804
+    var c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.scale(K, K); c.drawImage(img, 0, 0, W, H);
     var FONT = '"Inter","SF Pro Display","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
     var fmtG = function (v) { return v == null ? '—' : v >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10); };
     var fmtU = function (v, d) { return v == null ? '—' : '$' + (+v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); };
@@ -3173,7 +3175,8 @@ function bulletin() {
     [['plushpepe', 569], ['durovscap', 738], ['heartlocket', 901], ['resistancedog', 1051]].forEach(function (g) { var s = fmtG(p.g[g[0]]); fit(s, 600, 46, 150); c.fillText(s, 965, g[1]); });
     c.textAlign = 'left';
     [[208, '#fb8a0c', fmtU(p.btc, 0), 168], [559, '#2a5fe6', fmtU(p.eth, 0), 150], [908, '#0aa4ee', fmtU(p.ton, 2), 150]].forEach(function (x) { c.fillStyle = x[1]; fit(x[2], 700, 42, x[3]); c.fillText(x[2], x[0], 1258); });
-    showImage(cv, 'arbton-daily-' + new Date().toISOString().slice(0, 10) + '.png');
+    var fn = 'arbton-daily-' + new Date().toISOString().slice(0, 10) + '.png';
+    cv.toBlob(function (jb) { showImage(cv, fn, jb); }, 'image/jpeg', 0.95); // نسخة JPEG عالية الجودة بتتبعت كملف (من غير ضغط تيليجرام)
   }).catch(function () { modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); });
 }
 function exportCard(info) { // كارت مشاركة 1080×1350
