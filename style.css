@@ -403,3 +403,4 @@ body[data-tab=hush]{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .hsrc{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 4px 0;font-size:12px}
 .hsrc b{color:var(--muted);font-weight:600}
 .hsrc a{color:var(--accent,#a78bfa);text-decoration:none;border:1px solid var(--line,#ffffff22);border-radius:999px;padding:3px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb.typing em{font-style:normal;color:var(--muted);font-size:12px;margin-inline-start:6px;align-self:center}.hb.typing{align-items:center}
