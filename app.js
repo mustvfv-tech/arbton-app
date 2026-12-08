@@ -3364,6 +3364,7 @@ function hMsgHtml(m, last) {
     (m.verdict ? hVerdict(m.verdict) : '') + (m.cards || []).map(hCard).join('') + hSrc(m.sources) + hAsOf(m.asOf) +
     (last && m.chips && m.chips.length ? '<div class="hchips">' + m.chips.slice(0, 4).map(function (q) { return '<button class="chip" data-act="hask" data-v="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>' : '') + '</div></div>';
 }
+function hWait() { var h = hs(), s = h.t0 ? (Date.now() - h.t0) / 1000 : 0; return t(s > 18 ? 'hush_w3' : s > 6 ? 'hush_w2' : 'hush_w1'); }
 function hushBody() {
   var h = hs(), L = h.msgs, html = '';
   if (!L.length) {
@@ -3372,7 +3373,7 @@ function hushBody() {
   } else {
     html = L.map(function (m, k) { return hMsgHtml(m, k === L.length - 1 && !h.busy); }).join('');
   }
-  if (h.busy) html += '<div class="hm h"><span class="hav"><i></i></span><div class="hb typing"><i></i><i></i><i></i></div></div>';
+  if (h.busy) html += '<div class="hm h"><span class="hav"><i></i></span><div class="hb typing"><i></i><i></i><i></i><em id="hwait">' + esc(hWait()) + '</em></div></div>';
   return html;
 }
 function hushRefresh(scroll) {
@@ -3416,9 +3417,10 @@ function hushAsk(text) {
   var h = hs(); text = String(text || '').trim(); if (!text || h.busy) return;
   text = text.slice(0, 500);
   var q = $('#hq'); if (q) q.value = '';
-  h.msgs.push({ role: 'user', text: text }); h.busy = true; hushRefresh(true);
+  h.msgs.push({ role: 'user', text: text }); h.busy = true; h.t0 = Date.now(); hushRefresh(true);
+  clearInterval(h.tm); h.tm = setInterval(function () { var w = $('#hwait'); if (!h.busy) { clearInterval(h.tm); return; } if (w) w.textContent = hWait(); }, 2000);
   apiPost('/api/hush', { action: 'ask', text: text, lang: S.lang, cid: h.cid || undefined }).then(function (r) {
-    h.busy = false;
+    h.busy = false; clearInterval(h.tm);
     if (r && r.ok && r.reply) {
       h.cid = r.cid || h.cid;
       var p = r.reply; h.msgs.push({ role: 'hush', text: p.text || '', cards: p.cards, verdict: p.verdict, chips: p.chips, sources: p.sources, asOf: p.asOf });
