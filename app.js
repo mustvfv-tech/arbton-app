@@ -699,7 +699,7 @@ function paintStickers() {
   $('#view').innerHTML = '<div class="tabs">' + tabs.map(function (x) { return '<button class="' + (c.tab === x[0] ? 'on' : '') + '" data-act="sttab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
     '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(c.q) + '" placeholder="' + t('search_stickers') + '"></label>' +
     '<button class="ib ' + (!c.map ? 'act' : '') + '" data-act="stview" data-v="list">' + ICON.list + '</button>' +
-    '<button class="ib ' + (c.map ? 'act' : '') + '" data-act="stview" data-v="map">' + ICON.tmap + '</button></div><div id="list"></div>';
+    '<button class="ib ' + (c.map ? 'act' : '') + '" data-act="stview" data-v="map">' + ICON.tmap + '</button><button class="ib" data-act="stbulletin" title="' + t('bul_title') + '">' + ICON.news + '</button></div><div id="list"></div>';
   paintStickerList();
 }
 function stickerFiltered() {
@@ -2912,6 +2912,7 @@ var A = {
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
   bulletin: function () { bulletin(); },
+  stbulletin: function () { stBulletin(); },
   mcap: function () { mcLoad(false); },
   liq: function () { LQ.data = LQ.data; lqLoad(true); },
   lqw: function (v) { LQ.w = v; LQ.data = null; LQ.err = false; modal(lqHtml()); LQ.busy = false; lqLoad(false); },
@@ -3146,9 +3147,9 @@ function bulPrices() {
   var pg = (S.cache.gifts ? Promise.resolve(S.cache.gifts) : Gifts.list().then(function (l) { S.cache.gifts = l; return l; })).then(function (l) {
     (l || []).forEach(function (x) { out.g[nk(x.name)] = x.floor; });
   }).catch(function () {});
-  var geck = fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network&vs_currencies=usd')
+  var geck = fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network&vs_currencies=usd&include_24hr_change=true')
     .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-    .then(function (j) { out.btc = j.bitcoin && j.bitcoin.usd; out.eth = j.ethereum && j.ethereum.usd; out.ton = j['the-open-network'] && j['the-open-network'].usd; }).catch(function () {});
+    .then(function (j) { out.btc = j.bitcoin && j.bitcoin.usd; out.eth = j.ethereum && j.ethereum.usd; out.ton = j['the-open-network'] && j['the-open-network'].usd; out.ethc = j.ethereum && j.ethereum.usd_24h_change; out.tonc = j['the-open-network'] && j['the-open-network'].usd_24h_change; }).catch(function () {});
   return Promise.all([pg, geck]).then(function () {
     if (out.btc && out.eth) return;
     return fetch('https://data-api.binance.vision/api/v3/ticker/price?symbols=' + encodeURIComponent('["BTCUSDT","ETHUSDT"]'))
@@ -3163,7 +3164,7 @@ function bulPrices() {
 function bulletin() {
   modal('<div class="loading">' + t('generating') + '</div>');
   var img = new Image();
-  var pi = new Promise(function (ok, no) { img.onload = ok; img.onerror = no; img.src = 'bulletin.jpg?v=114'; });
+  var pi = new Promise(function (ok, no) { img.onload = ok; img.onerror = no; img.src = 'bulletin.jpg?v=115'; });
   Promise.all([pi, bulPrices()]).then(function (r) {
     var p = r[1], W = 1122, H = 1402, K = 2, cv = document.createElement('canvas'); cv.width = W * K; cv.height = H * K; // دقة مضاعفة 2244×2804
     var c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.scale(K, K); c.drawImage(img, 0, 0, W, H);
@@ -3177,6 +3178,93 @@ function bulletin() {
     [[208, '#fb8a0c', fmtU(p.btc, 0), 168], [559, '#2a5fe6', fmtU(p.eth, 0), 150], [908, '#0aa4ee', fmtU(p.ton, 2), 150]].forEach(function (x) { c.fillStyle = x[1]; fit(x[2], 700, 42, x[3]); c.fillText(x[2], x[0], 1258); });
     var fn = 'arbton-daily-' + new Date().toISOString().slice(0, 10) + '.png';
     cv.toBlob(function (jb) { showImage(cv, fn, jb); }, 'image/jpeg', 0.95); // نسخة JPEG عالية الجودة بتتبعت كملف (من غير ضغط تيليجرام)
+  }).catch(function () { modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); });
+}
+/* ---------- نشرة الاستيكرات اليومية (أعلى 4 على Ethereum + أعلى 4 على TON + سعر Gram و ETH) ---------- */
+function drawStBulletin(c, W, H, d) {
+  var FONT = '"Inter","SF Pro Display","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
+  var rr = function (x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  var fit = function (txt, wt, size, maxW) { var s = size; for (; s > 22; s -= 1) { c.font = wt + ' ' + s + 'px ' + FONT; if (c.measureText(txt).width <= maxW) break; } c.font = wt + ' ' + s + 'px ' + FONT; return s; };
+  var ell = function (txt, maxW) { if (c.measureText(txt).width <= maxW) return txt; while (txt.length > 1 && c.measureText(txt + '…').width > maxW) txt = txt.slice(0, -1); return txt + '…'; };
+  // خلفية
+  var bg = c.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#081a3a'); bg.addColorStop(.45, '#0a1d40'); bg.addColorStop(1, '#040b1c'); c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  var glow = function (x, y, r, col) { var g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, W, H); };
+  glow(W * .5, 60, 520, 'rgba(245,194,90,.16)'); glow(120, 760, 520, 'rgba(124,140,255,.12)'); glow(W - 80, 1040, 520, 'rgba(42,165,255,.14)');
+  c.fillStyle = 'rgba(255,255,255,.05)'; for (var gx = 30; gx < W; gx += 42) for (var gy = 30; gy < H; gy += 42) c.fillRect(gx, gy, 2, 2);
+  // العنوان
+  var gold = c.createLinearGradient(0, 40, 0, 130); gold.addColorStop(0, '#ffe6a3'); gold.addColorStop(.5, '#f5b840'); gold.addColorStop(1, '#b97a14');
+  c.textAlign = 'center'; c.textBaseline = 'alphabetic'; c.font = '800 98px ' + FONT; c.save(); c.shadowColor = 'rgba(245,184,64,.45)'; c.shadowBlur = 28; c.fillStyle = gold; c.fillText('ARBTON', W / 2, 122); c.restore();
+  c.fillStyle = 'rgba(255,255,255,.72)'; c.font = '600 26px ' + FONT; c.fillText('DAILY STICKERS REPORT  ·  ' + d.date, W / 2, 166);
+  var ethGlyph = function (cx, cy, s, col) { c.fillStyle = col; c.beginPath(); c.moveTo(cx, cy - s); c.lineTo(cx + s * .62, cy + s * .08); c.lineTo(cx, cy + s * .38); c.lineTo(cx - s * .62, cy + s * .08); c.closePath(); c.fill(); c.globalAlpha = .75; c.beginPath(); c.moveTo(cx, cy + s * .55); c.lineTo(cx + s * .62, cy + s * .2); c.lineTo(cx, cy + s); c.lineTo(cx - s * .62, cy + s * .2); c.closePath(); c.fill(); c.globalAlpha = 1; };
+  var tonGlyph = function (cx, cy, s) { var g = c.createLinearGradient(cx, cy - s, cx, cy + s); g.addColorStop(0, '#4cc3ff'); g.addColorStop(1, '#1c72e0'); c.fillStyle = g; c.beginPath(); c.arc(cx, cy, s, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = s * .13; c.lineJoin = 'round'; c.beginPath(); c.moveTo(cx - s * .5, cy - s * .36); c.lineTo(cx + s * .5, cy - s * .36); c.lineTo(cx, cy + s * .56); c.closePath(); c.stroke(); c.beginPath(); c.moveTo(cx, cy - s * .36); c.lineTo(cx, cy + s * .56); c.stroke(); };
+  var glass = function (x, y, w, h, acc) { rr(x, y, w, h, 28); var g = c.createLinearGradient(x, y, x, y + h); g.addColorStop(0, 'rgba(255,255,255,.10)'); g.addColorStop(1, 'rgba(255,255,255,.03)'); c.fillStyle = g; c.fill(); c.lineWidth = 2; var sg = c.createLinearGradient(x, y, x + w, y + h); sg.addColorStop(0, acc); sg.addColorStop(1, 'rgba(255,255,255,.08)'); c.strokeStyle = sg; c.stroke(); };
+  var pct = function (v) { return v == null || isNaN(v) ? '' : (v >= 0 ? '▲ ' : '▼ ') + Math.abs(v).toFixed(2) + '%'; };
+  var pcol = function (v) { return v >= 0 ? '#34d399' : '#fb7185'; };
+  var section = function (label, y, acc, glyph) {
+    c.textAlign = 'left'; glyph(70, y + 22, 18); c.fillStyle = '#fff'; c.font = '800 38px ' + FONT; c.fillText(label, 104, y + 36);
+    var lg = c.createLinearGradient(330, 0, W - 40, 0); lg.addColorStop(0, acc); lg.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = lg; c.fillRect(300, y + 22, W - 340, 2);
+  };
+  var cards = function (list, y0, acc, ethChain) {
+    for (var i = 0; i < 4; i++) {
+      var x = 40 + (i % 2) * 500, y = y0 + Math.floor(i / 2) * 252, w = 500 - 20, h = 232, it = list[i];
+      glass(x, y, w, h, acc); if (!it) continue;
+      // صورة
+      c.save(); rr(x + 20, y + 32, 168, 168, 26); c.clip(); c.fillStyle = 'rgba(255,255,255,.06)'; c.fillRect(x + 20, y + 32, 168, 168);
+      if (it.im) { var ar = it.im.width / it.im.height, dw = 168, dh = 168; if (ar > 1) dh = 168 / ar; else dw = 168 * ar; c.drawImage(it.im, x + 20 + (168 - dw) / 2, y + 32 + (168 - dh) / 2, dw, dh); }
+      else { c.fillStyle = acc; c.font = '800 70px ' + FONT; c.textAlign = 'center'; c.fillText((it.name || '?').charAt(0).toUpperCase(), x + 104, y + 130); }
+      c.restore();
+      // ترتيب
+      rr(x + 8, y + 12, 50, 34, 12); c.fillStyle = '#f5b840'; c.fill(); c.fillStyle = '#1a1204'; c.font = '800 21px ' + FONT; c.textAlign = 'center'; c.fillText('#' + (i + 1), x + 33, y + 36);
+      var tx = x + 206, tw = w - 206 - 18; c.textAlign = 'left';
+      c.fillStyle = '#fff'; fit(it.name, 700, 29, tw); c.fillText(ell(it.name, tw), tx, y + 62);
+      c.fillStyle = 'rgba(255,255,255,.55)'; c.font = '500 21px ' + FONT; c.fillText(it.sub, tx, y + 92);
+      c.fillStyle = it.pcol || '#fff'; fit(it.price, 800, 40, tw); c.fillText(it.price, tx, y + 150);
+      c.fillStyle = '#f5c25a'; c.font = '600 24px ' + FONT; c.fillText(it.usd, tx, y + 184);
+      if (it.ch) { c.fillStyle = pcol(it.chv); c.font = '700 21px ' + FONT; c.fillText(it.ch, tx, y + 214); }
+    }
+  };
+  section('Ethereum', 200, 'rgba(124,140,255,.9)', function (x, y, s) { ethGlyph(x, y, s, '#aab4ff'); });
+  cards(d.eth, 246, 'rgba(124,140,255,.75)', true);
+  section('TON', 770, 'rgba(42,165,255,.9)', function (x, y, s) { tonGlyph(x, y, s); });
+  cards(d.ton, 816, 'rgba(42,165,255,.75)', false);
+  // أسعار Gram و ETH
+  var foot = function (x, label, price, chv, acc, glyph) {
+    var y = 1348, w = 480, h = 150; glass(x, y, w, h, acc); glyph(x + 80, y + 75, 40);
+    c.textAlign = 'left'; c.fillStyle = 'rgba(255,255,255,.8)'; c.font = '600 28px ' + FONT; c.fillText(label, x + 150, y + 54);
+    c.fillStyle = '#fff'; fit(price, 800, 52, w - 170); c.fillText(price, x + 150, y + 108);
+    if (chv != null && !isNaN(chv)) { c.fillStyle = pcol(chv); c.font = '700 22px ' + FONT; c.textAlign = 'right'; c.fillText(pct(chv), x + w - 22, y + 54); }
+  };
+  foot(40, 'Gram', d.gram.p, d.gram.chv, 'rgba(42,165,255,.8)', function (x, y, s) { tonGlyph(x, y, s); });
+  foot(540, 'Ethereum', d.ethp.p, d.ethp.chv, 'rgba(124,140,255,.8)', function (x, y, s) { var g = c.createLinearGradient(x, y - s, x, y + s); g.addColorStop(0, '#8a96ff'); g.addColorStop(1, '#4a55d8'); c.fillStyle = g; c.beginPath(); c.arc(x, y, s, 0, 7); c.fill(); ethGlyph(x, y - s * .12, s * .48, '#fff'); });
+  c.textAlign = 'center'; c.fillStyle = 'rgba(255,255,255,.45)'; c.font = '600 24px ' + FONT; c.fillText('@ARBTONGIFTS_BOT', W / 2, 1536);
+}
+
+function stBulletin() {
+  modal('<div class="loading">' + t('generating') + '</div>');
+  var pr = bulPrices(), pl = loadStickers();
+  Promise.all([pr, pl]).then(function (r) {
+    var p = r[0], L = r[1] || [];
+    var top = function (chain) {
+      return L.filter(function (x) { return x.chain === chain && x.floor != null; })
+        .sort(function (a, b) { return (stCap(b) || b.floor * stRate(b)) - (stCap(a) || a.floor * stRate(a)); }).slice(0, 4);
+    };
+    var te = top('eth'), tt = top('ton');
+    var all = te.concat(tt);
+    return Promise.all(all.map(function (x) { return x.img ? loadImgTry([Gifts.thumb(x.img, 256, 'png')]) : Promise.resolve(null); })).then(function (ims) {
+      var mk = function (x, i) {
+        var isE = x.chain === 'eth', usd = stUsd(x, x.floor);
+        return { name: x.name, im: ims[i], sub: stSub(x), price: isE ? 'Ξ ' + fmtPrice(x.floor) : nf(x.floor, 2) + ' TON', usd: usd, ch: x.c1 == null ? '' : (x.c1 >= 0 ? '▲ ' : '▼ ') + Math.abs(x.c1).toFixed(2) + '%', chv: x.c1 };
+      };
+      var K = 2, W = 1080, H = 1560, cv = document.createElement('canvas'); cv.width = W * K; cv.height = H * K;
+      var c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.scale(K, K);
+      drawStBulletin(c, W, H, {
+        date: new Date().toISOString().slice(0, 10),
+        eth: te.map(function (x, i) { return mk(x, i); }), ton: tt.map(function (x, i) { return mk(x, te.length + i); }),
+        gram: { p: p.ton ? '$' + nf(p.ton, 2) : '—', chv: p.tonc }, ethp: { p: p.eth ? '$' + nf(p.eth, 0) : '—', chv: p.ethc }
+      });
+      var fn = 'arbton-stickers-' + new Date().toISOString().slice(0, 10) + '.png';
+      cv.toBlob(function (jb) { showImage(cv, fn, jb); }, 'image/jpeg', 0.95);
+    });
   }).catch(function () { modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); });
 }
 function exportCard(info) { // كارت مشاركة 1080×1350
