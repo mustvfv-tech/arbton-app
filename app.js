@@ -76,6 +76,7 @@ var ICON = {
   sort: I('<path d="M4 6h10M4 12h7M4 18h4M17 5v14M14 16l3 3 3-3"/>'),
   list: I('<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>'),
   tmap: I('<rect x="3" y="3" width="10" height="18" rx="1.500"/><rect x="15" y="3" width="6" height="8" rx="1.500"/><rect x="15" y="13" width="6" height="8" rx="1.500"/>'),
+  news: I('<path d="M4 5h12v14H6a2 2 0 0 1-2-2z"/><path d="M16 9h4v8a2 2 0 0 1-2 2h-2"/><path d="M7 9h6M7 12.500h6M7 16h4"/>'),
   grid: I('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>'),
   plus: I('<path d="M12 5v14M5 12h14"/>'),
   edit: I('<path d="M4 20h4L19 9l-4-4L4 16v4z"/>'),
@@ -1084,7 +1085,7 @@ function paintGifts() {
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">' + TIC_OPP + ' ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
     '<button class="ib" data-act="mcap" style="width:auto;padding:0 12px;font-weight:800;font-size:12px;letter-spacing:.3px">MCAP</button>' + '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
-    '<button class="ib ' + (g.map ? 'act' : '') + '" data-act="gmap">' + (g.map ? ICON.list : ICON.grid) + '</button></div>' + sumHtml + '<div id="mstat"></div>') + '<div id="glist"></div>';
+    '<button class="ib ' + (g.map ? 'act' : '') + '" data-act="gmap">' + (g.map ? ICON.list : ICON.grid) + '</button><button class="ib" data-act="bulletin" title="' + t('bul_title') + '">' + ICON.news + '</button></div>' + sumHtml + '<div id="mstat"></div>') + '<div id="glist"></div>';
   if (!special) paintMStat($('#mstat'));
   paintGiftList();
 }
@@ -2908,6 +2909,7 @@ var A = {
   },
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
+  bulletin: function () { bulletin(); },
   mcap: function () { mcLoad(false); },
   liq: function () { LQ.data = LQ.data; lqLoad(true); },
   lqw: function (v) { LQ.w = v; LQ.data = null; LQ.err = false; modal(lqHtml()); LQ.busy = false; lqLoad(false); },
@@ -3133,6 +3135,46 @@ function showImage(canvas, fname) {
       (apiOn() ? '<button class="btn ghost" data-act="expsend">' + t('send_chat') + '</button>' : '') +
       '<button class="btn" data-act="expsave">' + t('save_img') + '</button></div>');
   }, 'image/png');
+}
+
+/* ---------- النشرة اليومية: صورة جاهزة بأسعار حية (للنشر في قنوات المستخدمين) ---------- */
+function bulPrices() {
+  var nk = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+  var out = { g: {}, btc: null, eth: null, ton: null };
+  var pg = (S.cache.gifts ? Promise.resolve(S.cache.gifts) : Gifts.list().then(function (l) { S.cache.gifts = l; return l; })).then(function (l) {
+    (l || []).forEach(function (x) { out.g[nk(x.name)] = x.floor; });
+  }).catch(function () {});
+  var geck = fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network&vs_currencies=usd')
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(function (j) { out.btc = j.bitcoin && j.bitcoin.usd; out.eth = j.ethereum && j.ethereum.usd; out.ton = j['the-open-network'] && j['the-open-network'].usd; }).catch(function () {});
+  return Promise.all([pg, geck]).then(function () {
+    if (out.btc && out.eth) return;
+    return fetch('https://data-api.binance.vision/api/v3/ticker/price?symbols=' + encodeURIComponent('["BTCUSDT","ETHUSDT"]'))
+      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (a) { a.forEach(function (x) { if (x.symbol === 'BTCUSDT' && !out.btc) out.btc = +x.price; if (x.symbol === 'ETHUSDT' && !out.eth) out.eth = +x.price; }); }).catch(function () {});
+  }).then(function () {
+    var cs = S.cache.coins || [], by = function (id) { var c = cs.filter(function (x) { return x.id === id; })[0]; return c && c.current_price; };
+    if (!out.btc) out.btc = by('bitcoin'); if (!out.eth) out.eth = by('ethereum'); if (!out.ton) out.ton = (S.gram && S.gram.price) || by('the-open-network');
+    return out;
+  });
+}
+function bulletin() {
+  modal('<div class="loading">' + t('generating') + '</div>');
+  var img = new Image();
+  var pi = new Promise(function (ok, no) { img.onload = ok; img.onerror = no; img.src = 'bulletin.jpg?v=113'; });
+  Promise.all([pi, bulPrices()]).then(function (r) {
+    var p = r[1], W = 1122, H = 1402, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    var c = cv.getContext('2d'); c.drawImage(img, 0, 0, W, H);
+    var FONT = '"Inter","SF Pro Display","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
+    var fmtG = function (v) { return v == null ? '—' : v >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10); };
+    var fmtU = function (v, d) { return v == null ? '—' : '$' + (+v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); };
+    var fit = function (txt, wt, size, maxW) { var s = size; for (; s > 20; s -= 2) { c.font = wt + ' ' + s + 'px ' + FONT; if (c.measureText(txt).width <= maxW) break; } c.font = wt + ' ' + s + 'px ' + FONT; };
+    c.textBaseline = 'alphabetic'; c.textAlign = 'center'; c.fillStyle = '#ffffff';
+    [['plushpepe', 569], ['durovscap', 738], ['heartlocket', 901], ['resistancedog', 1051]].forEach(function (g) { var s = fmtG(p.g[g[0]]); fit(s, 600, 46, 150); c.fillText(s, 965, g[1]); });
+    c.textAlign = 'left';
+    [[208, '#fb8a0c', fmtU(p.btc, 0), 168], [559, '#2a5fe6', fmtU(p.eth, 0), 150], [908, '#0aa4ee', fmtU(p.ton, 2), 150]].forEach(function (x) { c.fillStyle = x[1]; fit(x[2], 700, 42, x[3]); c.fillText(x[2], x[0], 1258); });
+    showImage(cv, 'arbton-daily-' + new Date().toISOString().slice(0, 10) + '.png');
+  }).catch(function () { modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); });
 }
 function exportCard(info) { // كارت مشاركة 1080×1350
   modal('<div class="loading">' + t('generating') + '</div>');
