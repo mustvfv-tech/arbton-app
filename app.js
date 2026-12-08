@@ -2925,6 +2925,10 @@ var A = {
     apiPost('/api/hush', { action: 'clear' }).then(function () {});
     softToast(t('hush_cleared'));
   },
+  hmem: function () {
+    if (!window.confirm(t('hush_mem_q'))) return;
+    apiPost('/api/hush', { action: 'memory_clear' }).then(function (r) { softToast(r && r.ok ? t('hush_mem_done') : t('error')); });
+  },
   stbulletin: function () { stBulletin(); },
   mcap: function () { mcLoad(false); },
   liq: function () { LQ.data = LQ.data; lqLoad(true); },
@@ -3349,10 +3353,15 @@ function hAsOf(ts) {
   if (isNaN(d)) return '';
   return '<div class="hasof">' + t('hush_asof') + ' ' + d.toLocaleTimeString(S.lang === 'ar' ? 'ar-EG' : S.lang === 'ru' ? 'ru-RU' : 'en-US', { hour: '2-digit', minute: '2-digit' }) + '</div>';
 }
+function hSrc(a) {
+  a = (a || []).filter(function (x) { return x && /^https:\/\//.test(x.url || ''); }).slice(0, 3);
+  if (!a.length) return '';
+  return '<div class="hsrc"><b>' + esc(t('hush_src')) + '</b>' + a.map(function (x) { return '<a href="' + esc(x.url) + '" target="_blank" rel="noopener noreferrer">' + esc((x.title || x.url).slice(0, 60)) + '</a>'; }).join('') + '</div>';
+}
 function hMsgHtml(m, last) {
   if (m.role === 'user') return '<div class="hm u"><div class="hb">' + hMd(m.text) + '</div></div>';
   return '<div class="hm h"><span class="hav"><i></i></span><div class="hcol"><div class="hb' + (m.err ? ' herr' : '') + '">' + hMd(m.text) + '</div>' +
-    (m.verdict ? hVerdict(m.verdict) : '') + (m.cards || []).map(hCard).join('') + hAsOf(m.asOf) +
+    (m.verdict ? hVerdict(m.verdict) : '') + (m.cards || []).map(hCard).join('') + hSrc(m.sources) + hAsOf(m.asOf) +
     (last && m.chips && m.chips.length ? '<div class="hchips">' + m.chips.slice(0, 4).map(function (q) { return '<button class="chip" data-act="hask" data-v="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>' : '') + '</div></div>';
 }
 function hushBody() {
@@ -3380,6 +3389,7 @@ function paintHush() {
     return;
   }
   el.innerHTML = '<div class="hush"><div class="hh"><span class="hav"><i></i></span><div class="ht"><b>HUSH AI <em>BETA</em></b><small>' + esc(t('hush_sub')) + '</small></div>' +
+    '<button class="ib" data-act="hmem" aria-label="' + esc(t('hush_mem')) + '">' + '🧠' + '</button>' +
     '<button class="ib" data-act="hclear" aria-label="' + esc(t('hush_clear')) + '">' + (ICON.trash || '✕') + '</button></div>' +
     '<div class="hmsgs" id="hmsgs"></div></div>' +
     '<div class="hin"><div class="hbar"><input id="hq" maxlength="500" autocomplete="off" placeholder="' + esc(t('hush_ph')) + '"><button class="hsend" id="hsend" data-act="hsend" aria-label="send">' + ICON.send + '</button></div>' +
@@ -3397,7 +3407,7 @@ function vHush(tok) {
     if (!h.st.enabled || h.loaded) return paintHush();
     return apiPost('/api/hush', { action: 'history' }).then(function (g) {
       if (tok !== S.tok) return;
-      if (g && g.ok && g.items) h.msgs = g.items.map(function (m) { return { role: m.role === 'user' ? 'user' : 'hush', text: m.text || '', cards: m.cards, verdict: m.verdict, asOf: m.asOf || m.ts }; });
+      if (g && g.ok && g.items) h.msgs = g.items.map(function (m) { return { role: m.role === 'user' ? 'user' : 'hush', text: m.text || '', cards: m.cards, verdict: m.verdict, sources: m.sources, asOf: m.asOf || m.ts }; });
       h.loaded = true; paintHush(); hushRefresh(true);
     });
   });
@@ -3411,7 +3421,7 @@ function hushAsk(text) {
     h.busy = false;
     if (r && r.ok && r.reply) {
       h.cid = r.cid || h.cid;
-      var p = r.reply; h.msgs.push({ role: 'hush', text: p.text || '', cards: p.cards, verdict: p.verdict, chips: p.chips, asOf: p.asOf });
+      var p = r.reply; h.msgs.push({ role: 'hush', text: p.text || '', cards: p.cards, verdict: p.verdict, chips: p.chips, sources: p.sources, asOf: p.asOf });
       if (r.usage && h.st) { h.st.left = r.usage.left; h.st.limit = r.usage.limit; }
     } else {
       var e = r && r.error, k = e === 'limit' ? 'hush_limit' : e === 'busy' ? 'hush_busy' : e === 'too_long' ? 'hush_long' : e === 'rate' ? 'hush_rate' : 'hush_err';
