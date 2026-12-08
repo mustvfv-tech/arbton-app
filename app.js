@@ -76,6 +76,9 @@ var ICON = {
   sort: I('<path d="M4 6h10M4 12h7M4 18h4M17 5v14M14 16l3 3 3-3"/>'),
   list: I('<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>'),
   tmap: I('<rect x="3" y="3" width="10" height="18" rx="1.500"/><rect x="15" y="3" width="6" height="8" rx="1.500"/><rect x="15" y="13" width="6" height="8" rx="1.500"/>'),
+  send: I('<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>'),
+  trash: I('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
+  hush: I('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.700L5.500 9.500l4.700-1.800z"/><path d="M18 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>'),
   news: I('<path d="M4 5h12v14H6a2 2 0 0 1-2-2z"/><path d="M16 9h4v8a2 2 0 0 1-2 2h-2"/><path d="M7 9h6M7 12.500h6M7 16h4"/>'),
   grid: I('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>'),
   plus: I('<path d="M12 5v14M5 12h14"/>'),
@@ -190,7 +193,7 @@ function setTab(v) { S.hist = []; S.view = null; S.tab = v; render(); }
 function renderNav() {
   var initial = (U.first_name || 'U').charAt(0).toUpperCase();
   var av = U.photo_url ? '<img class="navav" src="' + esc(U.photo_url) + '">' : '<span class="navav">' + esc(initial) + '</span>';
-  var items = [['crypto', '<span class="bt">₿</span>', t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['settings', ICON.settings, t('settings')]];
+  var items = [['crypto', '<span class="bt">₿</span>', t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['hush', ICON.hush, 'HUSH AI'], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['settings', ICON.settings, t('settings')]];
   $('#nav').innerHTML = '<div class="npill">' + items.map(function (x) {
     return '<button class="' + (S.tab === x[0] ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + '<span>' + x[2] + '</span></button>';
   }).join('') + '</div><button class="npro ' + (S.tab === 'profile' ? 'on' : '') + '" data-act="tab" data-v="profile" aria-label="' + esc(t('profile')) + '">' + av + '</button>';
@@ -221,12 +224,13 @@ function render() {
     if (v.type === 'models') return vModels(tok);
     if (v.type === 'portfolio') return vPortfolio(tok);
   }
-  ({ crypto: vCrypto, gifts: vGifts, portfolio: vPfTab, stickers: vStickers, profile: vProfile, settings: vSettings })[S.tab](tok);
+  ({ crypto: vCrypto, gifts: vGifts, hush: vHush, portfolio: vPfTab, stickers: vStickers, profile: vProfile, settings: vSettings })[S.tab](tok);
 }
 
 /* ---------- modal helpers ---------- */
 
 function alertDesc(x) {
+  if (x.k === 'coin' && (x.t === 'rise' || x.t === 'drop')) return esc(x.n + ' (' + x.s + ')') + (x.t === 'rise' ? ' ⬆ ' : ' ⬇ ') + esc(x.p) + '% / 24h';
   if (x.k === 'coin') return esc(x.n + ' (' + x.s + ')') + ' ' + (x.op === '<=' ? '≤' : '≥') + ' $' + fmtPrice(x.p);
   var nm = esc(x.c + (x.m ? ' · ' + x.m : '') + (x.b ? ' · ' + x.b : ''));
   if (x.t === 'drop') return nm + ' ⬇ ' + esc(x.p) + '% / 24h';
@@ -2691,13 +2695,13 @@ var A = {
       if (c.alertP) { var pe = $('#al_p'); if (pe) pe.value = c.alertP; }
     }
     $('#al_op').addEventListener('change', function () {
-      var v = this.value; var mb = $('#al_mb'); if (mb) mb.style.display = (v === 'below' || v === 'above') ? '' : 'none'; $('#al_lbl').textContent = coin ? t('alert_price_usd') : (v === 'drop' || v === 'rise' || v === 'deal') ? t('a_val_pct') : v === 'vol' ? t('a_val_n') : t('a_val_ton');
+      var v = this.value; var mb = $('#al_mb'); if (mb) mb.style.display = (v === 'below' || v === 'above') ? '' : 'none'; $('#al_lbl').textContent = coin ? ((v === 'rise' || v === 'drop') ? t('a_val_pct') : t('alert_price_usd')) : (v === 'drop' || v === 'rise' || v === 'deal') ? t('a_val_pct') : v === 'vol' ? t('a_val_n') : t('a_val_ton');
     });
   },
   alertsave: function () {
     var p = parseFloat($('#al_p').value), ty = $('#al_op').value;
     if (!(p > 0)) return;
-    var body = S.cp.alertCoin ? { action: 'add', kind: 'coin', coinId: S.cp.alertCoin.id, name: S.cp.alertCoin.name, symbol: S.cp.alertCoin.symbol, price: p, op: ty === 'above' ? '>=' : '<=' }
+    var body = S.cp.alertCoin ? { action: 'add', kind: 'coin', coinId: S.cp.alertCoin.id, name: S.cp.alertCoin.name, symbol: S.cp.alertCoin.symbol, price: p, op: ty === 'above' ? '>=' : '<=', type: (ty === 'rise' || ty === 'drop') ? ty : undefined }
       : { action: 'add', gift: S.cp.alertName, price: p, op: ty === 'above' ? '>=' : '<=', type: ['drop', 'rise', 'deal', 'vol'].indexOf(ty) >= 0 ? ty : undefined, model: ($('#al_m') || {}).value || undefined, backdrop: ($('#al_b') || {}).value || undefined };
     apiPost('/api/alerts', body).then(function (r) { closeModal(); toast(r && r.ok ? t('alert_ok') : t('alert_fail')); });
   },
@@ -2912,6 +2916,14 @@ var A = {
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
   bulletin: function () { bulletin(); },
+  hask: function (v) { hushAsk(v); },
+  hsend: function () { var q = $('#hq'); if (q) hushAsk(q.value); },
+  hgift: function (v) { var g = giftByName(v); if (g) go({ type: 'gift', id: g.id }); },
+  hclear: function () {
+    var h = hs(); h.msgs = []; h.cid = ''; h.busy = false; hushRefresh(false);
+    apiPost('/api/hush', { action: 'clear' }).then(function () {});
+    softToast(t('hush_cleared'));
+  },
   stbulletin: function () { stBulletin(); },
   mcap: function () { mcLoad(false); },
   liq: function () { LQ.data = LQ.data; lqLoad(true); },
@@ -3273,6 +3285,130 @@ function stBulletin() {
       jpgFit(cv, function (jb) { showImage(cv, fn, jb); });
     });
   }).catch(function () { modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); });
+}
+
+/* ---------- HUSH AI: مساعدة ذكية (شات + كروت من بيانات حقيقية) ---------- */
+function hs() { return S.hush || (S.hush = { msgs: [], cid: '', busy: false, st: null, stT: 0, loaded: false }); }
+function hMd(s) {
+  var out = '', inl = false;
+  String(s || '').split('\n').forEach(function (l) {
+    var e = esc(l), m = /^\s*[-•*]\s+(.*)$/.exec(e);
+    if (m) { if (!inl) { out += '<ul>'; inl = true; } out += '<li>' + m[1] + '</li>'; }
+    else { if (inl) { out += '</ul>'; inl = false; } if (e.trim()) out += '<p>' + e + '</p>'; }
+  });
+  if (inl) out += '</ul>';
+  return out.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+function hSpark(c) {
+  var p = (c.pts || []).filter(function (x) { return typeof x === 'number' && isFinite(x); });
+  if (p.length < 2) return '';
+  var mn = Math.min.apply(null, p), mx = Math.max.apply(null, p), W = 260, H = 54, rg = (mx - mn) || 1;
+  var d = p.map(function (v, k) { return (k ? 'L' : 'M') + (k / (p.length - 1) * W).toFixed(1) + ' ' + (H - 4 - (v - mn) / rg * (H - 8)).toFixed(1); }).join('');
+  var up = p[p.length - 1] >= p[0], col = up ? 'var(--up)' : 'var(--down)';
+  return '<div class="hc"><div class="hc1"><b>' + esc(c.title || '') + '</b></div><svg viewBox="0 0 ' + W + ' ' + H + '" class="hsp" preserveAspectRatio="none"><path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg></div>';
+}
+function hCard(c) {
+  if (!c || !c.t) return '';
+  if (c.t === 'gift') {
+    var st = [c.listings != null ? t('listings') + ' ' + esc(c.listings) : '', c.sales24 != null ? t('hush_sales24') + ' ' + esc(c.sales24) : ''].filter(Boolean).join(' · ');
+    return '<div class="hc tap" data-act="hgift" data-v="' + esc(c.name) + '"><div class="hc1"><b>' + esc(c.name) + '</b>' + pillN(c.ch24) + '</div><div class="hc2"><span class="hp">' + (c.floor != null ? gv(c.floor) : '—') + '</span><span class="hsub">' + st + '</span></div></div>';
+  }
+  if (c.t === 'coin') {
+    return '<div class="hc"><div class="hc1"><b>' + esc(c.name || c.sym) + ' <small>' + esc(String(c.sym || '').toUpperCase()) + '</small></b>' + pillN(c.ch24) + '</div><div class="hc2"><span class="hp">' + (c.price != null ? '$' + fmtPrice(c.price) : '—') + '</span><span class="hsub">' + (c.mcap ? '$' + fmtBig(c.mcap) : '') + '</span></div></div>';
+  }
+  if (c.t === 'compare') {
+    return '<div class="hc">' + (c.rows || []).map(function (r) {
+      return '<div class="hrow"><b>' + esc(r.name) + '</b><span>' + (r.floor != null ? gv(r.floor) : '—') + '</span>' + pillN(r.ch24) + '</div>';
+    }).join('') + '</div>';
+  }
+  if (c.t === 'spark') return hSpark(c);
+  return '';
+}
+function hVerdict(v) {
+  if (!v || !v.v) return '';
+  var k = { buy: 'hush_v_buy', wait: 'hush_v_wait', avoid: 'hush_v_avoid', neutral: 'hush_v_neutral' }[v.v] || 'hush_v_neutral', li = function (a) { return (a || []).slice(0, 5).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join(''); };
+  return '<div class="hv hv-' + esc(v.v) + '"><div class="hvh">' + t(k) + '</div>' +
+    (v.reasons && v.reasons.length ? '<div class="hvl">' + t('hush_why') + '</div><ul>' + li(v.reasons) + '</ul>' : '') +
+    (v.risks && v.risks.length ? '<div class="hvl">⚠ ' + t('hush_risk') + '</div><ul>' + li(v.risks) + '</ul>' : '') + '</div>';
+}
+function hAsOf(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? (ts < 1e12 ? ts * 1000 : ts) : ts);
+  if (isNaN(d)) return '';
+  return '<div class="hasof">' + t('hush_asof') + ' ' + d.toLocaleTimeString(S.lang === 'ar' ? 'ar-EG' : S.lang === 'ru' ? 'ru-RU' : 'en-US', { hour: '2-digit', minute: '2-digit' }) + '</div>';
+}
+function hMsgHtml(m, last) {
+  if (m.role === 'user') return '<div class="hm u"><div class="hb">' + hMd(m.text) + '</div></div>';
+  return '<div class="hm h"><span class="hav"><i></i></span><div class="hcol"><div class="hb' + (m.err ? ' herr' : '') + '">' + hMd(m.text) + '</div>' +
+    (m.verdict ? hVerdict(m.verdict) : '') + (m.cards || []).map(hCard).join('') + hAsOf(m.asOf) +
+    (last && m.chips && m.chips.length ? '<div class="hchips">' + m.chips.slice(0, 4).map(function (q) { return '<button class="chip" data-act="hask" data-v="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>' : '') + '</div></div>';
+}
+function hushBody() {
+  var h = hs(), L = h.msgs, html = '';
+  if (!L.length) {
+    html = '<div class="hwel"><span class="hav big"><i></i></span><p>' + esc(t('hush_hello')) + '</p><div class="hchips">' +
+      [1, 2, 3, 4, 5, 6].map(function (n) { var q = t('hush_s' + n); return '<button class="chip" data-act="hask" data-v="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div></div>';
+  } else {
+    html = L.map(function (m, k) { return hMsgHtml(m, k === L.length - 1 && !h.busy); }).join('');
+  }
+  if (h.busy) html += '<div class="hm h"><span class="hav"><i></i></span><div class="hb typing"><i></i><i></i><i></i></div></div>';
+  return html;
+}
+function hushRefresh(scroll) {
+  var box = $('#hmsgs'); if (!box) return;
+  box.innerHTML = hushBody();
+  var h = hs(), lf = $('#hleft'); if (lf) lf.textContent = h.st && h.st.left != null ? t('hush_left').replace('{n}', h.st.left) : '';
+  var sb = $('#hsend'); if (sb) sb.disabled = !!h.busy;
+  if (scroll) { try { window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, document.body.scrollHeight); } }
+}
+function paintHush() {
+  var h = hs(), el = $('#view');
+  if (!h.st || !h.st.enabled) {
+    el.innerHTML = '<div class="hush"><div class="hwel soon"><span class="hav big"><i></i></span><h2>' + t('hush_soon') + '</h2><p>' + esc(t('hush_soon_sub')) + '</p></div></div>';
+    return;
+  }
+  el.innerHTML = '<div class="hush"><div class="hh"><span class="hav"><i></i></span><div class="ht"><b>HUSH AI <em>BETA</em></b><small>' + esc(t('hush_sub')) + '</small></div>' +
+    '<button class="ib" data-act="hclear" aria-label="' + esc(t('hush_clear')) + '">' + (ICON.trash || '✕') + '</button></div>' +
+    '<div class="hmsgs" id="hmsgs"></div></div>' +
+    '<div class="hin"><div class="hbar"><input id="hq" maxlength="500" autocomplete="off" placeholder="' + esc(t('hush_ph')) + '"><button class="hsend" id="hsend" data-act="hsend" aria-label="send">' + ICON.send + '</button></div>' +
+    '<div class="hfoot"><span>' + esc(t('hush_disc')) + '</span><span id="hleft"></span></div></div>';
+  var q = $('#hq'); if (q) q.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); hushAsk(q.value); } });
+  hushRefresh(false);
+}
+function vHush(tok) {
+  var h = hs(), el = $('#view');
+  if (h.st && Date.now() - h.stT < 60000 && (h.loaded || !h.st.enabled)) return paintHush();
+  el.innerHTML = loadingBox();
+  apiPost('/api/hush', { action: 'status' }).then(function (r) {
+    if (tok !== S.tok) return;
+    h.stT = Date.now(); h.st = r && r.ok && r.enabled ? { enabled: true, limit: r.limit, left: r.left } : { enabled: false };
+    if (!h.st.enabled || h.loaded) return paintHush();
+    return apiPost('/api/hush', { action: 'history' }).then(function (g) {
+      if (tok !== S.tok) return;
+      if (g && g.ok && g.items) h.msgs = g.items.map(function (m) { return { role: m.role === 'user' ? 'user' : 'hush', text: m.text || '', cards: m.cards, verdict: m.verdict, asOf: m.asOf || m.ts }; });
+      h.loaded = true; paintHush(); hushRefresh(true);
+    });
+  });
+}
+function hushAsk(text) {
+  var h = hs(); text = String(text || '').trim(); if (!text || h.busy) return;
+  text = text.slice(0, 500);
+  var q = $('#hq'); if (q) q.value = '';
+  h.msgs.push({ role: 'user', text: text }); h.busy = true; hushRefresh(true);
+  apiPost('/api/hush', { action: 'ask', text: text, lang: S.lang, cid: h.cid || undefined }).then(function (r) {
+    h.busy = false;
+    if (r && r.ok && r.reply) {
+      h.cid = r.cid || h.cid;
+      var p = r.reply; h.msgs.push({ role: 'hush', text: p.text || '', cards: p.cards, verdict: p.verdict, chips: p.chips, asOf: p.asOf });
+      if (r.usage && h.st) { h.st.left = r.usage.left; h.st.limit = r.usage.limit; }
+    } else {
+      var e = r && r.error, k = e === 'limit' ? 'hush_limit' : e === 'busy' ? 'hush_busy' : e === 'too_long' ? 'hush_long' : e === 'rate' ? 'hush_rate' : 'hush_err';
+      if (e === 'limit' && h.st) h.st.left = 0;
+      if (e === 'disabled') { h.st = { enabled: false }; return paintHush(); }
+      h.msgs.push({ role: 'hush', text: t(k), err: true });
+    }
+    hushRefresh(true);
+  });
 }
 function exportCard(info) { // كارت مشاركة 1080×1350
   modal('<div class="loading">' + t('generating') + '</div>');
