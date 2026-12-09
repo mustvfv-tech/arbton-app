@@ -404,3 +404,24 @@ body[data-tab=hush]{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .hsrc b{color:var(--muted);font-weight:600}
 .hsrc a{color:var(--accent,#a78bfa);text-decoration:none;border:1px solid var(--line,#ffffff22);border-radius:999px;padding:3px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hb.typing em{font-style:normal;color:var(--muted);font-size:12px;margin-inline-start:6px;align-self:center}.hb.typing{align-items:center}
+/* Sales hub */
+.hubh{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin:6px 0 10px;text-align:center}
+.hubt{display:flex;justify-content:space-between;align-items:center}.hubt small{color:var(--muted)}
+.hubt .seg button{min-width:52px;height:30px;font-size:12px}
+.hubv{font-size:30px;font-weight:800;margin:8px 0 2px;display:flex;align-items:center;justify-content:center;gap:6px;letter-spacing:-.5px}
+.hubv .gem{width:26px;height:26px}
+.hubs{color:var(--muted);font-size:12.5px;margin-bottom:6px}
+.hubh .chips{justify-content:center}
+.hubtabs{margin:6px 0 8px}.hubtabs button{flex:1;font-size:13px}
+.hubf{display:flex;gap:8px;align-items:center;margin:6px 0 2px}
+.hubf .sel{flex:1;min-width:0;height:34px;border-radius:12px;background:var(--card);border:1px solid var(--line);padding:0 10px;font-size:13px}
+.hubtools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.pod{display:flex;align-items:flex-end;justify-content:center;gap:8px;margin:12px 0 8px}
+.pd{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;position:relative}
+.pd.p1{padding-bottom:18px;border-color:rgba(245,179,1,.6)}
+.pd .pimg{width:52px;height:52px;border-radius:12px;object-fit:contain}.pd.p1 .pimg{width:68px;height:68px}
+.pd b{font-size:12.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pd span:not(.pn){font-weight:700;font-size:13px;display:flex;align-items:center;gap:3px}
+.pd small{color:var(--muted);font-size:11px}
+.pd .pn{font-size:11px;color:var(--muted);font-weight:700}
+.hubr .pr small .pill{font-size:11px;padding:1px 6px}
