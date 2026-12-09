@@ -10,6 +10,9 @@ const now = Math.floor(Date.now() / 1000), D1 = now - 86400, D2 = now - 2 * 8640
 const fl = rd(OUT + "/floors.json", { collections: {} }).collections || {};
 let files = []; try { files = fs.readdirSync(OUT + "/sales"); } catch {}
 const gifts = [], models = {}, cols = {}, items = [], byM = {};
+const hubCols = {}, tape = []; let sinceMin = Infinity;
+const D30 = now - 30 * 86400, D3 = now - 3 * 86400;
+const refFloor = (c, m) => c ? ((m && c.models && c.models[m] && c.models[m].p > 0) ? c.models[m].p : (c.floor > 0 ? c.floor : null)) : null;
 let n1 = 0, v1 = 0, n0 = 0, v0 = 0;
 const med = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
@@ -23,6 +26,20 @@ for (const f of files) {
     else if (ts >= D2) { n0++; v0 += p; }
     if (ts >= D7) { w7.push(p); if (r[4]) (perModel[r[4]] ||= []).push(p); }
     if (ts >= D1 && r[4]) { const k = name + "|" + r[4], m = models[k] ||= { n: name, m: r[4], c: 0, v: 0 }; m.c++; m.v += p; }
+  }
+  { // hub: إجمالي كل سوق لكل نافذة + شريط آخر العمليات
+    const hm = {};
+    for (const r of d.s) {
+      const ts = r[0], p = r[1], mk = r[2] || "?", o = hm[mk] ||= { d1: [0, 0], d7: [0, 0], d30: [0, 0], all: [0, 0] };
+      o.all[0]++; o.all[1] += p;
+      if (ts >= D1) { o.d1[0]++; o.d1[1] += p; }
+      if (ts >= D7) { o.d7[0]++; o.d7[1] += p; }
+      if (ts >= D30) { o.d30[0]++; o.d30[1] += p; }
+      if (ts < sinceMin) sinceMin = ts;
+      if (ts >= D3) tape.push([ts, name, r[4] || "", r[5] || "", r[6] || "", r[3], p, r[2] || "", r[7] || "", refFloor(c, r[4])]);
+    }
+    for (const o of Object.values(hm)) for (const k of Object.keys(o)) o[k][1] = r2(o[k][1]);
+    hubCols[name] = hm;
   }
   if (c1) gifts.push({ n: name, c: c1, v: r2(vv1) });
   const avg7 = w7.length ? w7.reduce((a, b) => a + b, 0) / w7.length : null;
@@ -43,6 +60,13 @@ fs.writeFileSync(OUT + "/top.json", JSON.stringify({
   models: Object.values(models).sort(by).slice(0, 20).map(m => ({ ...m, v: r2(m.v) })),
   stats: { d1: { n: n1, v: r2(v1) }, prev: { n: n0, v: r2(v0) }, byMarket: Object.fromEntries(Object.entries(byM).map(([k, v]) => [k, { n: v.n, v: r2(v.v) }])) }
 }));
+{
+  const w = { d1: { n: 0, v: 0 }, d7: { n: 0, v: 0 }, d30: { n: 0, v: 0 }, all: { n: 0, v: 0 } };
+  for (const hm of Object.values(hubCols)) for (const o of Object.values(hm)) for (const k of Object.keys(w)) { w[k].n += o[k][0]; w[k].v += o[k][1]; }
+  for (const k of Object.keys(w)) w[k].v = r2(w[k].v);
+  tape.sort((a, b) => b[0] - a[0]);
+  fs.writeFileSync(OUT + "/hub.json", JSON.stringify({ u: now, since: isFinite(sinceMin) ? sinceMin : null, w, prev24: { n: n0, v: r2(v0) }, cols: hubCols, tape: tape.slice(0, 400) }));
+}
 items.sort((a, b) => b.d - a.d);
 fs.writeFileSync(OUT + "/opps.json", JSON.stringify({ u: now, items: items.slice(0, 150), cols }));
 console.log(`summary: gifts=${gifts.length} models=${Object.keys(models).length} opps=${items.length} cols=${Object.keys(cols).length}`);
