@@ -1827,11 +1827,11 @@ function hubTopV(h) {
   if (!items.length) return out + '<div class="empty">' + t('no_data_yet') + '</div>';
   var pod = [1, 0, 2].filter(function (i) { return items[i]; }).map(function (i) {
     var x = items[i], g = giftByName(x.n);
-    return '<div class="pd p' + (i + 1) + '" data-act="gift" data-v="' + esc(g ? g.id : '') + '" data-m=""><span class="pn">' + (i + 1) + '</span>' + (g ? gImg(g, null, 'pimg') : '') + '<b>' + esc(x.n) + '</b><span>' + x.main + '</span><small>' + esc(x.sub) + '</small></div>';
+    return '<div class="pd p' + (i + 1) + '" data-act="gift" data-v="' + esc(g ? g.id : '') + '" data-m=""><span class="pn">' + (i + 1) + '</span>' + (g ? gImg(g, null, 'pimg') : '') + '<b>' + esc(x.n) + '</b><span>' + x.main + '</span><small>' + x.sub + '</small></div>';
   }).join('');
   return out + '<div class="pod">' + pod + '</div>' + items.slice(3).map(function (x, i) {
     var g = giftByName(x.n);
-    return giftRowHtml(g, null, '<div class="nm"><span class="rk">' + (i + 4) + '</span> ' + esc(x.n) + '<small class="sub">' + esc(x.sub) + '</small></div>', '<div class="pr">' + x.main + '</div>', 'gift');
+    return giftRowHtml(g, null, '<div class="nm"><span class="rk">' + (i + 4) + '</span> ' + esc(x.n) + '<small class="sub">' + x.sub + '</small></div>', '<div class="pr">' + x.main + '</div>', 'gift');
   }).join('');
 }
 function hubResearch(h) {
