@@ -2127,6 +2127,67 @@ function renderSalesTab(g, model) {
     });
   };
 }
+function renderAboutTab(g) {
+  return function (box, st, alive) {
+    Promise.all([loadHub(), Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; })]).then(function (r) {
+      if (!alive()) return;
+      var h = r[0], ms = r[1] || [], sr = r[2].rows || [], rows = [];
+      if (g.issued) rows.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)]);
+      if (g.issued && g.total) rows.push([t('ab_up'), nf(g.issued / g.total * 100, 1) + '%']);
+      if (g.floor != null && g.issued) rows.push([t('market_cap'), gvBig(g.floor * g.issued)]);
+      if (g.t0 && g.total && g.t0 > g.total) rows.push([t('burned'), nf(g.t0 - g.total, 0) + ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)']);
+      var c = h && h.cols && h.cols[g.name];
+      if (c) { var n = 0, v = 0; Object.keys(c).forEach(function (m) { var a = c[m].all || c[m].d30 || c[m].d7; if (a) { n += a[0]; v += a[1]; } }); if (n) rows.push([t('ab_rec'), nf(n, 0) + ' · ' + hubMoney(v)]); }
+      if (g.c7 != null) rows.push(['7d', pill(g.c7)]);
+      if (g.c30 != null) rows.push(['30d', pill(g.c30)]);
+      var html = '<div class="card">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + '</span><span>' + x[1] + '</span></div>'; }).join('') + '</div>';
+      if (g.markets) {
+        var ks = Object.keys(g.markets).sort(function (x, y) { return g.markets[x].p - g.markets[y].p; }), bp = ks.length ? g.markets[ks[0]].p : 0;
+        html += '<div class="vt" style="margin:12px 4px 6px">' + t('ab_buy') + '</div><div class="card">' + ks.map(function (k, i) {
+          var m = g.markets[k];
+          return '<div class="kv"><span>' + mkTag(k, Gifts.marketLabel[k]) + (i === 0 ? ' ★' : '') + (m.n != null ? ' <small style="opacity:.6">' + nf(m.n, 0) + '</small>' : '') + '</span><span>' + gv(m.p) + (i && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + '</span></div>';
+        }).join('') + '</div>';
+      }
+      if (h && h.since) html += '<div class="note">' + t('ab_note') + ' ' + esc(fmtDate(h.since)) + '</div>';
+      // تجميع من المبيعات المسجلة: موديلات / خلفيات / رموز / أزواج
+      var agg = { m: {}, b: {}, y: {}, p: {} };
+      function put(o, k, x, extra) { if (!k) return; var a = o[k] || (o[k] = { n: 0, v: 0, lo: 1e18, last: 0, lp: null, x: extra }); a.n++; a.v += x[1]; if (x[1] < a.lo) a.lo = x[1]; if (x[0] > a.last) { a.last = x[0]; a.lp = x[1]; } }
+      sr.forEach(function (x) { put(agg.m, x[4], x); put(agg.b, x[5], x); put(agg.y, x[6], x); if (x[4] && x[5]) put(agg.p, x[4] + ' · ' + x[5], x, x[5]); });
+      var mf = {}; ms.forEach(function (m) { mf[m.name] = m; if (!agg.m[m.name]) agg.m[m.name] = { n: 0, v: 0, lo: 1e18, last: 0, lp: null }; });
+      var tabs = [['m', 'models'], ['b', 'ab_bd'], ['y', 'ab_sy'], ['p', 'ab_pairs']];
+      var T = { k: 'm', s: 'price' };
+      html += '<div class="hubtabs" id="abt" style="margin-top:12px">' + tabs.map(function (x) { return '<button data-k="' + x[0] + '" class="' + (x[0] === 'm' ? 'on' : '') + '">' + t(x[1]) + '</button>'; }).join('') + '</div>' +
+        '<div style="display:flex;gap:6px;margin:8px 0"><input id="abq" placeholder="' + t('search') + '" style="flex:1"><select id="abs"><option value="price">' + t('ab_s_price') + '</option><option value="n">' + t('ab_s_n') + '</option><option value="cap">' + t('ab_s_cap') + '</option><option value="rar">' + t('ab_s_rar') + '</option></select></div><div id="abl"></div><div class="note">' + t('ab_hint') + '</div>';
+      box.innerHTML = html;
+      function paint() {
+        var s = ($('#abq').value || '').trim().toLowerCase(), o = agg[T.k], list = Object.keys(o).filter(function (k) { return !s || k.toLowerCase().indexOf(s) >= 0; }).map(function (k) {
+          var a = o[k], m = T.k === 'm' ? mf[k] : null, fl = m && m.floor != null ? m.floor : (a.n ? a.lo : null);
+          var rar = m ? (m.tier ? TIERN[m.tier] : m.rarity) : null, rn = typeof rar === 'number' ? rar : null;
+          var sup = m && m.actual != null ? m.actual : null;
+          return { k: k, a: a, fl: fl, m: m, rar: rar, rn: rn, cap: fl != null && sup != null && g.issued ? fl * sup / 1000 * g.issued : (fl != null ? fl * a.n : 0) };
+        });
+        var by = $('#abs').value;
+        list.sort(function (x, y) {
+          if (by === 'n') return y.a.n - x.a.n;
+          if (by === 'cap') return y.cap - x.cap;
+          if (by === 'rar') return (x.rn == null ? 1e9 : x.rn) - (y.rn == null ? 1e9 : y.rn);
+          return (y.fl == null ? -1 : y.fl) - (x.fl == null ? -1 : x.fl);
+        });
+        $('#abl').innerHTML = list.slice(0, 80).map(function (z) {
+          var sub = z.a.n ? z.a.n + ' ' + t('sales_count') + (z.rar != null ? ' · ' + (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '') : (z.rar != null ? (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '');
+          var lead = T.k === 'b' ? '<span class="gst sm" data-bd="' + esc(z.k.toLowerCase()) + '" style="width:36px;height:36px;border-radius:50%;flex:none"></span>' : (T.k === 'p' ? '<span class="gst sm" data-bd="' + esc(String(z.a.x || '').toLowerCase()) + '" style="width:36px;height:36px;border-radius:50%;flex:none"></span>' : '');
+          var right = '<span>' + (z.fl != null ? gv(z.fl) : '—') + '</span>';
+          var inner = lead + '<span class="nm"><b>' + esc(z.k) + '</b><br><small style="opacity:.6">' + sub + '</small></span>' + right;
+          return T.k === 'm' ? giftRowHtml(g, z.k, '<span class="nm"><b>' + esc(z.k) + '</b><br><small style="opacity:.6">' + sub + '</small></span>', right, 'model') : '<div class="row">' + inner + '</div>';
+        }).join('') || '<div class="empty">' + t('no_models') + '</div>';
+        applyBd(); bdColors().then(applyBd);
+      }
+      $('#abq').oninput = paint; $('#abs').onchange = paint;
+      $('#abt').onclick = function (ev) { var b = ev.target.closest('button'); if (!b) return; T.k = b.dataset.k; [].forEach.call($('#abt').children, function (c2) { c2.classList.toggle('on', c2 === b); }); paint(); };
+      paint();
+    });
+  };
+}
 function renderVolTab(g, model) {
   return function (box, st, alive) {
     Gifts.salesRows(g, st.market, model).then(function (r) {
@@ -2158,7 +2219,7 @@ function giftChartCfg(g, o) {
     fetch: function (tf, st) { return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf }); },
     emptyMsg: function (st) { return st.mode === 'floor' ? t('no_floor_hist') : st.mode === 'frag' ? t('no_history') : t('no_sales'); },
     note: function (st) { return st.mode === 'floor' ? (o.isModel ? t('model_floor_note') : t('floor_note')) : st.mode === 'frag' ? t('daily_note') : ''; },
-    extra: [{ id: 'sales', label: t('tab_sales'), render: renderSalesTab(g, o.model) }, { id: 'vol', label: t('tab_volume'), render: renderVolTab(g, o.model) }],
+    extra: (o.isModel ? [] : [{ id: 'about', label: t('tab_about'), render: renderAboutTab(g) }]).concat([{ id: 'sales', label: t('tab_sales'), render: renderSalesTab(g, o.model) }, { id: 'vol', label: t('tab_volume'), render: renderVolTab(g, o.model) }]),
     isFav: function () { return S.favG.indexOf(g.id) >= 0; }, toggleFav: function () { toggle(S.favG, g.id, 'favG'); },
     alertName: g.name, models: !o.isModel, gid: g.id, shareText: o.name + (o.floor != null ? ' — ' + '💎 ' + nf(o.floor, 2) : ''), overview: o.ov
   };
