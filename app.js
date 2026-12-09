@@ -3022,6 +3022,20 @@ var A = {
     apiPost('/api/hush', { action: 'clear' }).then(function () {});
     softToast(t('hush_cleared'));
   },
+  hlink: function (v) { if (/^https:\/\//i.test(v || '')) openExt(v); },
+  hconfirm: function (v) {
+    var h = hs(); if (h.busy) return; h.busy = true; h.t0 = Date.now(); hushStripChips(v); hushRefresh(true);
+    apiPost('/api/hush', { action: 'confirm', action_id: v }).then(function (r) {
+      h.busy = false;
+      var ok = r && r.ok, d = ok && r.done;
+      h.msgs.push({ role: 'hush', text: ok ? (typeof d === 'string' && d ? d : t('hush_done')) : t(r && r.error === 'action_unavailable' ? 'hush_expired' : 'hush_err'), err: !ok });
+      hushRefresh(true);
+    });
+  },
+  hcancel: function (v) {
+    var h = hs(); hushStripChips(v); h.msgs.push({ role: 'hush', text: t('hush_cancelled') }); hushRefresh(true);
+    apiPost('/api/hush', { action: 'cancel', action_id: v }).then(function () {}, function () {});
+  },
   hmem: function () {
     if (!window.confirm(t('hush_mem_q'))) return;
     apiPost('/api/hush', { action: 'memory_clear' }).then(function (r) { softToast(r && r.ok ? t('hush_mem_done') : t('error')); });
@@ -3436,7 +3450,26 @@ function hCard(c) {
     }).join('') + '</div>';
   }
   if (c.t === 'spark') return hSpark(c);
+  if (c.t === 'search' || c.t === 'sales') return hList(c);
   return '';
+}
+function hList(c) {
+  var f = c.filters || {}, flt = [f.model, f.backdrop, f.symbol, f.number ? '#' + f.number : ''].filter(Boolean).join(' · ');
+  var rows = (c.rows || []).slice(0, 8).map(function (r) {
+    var sub = [r.model, r.backdrop, r.symbol].filter(Boolean).join(' · '), lk = /^https:\/\//i.test(r.link || '') ? r.link : '';
+    return '<div class="hrow2' + (lk ? ' tap' : '') + '"' + (lk ? ' data-act="hlink" data-v="' + esc(lk) + '"' : '') + '><div class="hl"><b>' + mkIc(r.market) + esc(mkName(r.market)) + (r.number != null ? ' · #' + esc(r.number) : '') + '</b><small>' + esc(sub) + (r.ts ? (sub ? ' · ' : '') + esc(agoTxt(r.ts * 1000)) : '') + '</small></div><span class="hp">' + (r.price != null ? gv(r.price) : '—') + '</span></div>';
+  }).join('');
+  return '<div class="hc"><div class="hc1"><b>' + esc(c.collection || '') + '</b><small>' + (c.t === 'sales' ? t('hush_c_sales') : t('hush_c_found')) + ' ' + esc(c.count != null ? c.count : (c.rows || []).length) + '</small></div>' + (flt ? '<div class="hflt">' + esc(flt) + '</div>' : '') + (rows || '<div class="hflt">' + t('no_sales') + '</div>') + '</div>';
+}
+function hChips(m, last) {
+  var ch = m.chips || [], now = Date.now() / 1000, out = '';
+  var qs = ch.filter(function (q) { return typeof q === 'string'; }), cf = ch.filter(function (q) { return q && q.t === 'confirm' && (!q.expires_at || q.expires_at > now); });
+  cf.forEach(function (q) {
+    var cn = ch.filter(function (x) { return x && x.t === 'cancel' && x.action_id === q.action_id; })[0];
+    out += '<div class="hconf"><div class="hcs">' + esc(q.summary || '') + '</div><div class="hcb"><button class="chip ok" data-act="hconfirm" data-v="' + esc(q.action_id) + '">✔ ' + esc(q.label || t('hush_confirm')) + '</button><button class="chip" data-act="hcancel" data-v="' + esc(q.action_id) + '">✖ ' + esc(cn && cn.label || t('hush_cancel')) + '</button></div></div>';
+  });
+  if (last && qs.length) out += '<div class="hchips">' + qs.slice(0, 4).map(function (q) { return '<button class="chip" data-act="hask" data-v="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>';
+  return out;
 }
 function hVerdict(v) {
   if (!v || !v.v) return '';
@@ -3460,7 +3493,7 @@ function hMsgHtml(m, last) {
   if (m.role === 'user') return '<div class="hm u"><div class="hb">' + hMd(m.text) + '</div></div>';
   return '<div class="hm h"><span class="hav"><i></i></span><div class="hcol"><div class="hb' + (m.err ? ' herr' : '') + '">' + hMd(m.text) + '</div>' +
     (m.verdict ? hVerdict(m.verdict) : '') + (m.cards || []).map(hCard).join('') + hSrc(m.sources) + hAsOf(m.asOf) +
-    (last && m.chips && m.chips.length ? '<div class="hchips">' + m.chips.slice(0, 4).map(function (q) { return '<button class="chip" data-act="hask" data-v="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>' : '') + '</div></div>';
+    hChips(m, last) + '</div></div>';
 }
 function hWait() { var h = hs(), s = h.t0 ? (Date.now() - h.t0) / 1000 : 0; return t(s > 18 ? 'hush_w3' : s > 6 ? 'hush_w2' : 'hush_w1'); }
 function hushBody() {
@@ -3511,6 +3544,7 @@ function vHush(tok) {
     });
   });
 }
+function hushStripChips(id) { hs().msgs.forEach(function (m) { if (m.chips) m.chips = m.chips.filter(function (q) { return !(q && q.action_id === id); }); }); }
 function hushAsk(text) {
   var h = hs(); text = String(text || '').trim(); if (!text || h.busy) return;
   text = text.slice(0, 500);
