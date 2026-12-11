@@ -153,8 +153,10 @@ for (const name of names) {
   for (const mn of Object.keys(h.md)) if (h.md[mn].every(v => v == null)) delete h.md[mn];
   fs.writeFileSync(hf, JSON.stringify(h));
   // سعر قبل ~24 ساعة (لحساب التغيّر)
+  // نقاط التاريخ قبل CLEAN_FROM كانت فيها Tonnel (أرخص بـ ~40%) فبتطلع نسبة تغيّر وهمية؛ بنتجاهلها لحد ما يتجمع 23 ساعة نضيفة
+  const CLEAN_FROM = +process.env.FLOOR_CLEAN_FROM || 1796985600; // 2026-12-11 10:40 UTC = أول جري بدون Tonnel
   let p24 = null;
-  for (let i = h.t.length - 1; i >= 0; i--) { if (h.t[i] <= now - 23 * 3600 && h.l[i] > 0) { if (h.t[i] >= now - 36 * 3600) p24 = h.l[i]; break; } }
+  for (let i = h.t.length - 1; i >= 0; i--) { if (h.t[i] <= now - 23 * 3600 && h.l[i] > 0) { if (h.t[i] >= now - 36 * 3600 && h.t[i] >= CLEAN_FROM) p24 = h.l[i]; break; } }
   collections[name] = { floor, market, markets: mk, p24, models };
 }
 fs.writeFileSync(OUT + "/floors.json", JSON.stringify({ updated: now, source: "Gift Satellite", count: names.length, collections }));
