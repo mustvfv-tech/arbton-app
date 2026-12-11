@@ -11,7 +11,8 @@ const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, "");
 if (!TOKEN) { console.error("GS_TOKEN غير موجود"); process.exit(1); }
 
 // الفاصل بين الطلبات (ms) حسب حد كل سوق في التوثيق (tg: طلب كل 1.5 ث، الباقي 2/ث)
-const GAP = { portals: 600, tonnel: 600, mrkt: 600, getgems: 600, tg: 1700 };
+// Tonnel مستبعد: السيرفر بتاعه ميت، والكود القديم كان بيحتفظ بآخر سعر له للأبد فيطلع أرخص "فلور" وهمي (4.89 مثلاً)
+const GAP = { portals: 600, mrkt: 600, getgems: 600, tg: 1700 };
 const sleep = ms => new Promise(r => setTimeout(r, FAST ? 2 : ms));
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 
@@ -80,7 +81,7 @@ catch (e) { console.error("توقف:", e.message); process.exit(1); }
 // مجموعات مش موجودة في Gift Satellite (extra-collections.json): نجيب العروض من كتالوج Thermos (فلور المجموعة + فلور كل موديل لكل سوق)
 {
   let extra = []; try { extra = JSON.parse(fs.readFileSync("extra-collections.json", "utf8")); } catch {}
-  const TM = { TONNEL: "tonnel", MRKT: "mrkt", PORTALS: "portals", GETGEMS: "getgems" };
+  const TM = { MRKT: "mrkt", PORTALS: "portals", GETGEMS: "getgems" };
   const tpost = async body => { const r = await fetch("https://proxy.thermos.gifts/api/v1/gifts", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error("thermos HTTP " + r.status); return r.json(); };
   for (const name of extra) {
     if (!names.includes(name)) continue;
@@ -126,6 +127,8 @@ for (const name of names) {
   // تاريخ الفلور (أعمدة): t = الوقت، l = الأقل، وبعدها كل سوق، و md = تاريخ فلور كل موديل
   const hf = OUT + "/h/" + norm(name) + ".json";
   const h = readJSON(hf, { t: [], l: [] });
+  delete h.tonnel; // شيل عمود Tonnel القديم (بيانات متجمدة)، وإلا أطوال الأعمدة هتتلخبط
+  if (h.md) for (const mn of Object.keys(h.md)) if (h.md[mn].length !== h.t.length) delete h.md[mn];
   MK.forEach(m => { if (!h[m]) h[m] = new Array(h.t.length).fill(null); });
   h.md = h.md || {};
   h.t.push(now); h.l.push(floor);
