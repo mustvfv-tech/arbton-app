@@ -63,6 +63,8 @@ var t = function (k) { return (I18N[S.lang] && I18N[S.lang][k]) || I18N.en[k] ||
 var I = function (p) { return '<svg viewBox="0 0 24 24">' + p + '</svg>'; };
 var ICON = {
   sticker: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9l-6 6H6a2 2 0 0 1-2-2z"/><path d="M14 20v-4a2 2 0 0 1 2-2h4"/><circle cx="9" cy="9" r="1"/><circle cx="14" cy="9" r="1"/><path d="M8.5 13c1 1 3 1 4 0"/></svg>',
+  btc: I('<circle cx="12" cy="12" r="9"/><path d="M10 7.5h3.2a2 2 0 0 1 0 4H10m0 0h3.6a2 2 0 0 1 0 4H10M10 7.5v8M11.6 6v1.5M13.6 6v1.5M11.6 15.5V17M13.6 15.5V17"/>'),
+  dia: I('<path d="M6.5 3h11L22 9l-10 12L2 9z"/><path d="M2 9h20M9.5 3L8 9l4 12M14.5 3L16 9l-4 12"/>'),
   bell: '<svg viewBox="0 0 24 24"><path d="M6 17h12l-1.5-2V10a4.5 4.5 0 0 0-9 0v5L6 17zM10 20h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   gifts: I('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8C10 3.5 6 4.5 7 7.5 7.5 9 10 8 12 8zm0 0c2-4.5 6-3.5 5-.5-.5 1.5-3 .5-5 .5z"/>'),
   profile: I('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'),
@@ -193,10 +195,79 @@ function setTab(v) { S.hist = []; S.view = null; S.tab = v; render(); }
 function renderNav() {
   var initial = (U.first_name || 'U').charAt(0).toUpperCase();
   var av = U.photo_url ? '<img class="navav" src="' + esc(U.photo_url) + '">' : '<span class="navav">' + esc(initial) + '</span>';
-  var items = [['crypto', '<span class="bt">₿</span>', t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['hush', ICON.hush, 'HUSH AI'], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['settings', ICON.settings, t('settings')]];
+  var items = [['crypto', ICON.btc, t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['hush', ICON.hush, 'HUSH AI'], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['settings', ICON.settings, t('settings')]];
   $('#nav').innerHTML = '<div class="npill">' + items.map(function (x) {
     return '<button class="' + (S.tab === x[0] ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + '<span>' + x[2] + '</span></button>';
-  }).join('') + '</div><button class="npro ' + (S.tab === 'profile' ? 'on' : '') + '" data-act="tab" data-v="profile" aria-label="' + esc(t('profile')) + '">' + av + '</button>';
+  }).join('') + '</div>' + (TOUR_ON && S.tab !== 'tour' ? '<button class="ndia" data-act="tab" data-v="tour" aria-label="' + esc(t('tour_title')) + '">' + ICON.dia + '</button>' : '') + '<button class="npro ' + (S.tab === 'profile' ? 'on' : '') + '" data-act="tab" data-v="profile" aria-label="' + esc(t('profile')) + '">' + av + '</button>';
+}
+
+
+/* ---------- Tournament (واجهة بس ببيانات تجريبية لحد ما API السيرفر يجهز؛ مخفية عن المستخدمين) ---------- */
+var TOUR_ON = (function () {
+  try {
+    var h = location.href, sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+    if (/[?&#]tour=1/.test(h) || sp === 'tour') store.set('tour', 1);
+    if (/[?&#]tour=0/.test(h)) store.set('tour', 0);
+    return !!store.get('tour', 0);
+  } catch (e) { return false; }
+})();
+var TOUR_DEMO = {
+  end: Date.now() + (6 * 86400 + 18 * 3600 + 24 * 60) * 1000, players: 22, done: 3, need: 5, place: 5, bal: 2035.51, cash: 502.51, usd: 1979.21,
+  pos: [
+    { k: 'fut', n: 'Bitcoin', side: 'long', lev: 25, val: 1533.00, pct: 2.96, ic: '₿', bg: '#f7931a' },
+    { k: 'fut', n: 'Ethereum', side: 'short', lev: 10, val: 212.40, pct: -4.10, ic: 'Ξ', bg: '#627eea' },
+    { k: 'spot', n: 'Candy Cane', val: 21.00, pct: 0.40, gift: 1 }
+  ],
+  board: [['trader_a', 2980.20], ['trader_b', 2693.48], ['trader_c', 2379.05], ['trader_d', 2050.00], ['me', 2035.51], ['trader_f', 2025.35], ['trader_g', 2010.00, 2], ['trader_h', 2010.00, 1]]
+};
+function tourPct(b) { return (b - 2000) / 20; }
+function tourSign(p) { return (p >= 0 ? '+' : '') + nf(p, 2) + '%'; }
+function tourName(r) { return r[0] === 'me' ? (U.username ? '@' + U.username : (U.first_name || 'You')) : '@' + r[0]; }
+function tourAv(r, big) { var nm = tourName(r).replace('@', ''); return '<span class="tr-av' + (big ? ' big' : '') + '">' + esc(nm.charAt(0).toUpperCase()) + '</span>'; }
+function tourCd() {
+  var ms = Math.max(0, TOUR_DEMO.end - Date.now()), d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+  return '<div class="tr-cd">' + [[d, 'tour_d'], [h, 'tour_h'], [m, 'tour_m']].map(function (x) { return '<span class="tr-chip tr-num">' + x[0] + '<small>' + t(x[1]) + '</small></span>'; }).join('') + '</div>';
+}
+function tourRow(p) {
+  var ic = p.gift ? '<img class="tr-ico" src="' + esc(Gifts.img(p.n)) + '" alt="" onerror="this.outerHTML=\'<span class=&quot;tr-ico&quot;>🎁</span>\'">' : '<span class="tr-ico" style="background:' + p.bg + '">' + p.ic + '</span>';
+  var tag = p.k === 'fut' ? '<span class="tr-tag ' + (p.side === 'long' ? 'l' : 's') + '">' + p.side.toUpperCase() + ' ×' + p.lev + '</span>' : '';
+  return '<div class="tr-row">' + ic + '<div class="tr-nm"><b>' + esc(p.n) + '</b>' + tag + '</div><div class="tr-pr"><b class="tr-num">' + GEM + nf(p.val, 2) + '</b><span class="tr-num ' + (p.pct < 0 ? 'down-t' : 'up-t') + '">' + tourSign(p.pct) + '</span></div></div>';
+}
+function tourAssets() {
+  var T = TOUR_DEMO, me = U.username ? '@' + U.username : (U.first_name || 'You'), av = U.photo_url ? '<img class="tr-av" src="' + esc(U.photo_url) + '" alt="">' : '<span class="tr-av">' + esc((U.first_name || 'U').charAt(0).toUpperCase()) + '</span>';
+  var fut = T.pos.filter(function (p) { return p.k === 'fut'; }), spot = T.pos.filter(function (p) { return p.k === 'spot'; });
+  return '<div class="tr-hero"><div class="tr-who"><span class="tr-whol">' + av + esc(me) + '</span><button class="tr-gold sm" data-act="tourinv">👥 ' + t('tour_inv') + '</button></div>'
+    + '<div class="tr-bal tr-num">' + GEM + nf(T.bal, 2) + '</div>'
+    + '<div class="tr-sub"><span class="tr-num">≈ $' + nf(T.usd, 2) + '</span> <b class="tr-num ' + (T.bal >= 2000 ? 'up-t' : 'down-t') + '">' + tourSign(tourPct(T.bal)) + '</b></div>'
+    + '<div class="tr-two"><div class="tr-mini"><small>' + t('tour_place') + '</small><b class="tr-num">#' + T.place + ' / ' + T.players + '</b></div><div class="tr-mini"><small>' + t('tour_cash') + '</small><b class="tr-num">' + GEM + nf(T.cash, 2) + '</b></div></div>'
+    + '<div class="tr-qual"><span>' + t('tour_q') + ' <b class="tr-num">' + T.done + '/' + T.need + '</b></span><div class="tr-bar"><i style="width:' + Math.min(100, T.done / T.need * 100) + '%"></i></div></div></div>'
+    + (fut.length ? '<h3 class="tr-sec">' + t('tour_fut') + '</h3>' + fut.map(tourRow).join('') : '')
+    + (spot.length ? '<h3 class="tr-sec">' + t('tour_spot') + '</h3>' + spot.map(tourRow).join('') : '')
+    + (!fut.length && !spot.length ? '<div class="empty">' + t('tour_empty') + '</div>' : '');
+}
+function tourRating() {
+  var T = TOUR_DEMO, B = T.board;
+  function pod(i, c) { var r = B[i]; return '<div class="tr-pc ' + c + '"><div class="tr-pu">' + tourAv(r, i === 0) + '<b>' + esc(tourName(r)) + '</b><span class="tr-num">' + GEM + nf(r[1], 2) + '</span><span class="tr-num up-t">' + tourSign(tourPct(r[1])) + '</span></div><div class="tr-pb"><i>' + (i + 1) + '</i></div></div>'; }
+  var h = '<div class="tr-players">● ' + T.players + ' ' + t('tour_players') + '</div><div class="tr-pod">' + pod(1, 'p2') + pod(0, 'p1') + pod(2, 'p3') + '</div>';
+  for (var i = 3; i < B.length; i++) {
+    var r = B[i], q = r[2] ? '<span class="tr-badge tr-num">' + r[2] + '/' + T.need + '</span>' : '';
+    h += '<div class="tr-lb' + (i < 10 ? ' pz' : '') + '"><span class="tr-n">' + (i + 1) + '</span>' + tourAv(r) + '<b class="tr-lbn">' + esc(tourName(r)) + '</b>' + q + '<div class="tr-pr"><b class="tr-num">' + GEM + nf(r[1], 2) + '</b><span class="tr-num up-t">' + tourSign(tourPct(r[1])) + '</span></div></div>';
+  }
+  var mi = 4, me = B[mi];
+  return h + '<div class="tr-me"><div class="tr-mp"><b class="tr-num">' + (mi + 1) + '</b><small>' + t('tour_place') + '</small></div>' + tourAv(me) + '<div class="tr-mn"><b>' + esc(tourName(me)) + '</b><small class="tr-num">' + GEM + nf(me[1], 2) + ' · ' + T.done + '/' + T.need + '</small></div><b class="tr-num up-t">' + tourSign(tourPct(me[1])) + '</b></div>';
+}
+function paintTour() {
+  S.tour = S.tour || { tab: 'assets' };
+  var tb = S.tour.tab;
+  $('#view').innerHTML = '<div class="tr-top"><h2>' + t('tour_title') + '</h2><button class="tr-gold" data-act="tourprz">🏆 ' + t('tour_prizes') + '</button></div>'
+    + '<div class="tr-end"><span>' + t('tour_ends') + '</span>' + tourCd() + '</div>'
+    + '<div class="tr-seg"><button class="' + (tb === 'assets' ? 'on' : '') + '" data-act="tourtab" data-v="assets">' + t('tour_assets') + '</button><button class="' + (tb === 'rating' ? 'on' : '') + '" data-act="tourtab" data-v="rating">' + t('tour_rating') + '</button></div>'
+    + (tb === 'assets' ? tourAssets() : tourRating()) + '<div class="tr-demo">' + t('tour_demo') + '</div>';
+}
+function vTour(tok) { paintTour(); }
+function tourPrizes() {
+  var c = function (cls, ico, lab) { return '<div class="tr-pz ' + cls + '"><span>' + ico + '</span><b>' + lab + '</b></div>'; };
+  modal('<h3 style="text-align:center">' + t('tour_prizes') + '</h3><div class="tr-pzs">' + c('g1', '🥇', t('tour_pl') + ' 1') + c('g2', '🥈', t('tour_pl') + ' 2') + c('g3', '🥉', t('tour_pl') + ' 3') + c('', '🎁', t('tour_pl') + ' 4') + c('', '🎁', t('tour_pl') + ' 5') + c('', '💎', '6 – 10') + '</div><p class="tr-note">' + t('tour_prz_note') + '</p><div class="btns"><button class="btn ghost" data-act="mclose">OK</button></div>');
 }
 
 function killChart() {
@@ -224,7 +295,7 @@ function render() {
     if (v.type === 'models') return vModels(tok);
     if (v.type === 'portfolio') return vPortfolio(tok);
   }
-  ({ crypto: vCrypto, gifts: vGifts, hush: vHush, portfolio: vPfTab, stickers: vStickers, profile: vProfile, settings: vSettings })[S.tab](tok);
+  ({ crypto: vCrypto, gifts: vGifts, hush: vHush, portfolio: vPfTab, stickers: vStickers, profile: vProfile, settings: vSettings, tour: vTour })[S.tab](tok);
 }
 
 /* ---------- modal helpers ---------- */
@@ -2719,6 +2790,9 @@ function openTg(url) { try { if (tg && tg.openTelegramLink) return tg.openTelegr
 var A = {
   noop: function () {},
   tab: function (v) { setTab(v); },
+  tourtab: function (v) { S.tour = S.tour || {}; S.tour.tab = v; paintTour(); },
+  tourprz: function () { tourPrizes(); },
+  tourinv: function () { toast(t('tour_soon')); },
   back: function () { back(); },
   retry: function () { S.cache.ct = 0; render(); },
   retrychart: function () { drawCP(); },
@@ -3622,7 +3696,9 @@ function hushAsk(text) {
       var e = r && r.error, k = e === 'limit' ? 'hush_limit' : e === 'busy' ? 'hush_busy' : e === 'too_long' ? 'hush_long' : e === 'rate' ? 'hush_rate' : 'hush_err';
       if (e === 'limit' && h.st) h.st.left = 0;
       if (e === 'disabled') { h.st = { enabled: false }; return paintHush(); }
-      h.msgs.push({ role: 'hush', text: t(k), err: true });
+      var lt = t(k);
+      if (e === 'limit' && r && typeof r.message === 'string' && r.message) lt = r.message + (Array.isArray(r.steps) && r.steps.length ? '\n' + r.steps.map(function (s) { return '• ' + s; }).join('\n') : '');
+      h.msgs.push({ role: 'hush', text: lt, err: true });
     }
     hushRefresh(true);
   });
