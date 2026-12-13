@@ -198,77 +198,191 @@ function renderNav() {
   var items = [['crypto', ICON.btc, t('crypto')], ['gifts', ICON.gifts, t('gifts')], ['hush', ICON.hush, 'HUSH AI'], ['portfolio', ICON.brief, t('pf_tab')], ['stickers', ICON.sticker, t('stickers')], ['settings', ICON.settings, t('settings')]];
   $('#nav').innerHTML = '<div class="npill">' + items.map(function (x) {
     return '<button class="' + (S.tab === x[0] ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + '<span>' + x[2] + '</span></button>';
-  }).join('') + '</div>' + (TOUR_ON && S.tab !== 'tour' ? '<button class="ndia" data-act="tab" data-v="tour" aria-label="' + esc(t('tour_title')) + '">' + ICON.dia + '</button>' : '') + '<button class="npro ' + (S.tab === 'profile' ? 'on' : '') + '" data-act="tab" data-v="profile" aria-label="' + esc(t('profile')) + '">' + av + '</button>';
+  }).join('') + '</div>' + (ptShow() && S.tab !== 'tour' ? '<button class="ndia" data-act="tab" data-v="tour" aria-label="' + esc(t('tour_title')) + '">' + ICON.dia + '</button>' : '') + '<button class="npro ' + (S.tab === 'profile' ? 'on' : '') + '" data-act="tab" data-v="profile" aria-label="' + esc(t('profile')) + '">' + av + '</button>';
 }
 
 
-/* ---------- Tournament (واجهة بس ببيانات تجريبية لحد ما API السيرفر يجهز؛ مخفية عن المستخدمين) ---------- */
-var TOUR_ON = (function () {
+/* ---------- Tournament / Paper trading: واجهة فوق API السيرفر. كل الأرقام المالية من السيرفر؛ الواجهة تعرض بس ---------- */
+var PT = { cfg: null, cfgAt: 0, me: null, lb: null, tab: 'assets', skew: 0, tick: 0, sig: '', j: { terms: false, age: false, mode: 'player', consent: false, err: '', busy: false } };
+var PT_DEV = (function () {
   try {
-    var h = location.href, sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
-    if (/[?&#]tour=1/.test(h) || sp === 'tour') store.set('tour', 1);
-    if (/[?&#]tour=0/.test(h)) store.set('tour', 0);
-    return !!store.get('tour', 0);
-  } catch (e) { return false; }
+    var h = location.href, m = /[?&#]tourapi=([^&#]*)/.exec(h), u = /[?&#]touruser=([^&#]*)/.exec(h);
+    if (m) store.set('tourapi', decodeURIComponent(m[1]));
+    if (u) store.set('touruser', decodeURIComponent(u[1]));
+    return store.get('tourapi', '') || '';
+  } catch (e) { return ''; }
 })();
-var TOUR_DEMO = {
-  end: Date.now() + (6 * 86400 + 18 * 3600 + 24 * 60) * 1000, players: 22, done: 3, need: 5, place: 5, bal: 2035.51, cash: 502.51, usd: 1979.21,
-  pos: [
-    { k: 'fut', n: 'Bitcoin', side: 'long', lev: 25, val: 1533.00, pct: 2.96, ic: '₿', bg: '#f7931a' },
-    { k: 'fut', n: 'Ethereum', side: 'short', lev: 10, val: 212.40, pct: -4.10, ic: 'Ξ', bg: '#627eea' },
-    { k: 'spot', n: 'Candy Cane', val: 21.00, pct: 0.40, gift: 1 }
-  ],
-  board: [['trader_a', 2980.20], ['trader_b', 2693.48], ['trader_c', 2379.05], ['trader_d', 2050.00], ['me', 2035.51], ['trader_f', 2025.35], ['trader_g', 2010.00, 2], ['trader_h', 2010.00, 1]]
-};
-function tourPct(b) { return (b - 2000) / 20; }
-function tourSign(p) { return (p >= 0 ? '+' : '') + nf(p, 2) + '%'; }
-function tourName(r) { return r[0] === 'me' ? (U.username ? '@' + U.username : (U.first_name || 'You')) : '@' + r[0]; }
-function tourAv(r, big) { var nm = tourName(r).replace('@', ''); return '<span class="tr-av' + (big ? ' big' : '') + '">' + esc(nm.charAt(0).toUpperCase()) + '</span>'; }
-function tourCd() {
-  var ms = Math.max(0, TOUR_DEMO.end - Date.now()), d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+function ptReq(method, path, body) {
+  var base = PT_DEV || (apiOn() ? CONFIG.API_URL.replace(/\/$/, '') : '');
+  if (!base) return Promise.resolve({ ok: false, error: 'no_api', st: 0 });
+  var h = {}, o = { method: method, headers: h };
+  if (PT_DEV) h['x-mock-user'] = store.get('touruser', 'me') || 'me'; else h['x-telegram-init-data'] = Telegram.WebApp.initData;
+  if (body) { h['content-type'] = 'application/json'; if (!PT_DEV) body.initData = Telegram.WebApp.initData; o.body = JSON.stringify(body); }
+  return fetch(base + '/api/paper' + path, o).then(function (r) {
+    return r.json().then(function (j) { j.st = r.status; return j; }, function () { return { ok: false, error: 'unavailable', st: r.status }; });
+  }).catch(function () { return { ok: false, error: 'unavailable', st: 0 }; });
+}
+function ptErr(j) { var k = 'tour_e_' + ((j && j.error) || 'unavailable'); return (I18N.en[k] ? t(k) : t('tour_e_generic')); }
+function ptConfig(cb, force) {
+  if (!force && PT.cfg && Date.now() - PT.cfgAt < 60000) return cb && cb();
+  ptReq('GET', '/config').then(function (j) {
+    if (j && j.ok) {
+      var was = ptShow(); PT.cfg = j; PT.cfgAt = Date.now(); PT.skew = (j.server_time || 0) * 1000 - Date.now();
+      if (was !== ptShow()) { try { renderNav(); } catch (e) {} }
+    } else if (!PT.cfg) PT.cfgErr = true;
+    cb && cb();
+  });
+}
+function ptShow() { var c = PT.cfg; return !!(c && c.ui_visible !== false && c.button_visible !== false); }
+function ptNow() { return Date.now() + PT.skew; }
+function ptCd(ts) {
+  var ms = Math.max(0, ts * 1000 - ptNow()), d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
   return '<div class="tr-cd">' + [[d, 'tour_d'], [h, 'tour_h'], [m, 'tour_m']].map(function (x) { return '<span class="tr-chip tr-num">' + x[0] + '<small>' + t(x[1]) + '</small></span>'; }).join('') + '</div>';
 }
-function tourRow(p) {
-  var ic = p.gift ? '<img class="tr-ico" src="' + esc(Gifts.img(p.n)) + '" alt="" onerror="this.outerHTML=\'<span class=&quot;tr-ico&quot;>🎁</span>\'">' : '<span class="tr-ico" style="background:' + p.bg + '">' + p.ic + '</span>';
-  var tag = p.k === 'fut' ? '<span class="tr-tag ' + (p.side === 'long' ? 'l' : 's') + '">' + p.side.toUpperCase() + ' ×' + p.lev + '</span>' : '';
-  return '<div class="tr-row">' + ic + '<div class="tr-nm"><b>' + esc(p.n) + '</b>' + tag + '</div><div class="tr-pr"><b class="tr-num">' + GEM + nf(p.val, 2) + '</b><span class="tr-num ' + (p.pct < 0 ? 'down-t' : 'up-t') + '">' + tourSign(p.pct) + '</span></div></div>';
+function ptPct(p) { p = +p || 0; return (p >= 0 ? '+' : '') + nf(p, 2) + '%'; }
+function ptAv(name, big) { var c = String(name || '?').replace(/^@/, '').charAt(0).toUpperCase(); return '<span class="tr-av' + (big ? ' big' : '') + '">' + esc(c) + '</span>'; }
+function ptIco(p) {
+  if (p.asset_class === 'gift') return '<img class="tr-ico" src="' + esc(Gifts.img(p.asset_name)) + '" alt="" onerror="this.outerHTML=\'<span class=&quot;tr-ico&quot;>🎁</span>\'">';
+  return '<span class="tr-ico" style="background:#2b3445">' + esc(String(p.asset_name || '?').charAt(0)) + '</span>';
 }
-function tourAssets() {
-  var T = TOUR_DEMO, me = U.username ? '@' + U.username : (U.first_name || 'You'), av = U.photo_url ? '<img class="tr-av" src="' + esc(U.photo_url) + '" alt="">' : '<span class="tr-av">' + esc((U.first_name || 'U').charAt(0).toUpperCase()) + '</span>';
-  var fut = T.pos.filter(function (p) { return p.k === 'fut'; }), spot = T.pos.filter(function (p) { return p.k === 'spot'; });
-  return '<div class="tr-hero"><div class="tr-who"><span class="tr-whol">' + av + esc(me) + '</span><button class="tr-gold sm" data-act="tourinv">👥 ' + t('tour_inv') + '</button></div>'
-    + '<div class="tr-bal tr-num">' + GEM + nf(T.bal, 2) + '</div>'
-    + '<div class="tr-sub"><span class="tr-num">≈ $' + nf(T.usd, 2) + '</span> <b class="tr-num ' + (T.bal >= 2000 ? 'up-t' : 'down-t') + '">' + tourSign(tourPct(T.bal)) + '</b></div>'
-    + '<div class="tr-two"><div class="tr-mini"><small>' + t('tour_place') + '</small><b class="tr-num">#' + T.place + ' / ' + T.players + '</b></div><div class="tr-mini"><small>' + t('tour_cash') + '</small><b class="tr-num">' + GEM + nf(T.cash, 2) + '</b></div></div>'
-    + '<div class="tr-qual"><span>' + t('tour_q') + ' <b class="tr-num">' + T.done + '/' + T.need + '</b></span><div class="tr-bar"><i style="width:' + Math.min(100, T.done / T.need * 100) + '%"></i></div></div></div>'
-    + (fut.length ? '<h3 class="tr-sec">' + t('tour_fut') + '</h3>' + fut.map(tourRow).join('') : '')
-    + (spot.length ? '<h3 class="tr-sec">' + t('tour_spot') + '</h3>' + spot.map(tourRow).join('') : '')
-    + (!fut.length && !spot.length ? '<div class="empty">' + t('tour_empty') + '</div>' : '');
+function ptRow(p) {
+  var fut = p.type === 'futures', val = fut ? +p.margin + (+p.pnl || 0) : +p.value;
+  var tag = fut ? '<span class="tr-tag ' + (p.side === 'long' ? 'l' : 's') + '">' + (p.side === 'long' ? 'LONG' : 'SHORT') + ' ×' + p.leverage + '</span>' : '';
+  var st = p.price_state && p.price_state !== 'valid' ? '<span class="tr-tag s">' + t(p.price_state === 'halted' ? 'tour_halted' : 'tour_degraded') + '</span>' : '';
+  var liq = fut ? '<small class="tr-num tr-liq">' + t('tour_liq') + ' ' + nf(p.liq_price, 2) + '</small>' : '';
+  return '<div class="tr-row">' + ptIco(p) + '<div class="tr-nm"><b>' + esc(p.asset_name) + '</b>' + tag + st + liq + '</div><div class="tr-pr"><b class="tr-num">' + GEM + nf(val, 2) + '</b><span class="tr-num ' + (+p.pnl_pct < 0 ? 'down-t' : 'up-t') + '">' + ptPct(p.pnl_pct) + '</span></div></div>';
 }
-function tourRating() {
-  var T = TOUR_DEMO, B = T.board;
-  function pod(i, c) { var r = B[i]; return '<div class="tr-pc ' + c + '"><div class="tr-pu">' + tourAv(r, i === 0) + '<b>' + esc(tourName(r)) + '</b><span class="tr-num">' + GEM + nf(r[1], 2) + '</span><span class="tr-num up-t">' + tourSign(tourPct(r[1])) + '</span></div><div class="tr-pb"><i>' + (i + 1) + '</i></div></div>'; }
-  var h = '<div class="tr-players">● ' + T.players + ' ' + t('tour_players') + '</div><div class="tr-pod">' + pod(1, 'p2') + pod(0, 'p1') + pod(2, 'p3') + '</div>';
-  for (var i = 3; i < B.length; i++) {
-    var r = B[i], q = r[2] ? '<span class="tr-badge tr-num">' + r[2] + '/' + T.need + '</span>' : '';
-    h += '<div class="tr-lb' + (i < 10 ? ' pz' : '') + '"><span class="tr-n">' + (i + 1) + '</span>' + tourAv(r) + '<b class="tr-lbn">' + esc(tourName(r)) + '</b>' + q + '<div class="tr-pr"><b class="tr-num">' + GEM + nf(r[1], 2) + '</b><span class="tr-num up-t">' + tourSign(tourPct(r[1])) + '</span></div></div>';
+function ptNeed() { var c = PT.cfg; return c && c.season === 'official' && c.required_completed_trades ? c.required_completed_trades : 0; }
+function ptStatusBar() {
+  var c = PT.cfg, r = c.round || {}, s = r.status, h = '';
+  if (c.season === 'practice') h += '<div class="tr-warn">🧪 <b>' + t('tour_practice') + '</b> — ' + t('tour_practice_note') + '</div>';
+  if (c.season === 'official' && s && s !== 'live' && s !== 'upcoming') h += '<div class="tr-warn">' + t('tour_st_' + s) + '</div>';
+  if (s === 'upcoming' && r.starts_at) h += '<div class="tr-end"><span>' + t('tour_starts') + '</span>' + ptCd(r.starts_at) + '</div>';
+  else if (s === 'live' && r.ends_at) h += '<div class="tr-end"><span>' + t('tour_ends') + '</span>' + ptCd(r.ends_at) + '</div>';
+  if (c.trading_enabled === false && (s === 'live')) h += '<div class="tr-warn">⏸ ' + t('tour_trading_off') + '</div>';
+  if (c.season === 'official' && r.registration_open && r.registration_closes_at && s === 'live') h += '<div class="tr-end"><span>' + t('tour_reg_closes') + '</span>' + ptCd(r.registration_closes_at) + '</div>';
+  return h;
+}
+function ptAssets() {
+  var m = PT.me, c = PT.cfg, need = ptNeed();
+  if (!m || !m.joined) {
+    var closed = c.season === 'official' && c.round && c.round.registration_open === false;
+    return '<div class="tr-hero"><div class="tr-bal tr-num">' + GEM + nf(c.starting_balance, 2) + '</div><div class="tr-sub">' + t('tour_start_note') + '</div>'
+      + (closed ? '<div class="tr-warn">' + t('tour_reg_closed') + '</div>' : '<button class="btn" data-act="tourjoin">' + t('tour_join') + '</button>') + '</div>'
+      + '<button class="btn ghost" data-act="tourhow">' + t('tour_how') + '</button>';
   }
-  var mi = 4, me = B[mi];
-  return h + '<div class="tr-me"><div class="tr-mp"><b class="tr-num">' + (mi + 1) + '</b><small>' + t('tour_place') + '</small></div>' + tourAv(me) + '<div class="tr-mn"><b>' + esc(tourName(me)) + '</b><small class="tr-num">' + GEM + nf(me[1], 2) + ' · ' + T.done + '/' + T.need + '</small></div><b class="tr-num up-t">' + tourSign(tourPct(me[1])) + '</b></div>';
+  var fut = (m.positions || []).filter(function (p) { return p.type === 'futures'; }), spot = (m.positions || []).filter(function (p) { return p.type === 'spot'; });
+  var warn = '';
+  if (m.account_status && m.account_status !== 'active') warn += '<div class="tr-warn">' + t('tour_acc_' + m.account_status) + '</div>';
+  if (c.channel_required && m.channel_status === 'not_subscribed') warn += '<div class="tr-warn">' + t('tour_chan_no') + '<div class="btns"><button class="btn" data-act="tourchan">' + t('tour_chan_go') + '</button><button class="btn ghost" data-act="tourrecheck">' + t('tour_chan_chk') + '</button></div></div>';
+  else if (c.channel_required && m.channel_status === 'pending_verify') warn += '<div class="tr-note">' + t('tour_chan_pend') + '</div>';
+  var pendN = (m.pending_orders || []).length;
+  return warn + '<div class="tr-hero"><div class="tr-who"><span class="tr-whol">' + ptAv(m.display_name) + esc(m.display_name || '') + '</span></div>'
+    + '<div class="tr-bal tr-num">' + GEM + nf(m.equity, 2) + '</div>'
+    + '<div class="tr-sub"><span class="tr-num">' + t('tour_base') + ' ' + nf(m.base_gram, 0) + '</span> <b class="tr-num ' + (+m.pnl_pct >= 0 ? 'up-t' : 'down-t') + '">' + ptPct(m.pnl_pct) + '</b></div>'
+    + '<div class="tr-two"><div class="tr-mini"><small>' + t('tour_place') + '</small><b class="tr-num">' + (m.rank != null ? '#' + m.rank + ' / ' + m.participants : '—') + '</b></div><div class="tr-mini"><small>' + t('tour_cash') + '</small><b class="tr-num">' + GEM + nf(m.cash, 2) + '</b></div></div>'
+    + (need && m.required_trades ? '<div class="tr-qual"><span>' + t('tour_q') + ' <b class="tr-num">' + m.completed_trades + '/' + m.required_trades + '</b></span><div class="tr-bar"><i style="width:' + Math.min(100, m.completed_trades / m.required_trades * 100) + '%"></i></div></div>' : '') + '</div>'
+    + (pendN ? '<div class="tr-note">' + t('tour_pending') + ' ' + pendN + '</div>' : '')
+    + (fut.length ? '<h3 class="tr-sec">' + t('tour_fut') + '</h3>' + fut.map(ptRow).join('') : '')
+    + (spot.length ? '<h3 class="tr-sec">' + t('tour_spot') + '</h3>' + spot.map(ptRow).join('') : '')
+    + (!fut.length && !spot.length ? '<div class="empty">' + t('tour_empty') + '</div>' : '')
+    + '<button class="btn ghost" data-act="tourhow">' + t('tour_how') + '</button>';
 }
-function paintTour() {
-  S.tour = S.tour || { tab: 'assets' };
-  var tb = S.tour.tab;
-  $('#view').innerHTML = '<div class="tr-top"><h2>' + t('tour_title') + '</h2><button class="tr-gold" data-act="tourprz">🏆 ' + t('tour_prizes') + '</button></div>'
-    + '<div class="tr-end"><span>' + t('tour_ends') + '</span>' + tourCd() + '</div>'
-    + '<div class="tr-seg"><button class="' + (tb === 'assets' ? 'on' : '') + '" data-act="tourtab" data-v="assets">' + t('tour_assets') + '</button><button class="' + (tb === 'rating' ? 'on' : '') + '" data-act="tourtab" data-v="rating">' + t('tour_rating') + '</button></div>'
-    + (tb === 'assets' ? tourAssets() : tourRating()) + '<div class="tr-demo">' + t('tour_demo') + '</div>';
+function ptRating() {
+  var c = PT.cfg, L = PT.lb;
+  if (c.ranking_enabled === false) return '<div class="empty">' + t('tour_noranking') + '</div>';
+  if (!L) return '<div class="loading">' + t('loading') + '</div>';
+  if (!L.ok) return '<div class="empty">' + esc(ptErr(L)) + '</div>';
+  var B = L.entries || [], need = ptNeed();
+  function pod(i, cls) { var r = B[i]; if (!r) return '<div class="tr-pc ' + cls + '"></div>'; return '<div class="tr-pc ' + cls + '"><div class="tr-pu">' + ptAv(r.display_name, i === 0) + '<b>' + esc(r.display_name) + '</b><span class="tr-num">' + GEM + nf(r.equity, 2) + '</span><span class="tr-num ' + (+r.pnl_pct < 0 ? 'down-t' : 'up-t') + '">' + ptPct(r.pnl_pct) + '</span></div><div class="tr-pb"><i>' + r.rank + '</i></div></div>'; }
+  var h = '<div class="tr-players">● ' + L.participants + ' ' + t('tour_players') + '</div>';
+  if (!B.length) return h + '<div class="empty">' + t('tour_empty_lb') + '</div>';
+  h += '<div class="tr-pod">' + pod(1, 'p2') + pod(0, 'p1') + pod(2, 'p3') + '</div>';
+  for (var i = 3; i < B.length; i++) {
+    var r = B[i], q = need && r.eligible === false ? '<span class="tr-badge tr-num">' + esc(r.eligibility_progress || '') + '</span>' : '';
+    h += '<div class="tr-lb' + (r.rank <= 10 ? ' pz' : '') + (r.is_me ? ' me' : '') + '"><span class="tr-n">' + r.rank + '</span>' + ptAv(r.display_name) + '<b class="tr-lbn">' + esc(r.display_name) + '</b>' + q + '<div class="tr-pr"><b class="tr-num">' + GEM + nf(r.equity, 2) + '</b><span class="tr-num ' + (+r.pnl_pct < 0 ? 'down-t' : 'up-t') + '">' + ptPct(r.pnl_pct) + '</span></div></div>';
+  }
+  var m = PT.me;
+  if (m && m.joined) h += '<div class="tr-me"><div class="tr-mp"><b class="tr-num">' + (m.rank != null ? m.rank : '—') + '</b><small>' + t('tour_place') + '</small></div>' + ptAv(m.display_name) + '<div class="tr-mn"><b>' + esc(m.display_name || '') + '</b><small class="tr-num">' + GEM + nf(m.equity, 2) + (m.required_trades ? ' · ' + m.completed_trades + '/' + m.required_trades : '') + '</small></div><b class="tr-num ' + (+m.pnl_pct < 0 ? 'down-t' : 'up-t') + '">' + ptPct(m.pnl_pct) + '</b></div>';
+  return h;
 }
-function vTour(tok) { paintTour(); }
+function ptPaint() {
+  if (S.tab !== 'tour' || S.view) return;
+  var c = PT.cfg, v = $('#view'); if (!v) return;
+  var top = '<div class="tr-top"><h2>' + t('tour_title') + '</h2>' + (c && c.prizes_enabled && c.season === 'official' ? '<button class="tr-gold" data-act="tourprz">🏆 ' + t('tour_prizes') + '</button>' : '') + '</div>';
+  var html;
+  if (!c) html = top + (PT.cfgErr ? '<div class="empty">' + t('tour_e_unavailable') + '<div class="btns"><button class="btn" data-act="tourretry">' + t('retry') + '</button></div></div>' : '<div class="loading">' + t('loading') + '</div>');
+  else if (c.enabled === false) html = top + '<div class="empty">' + t('tour_off') + '</div>';
+  else if (!c.season) html = top + '<div class="empty">' + t('tour_soon') + '</div>';
+  else {
+    var tb = PT.tab;
+    html = top + ptStatusBar()
+      + '<div class="tr-seg"><button class="' + (tb === 'assets' ? 'on' : '') + '" data-act="tourtab" data-v="assets">' + t('tour_assets') + '</button><button class="' + (tb === 'rating' ? 'on' : '') + '" data-act="tourtab" data-v="rating">' + t('tour_rating') + '</button></div>'
+      + (PT.me === null ? '<div class="loading">' + t('loading') + '</div>' : (tb === 'assets' ? ptAssets() : ptRating()));
+  }
+  if (html !== PT.sig) { PT.sig = html; v.innerHTML = html; }
+}
+function ptLoadMe(done) {
+  ptReq('GET', '/me').then(function (j) { if (j && j.ok) PT.me = j; else if (PT.me === null) PT.me = { joined: false }; done && done(j); ptPaint(); });
+}
+function ptLoadLb(done) {
+  ptReq('GET', '/leaderboard?limit=50').then(function (j) { PT.lb = j; done && done(j); ptPaint(); });
+}
+function ptRefresh() {
+  if (S.tab !== 'tour' || S.view || document.hidden) return;
+  ptConfig(function () {
+    if (!PT.cfg || PT.cfg.enabled === false || !PT.cfg.season) return ptPaint();
+    ptLoadMe(); if (PT.tab === 'rating') ptLoadLb();
+  });
+}
+function vTour(tok) {
+  PT.sig = ''; PT.me = PT.me || null; ptPaint();
+  ptConfig(function () { if (tok !== S.tok) return; ptPaint(); ptRefresh(); if (PT.cfg && PT.cfg.season && PT.tab === 'rating') ptLoadLb(); });
+}
+setInterval(function () { PT.tick++; if (S.tab === 'tour') { if (PT.tick % 3 === 0 || PT.tab === 'assets') ptRefresh(); } }, 10000);
+function ptJoinModal() {
+  var c = PT.cfg, J = PT.j, off = c.season === 'official';
+  var opts = [['player', t('tour_dm_player')]];
+  if (U.username) opts.push(['username', '@' + U.username]);
+  if (U.first_name) opts.push(['first_name', U.first_name]);
+  var needC = J.mode !== 'player';
+  modal('<h3>' + t('tour_join') + '</h3>'
+    + '<div class="tr-form"><label class="tr-ck"><input type="checkbox" data-pj="terms"' + (J.terms ? ' checked' : '') + '> <span>' + t('tour_terms') + (c.terms_url ? ' <a href="#" data-act="tourterms">' + t('tour_terms_read') + '</a>' : '') + '</span></label>'
+    + '<label class="tr-ck"><input type="checkbox" data-pj="age"' + (J.age ? ' checked' : '') + '> <span>' + t('tour_age') + '</span></label>'
+    + (off ? '<div class="tr-note">' + t('tour_countries') + (c.excluded_countries_text_ar ? '<br>' + esc(c.excluded_countries_text_ar) : '') + '</div>' : '')
+    + '<div class="tr-sec">' + t('tour_dm') + '</div>'
+    + opts.map(function (o) { return '<label class="tr-ck"><input type="radio" name="pjm" data-pj="mode" value="' + esc(o[0]) + '"' + (J.mode === o[0] ? ' checked' : '') + '> <span>' + esc(o[1]) + '</span></label>'; }).join('')
+    + (needC ? '<label class="tr-ck"><input type="checkbox" data-pj="consent"' + (J.consent ? ' checked' : '') + '> <span>' + esc(c.display_consent_text_ar || t('tour_consent')) + '</span></label>' : '')
+    + (J.err ? '<div class="tr-warn">' + esc(J.err) + '</div>' : '') + '</div>'
+    + '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('cancel') + '</button><button class="btn" data-act="tourgo"' + (J.busy ? ' disabled' : '') + '>' + t('tour_join') + '</button></div>');
+}
+document.addEventListener('change', function (e) {
+  var k = e.target && e.target.getAttribute && e.target.getAttribute('data-pj'); if (!k) return;
+  if (k === 'mode') { PT.j.mode = e.target.value; if (PT.j.mode === 'player') PT.j.consent = false; ptJoinModal(); } else PT.j[k] = e.target.checked;
+  if (k === 'consent') { /* لا إعادة رسم */ }
+});
+function ptJoin() {
+  var c = PT.cfg, J = PT.j;
+  if (!J.terms || !J.age) { J.err = t('tour_need_both'); return ptJoinModal(); }
+  if (J.mode !== 'player' && !J.consent) { J.err = t('tour_need_consent'); return ptJoinModal(); }
+  J.err = ''; J.busy = true; ptJoinModal();
+  ptReq('POST', '/join', { terms_accepted: true, terms_version: c.terms_version, age_confirmed: true, display_mode: J.mode, display_consent_accepted: J.mode !== 'player' && J.consent, display_consent_version: c.display_consent_version }).then(function (j) {
+    J.busy = false;
+    if (j && j.ok) { closeModal(); PT.me = null; PT.tab = 'assets'; ptRefresh(); return; }
+    if (j && j.error === 'display_consent_stale') { ptConfig(function () { J.err = ptErr(j); ptJoinModal(); }, true); return; }
+    J.err = ptErr(j) + (j && j.retry_after ? ' (' + j.retry_after + 's)' : ''); ptJoinModal();
+    if (j && j.error === 'channel_not_subscribed') J.chan = true;
+  });
+}
+function ptHow() {
+  var c = PT.cfg, ml = c.max_leverage_by_class || {}, off = c.season === 'official';
+  modal('<h3>' + t('tour_how') + '</h3><div class="tr-how"><p>' + t('tour_how1').replace('{n}', nf(c.starting_balance, 0)) + '</p><p>' + t('tour_how2').replace('{c}', ml.crypto || '').replace('{g}', ml.gift || '') + '</p><p>' + t('tour_how3') + '</p>' + (off ? '<p>' + t('tour_how4').replace('{k}', c.required_completed_trades || 5) + '</p>' : '') + '</div><div class="btns"><button class="btn ghost" data-act="mclose">OK</button></div>');
+}
 function tourPrizes() {
-  var c = function (cls, ico, lab) { return '<div class="tr-pz ' + cls + '"><span>' + ico + '</span><b>' + lab + '</b></div>'; };
-  modal('<h3 style="text-align:center">' + t('tour_prizes') + '</h3><div class="tr-pzs">' + c('g1', '🥇', t('tour_pl') + ' 1') + c('g2', '🥈', t('tour_pl') + ' 2') + c('g3', '🥉', t('tour_pl') + ' 3') + c('', '🎁', t('tour_pl') + ' 4') + c('', '🎁', t('tour_pl') + ' 5') + c('', '💎', '6 – 10') + '</div><p class="tr-note">' + t('tour_prz_note') + '</p><div class="btns"><button class="btn ghost" data-act="mclose">OK</button></div>');
+  var P = (PT.cfg && PT.cfg.prizes) || [];
+  modal('<h3 style="text-align:center">' + t('tour_prizes') + '</h3><div class="tr-pzs">' + (P.length ? P.map(function (p) { var m = ['🥇', '🥈', '🥉'][p.rank - 1] || '🎁'; return '<div class="tr-pz ' + (p.rank <= 3 ? 'g' + p.rank : '') + '"><span>' + m + '</span><b>' + esc(p.label_ar || (t('tour_pl') + ' ' + p.rank)) + '</b></div>'; }).join('') : '<div class="empty">' + t('tour_prz_tbd') + '</div>') + '</div><p class="tr-note">' + t('tour_prz_note') + '</p><div class="btns"><button class="btn ghost" data-act="mclose">OK</button></div>');
 }
+(function () { if (PT_DEV || (CONFIG.API_URL && window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)) setTimeout(function () { ptConfig(); }, 600); })();
 
 function killChart() {
   if (S.ro) { S.ro.disconnect(); S.ro = null; }
@@ -2790,9 +2904,15 @@ function openTg(url) { try { if (tg && tg.openTelegramLink) return tg.openTelegr
 var A = {
   noop: function () {},
   tab: function (v) { setTab(v); },
-  tourtab: function (v) { S.tour = S.tour || {}; S.tour.tab = v; paintTour(); },
+  tourtab: function (v) { PT.tab = v; PT.sig = ''; ptPaint(); if (v === 'rating') ptLoadLb(); },
   tourprz: function () { tourPrizes(); },
-  tourinv: function () { toast(t('tour_soon')); },
+  tourhow: function () { ptHow(); },
+  tourjoin: function () { PT.j.err = ''; PT.j.busy = false; ptJoinModal(); },
+  tourgo: function () { ptJoin(); },
+  tourchan: function () { if (PT.cfg && PT.cfg.channel_url) openTg(PT.cfg.channel_url); },
+  tourrecheck: function () { ptReq('POST', '/join', { terms_accepted: true, terms_version: PT.cfg.terms_version, age_confirmed: true, display_mode: (PT.me && PT.me.display_mode) || 'player', display_consent_accepted: !!(PT.me && PT.me.display_consent_accepted), display_consent_version: PT.cfg.display_consent_version }).then(function (j) { if (j && j.ok) ptRefresh(); else toast(ptErr(j)); }); },
+  tourterms: function () { if (PT.cfg && PT.cfg.terms_url) openExt(PT.cfg.terms_url); },
+  tourretry: function () { PT.cfgErr = false; PT.sig = ''; ptPaint(); ptConfig(function () { ptPaint(); ptRefresh(); }, true); },
   back: function () { back(); },
   retry: function () { S.cache.ct = 0; render(); },
   retrychart: function () { drawCP(); },
