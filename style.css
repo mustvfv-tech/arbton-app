@@ -509,3 +509,18 @@ body[data-tab=hush]{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .tr-liq{display:block;opacity:.65;font-size:11px}
 .tr-lb.me{outline:1px solid var(--accent,#3b82f6);border-radius:12px}
 .tr-how p{margin:8px 0;line-height:1.6;font-size:14px}
+.tr-buy{flex:0 0 auto;margin-inline-start:8px;padding:6px 12px;border-radius:999px;border:0;background:linear-gradient(135deg,#f5c542,#e39a1b);color:#1a1200;font-weight:700;font-size:12px}
+.tr-inp{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid var(--line,rgba(255,255,255,.15));background:rgba(255,255,255,.05);color:inherit;font-size:18px;direction:ltr}
+.tr-lbl{display:block;margin:12px 2px 6px;font-size:12px;color:var(--muted)}
+.tr-quick{display:flex;gap:8px;margin-top:8px}
+.tr-quick button{flex:1;padding:6px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.15));background:transparent;color:inherit;font-size:12px}
+.tr-rng{width:100%}
+.tr-q{margin-top:12px}
+.tr-q .kv{display:flex;justify-content:space-between;padding:5px 2px;font-size:13px}
+.tr-liqbox{display:flex;justify-content:space-between;align-items:center;margin:10px 0 4px;padding:10px 12px;border-radius:12px;background:rgba(255,80,80,.12);border:1px solid rgba(255,80,80,.4)}
+.tr-liqbox b{font-size:18px;color:#ff6b6b}
+.tr-seg.sm{margin:10px 0 0}
+.tr-seg.sm button{padding:8px}
+.tr-addm{display:flex;gap:8px}
+.btn.danger{background:#d64545;color:#fff}
+.tr-row[data-act]{cursor:pointer}

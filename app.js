@@ -229,6 +229,7 @@ function ptConfig(cb, force) {
     if (j && j.ok) {
       var was = ptShow(); PT.cfg = j; PT.cfgAt = Date.now(); PT.skew = (j.server_time || 0) * 1000 - Date.now();
       if (was !== ptShow()) { try { renderNav(); } catch (e) {} }
+      if (ptCanBuy() && !PT.assets) ptLoadAssets();
     } else if (!PT.cfg) PT.cfgErr = true;
     cb && cb();
   });
@@ -250,7 +251,7 @@ function ptRow(p) {
   var tag = fut ? '<span class="tr-tag ' + (p.side === 'long' ? 'l' : 's') + '">' + (p.side === 'long' ? 'LONG' : 'SHORT') + ' ×' + p.leverage + '</span>' : '';
   var st = p.price_state && p.price_state !== 'valid' ? '<span class="tr-tag s">' + t(p.price_state === 'halted' ? 'tour_halted' : 'tour_degraded') + '</span>' : '';
   var liq = fut ? '<small class="tr-num tr-liq">' + t('tour_liq') + ' ' + nf(p.liq_price, 2) + '</small>' : '';
-  return '<div class="tr-row">' + ptIco(p) + '<div class="tr-nm"><b>' + esc(p.asset_name) + '</b>' + tag + st + liq + '</div><div class="tr-pr"><b class="tr-num">' + GEM + nf(val, 2) + '</b><span class="tr-num ' + (+p.pnl_pct < 0 ? 'down-t' : 'up-t') + '">' + ptPct(p.pnl_pct) + '</span></div></div>';
+  return '<div class="tr-row" data-act="ptpos" data-v="' + p.position_id + '">' + ptIco(p) + '<div class="tr-nm"><b>' + esc(p.asset_name) + '</b>' + tag + st + liq + '</div><div class="tr-pr"><b class="tr-num">' + GEM + nf(val, 2) + '</b><span class="tr-num ' + (+p.pnl_pct < 0 ? 'down-t' : 'up-t') + '">' + ptPct(p.pnl_pct) + '</span></div></div>';
 }
 function ptNeed() { var c = PT.cfg; return c && c.season === 'official' && c.required_completed_trades ? c.required_completed_trades : 0; }
 function ptStatusBar() {
@@ -382,6 +383,155 @@ function tourPrizes() {
   var P = (PT.cfg && PT.cfg.prizes) || [];
   modal('<h3 style="text-align:center">' + t('tour_prizes') + '</h3><div class="tr-pzs">' + (P.length ? P.map(function (p) { var m = ['🥇', '🥈', '🥉'][p.rank - 1] || '🎁'; return '<div class="tr-pz ' + (p.rank <= 3 ? 'g' + p.rank : '') + '"><span>' + m + '</span><b>' + esc(p.label_ar || (t('tour_pl') + ' ' + p.rank)) + '</b></div>'; }).join('') : '<div class="empty">' + t('tour_prz_tbd') + '</div>') + '</div><p class="tr-note">' + t('tour_prz_note') + '</p><div class="btns"><button class="btn ghost" data-act="mclose">OK</button></div>');
 }
+/* ---------- Paper trading: أزرار Buy + شاشة التداول + المراكز (الأرقام كلها من quote السيرفر) ---------- */
+function ptNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function ptLoadAssets(cb) {
+  if (PT.assets && Date.now() - PT.assetsAt < 15000) return cb && cb();
+  ptReq('GET', '/prices').then(function (j) {
+    if (j && j.ok && j.prices) {
+      var had = !!PT.assets, by = {}, bn = {};
+      j.prices.forEach(function (a) { by[a.asset_id] = a; bn[ptNorm(a.asset_name)] = a; });
+      PT.assets = { byId: by, byNorm: bn }; PT.assetsAt = Date.now();
+      if (!had && !S.view && (S.tab === 'crypto' || S.tab === 'gifts') && !$('.sheet')) { try { render(); } catch (e) {} }
+    }
+    cb && cb();
+  });
+}
+function ptCanBuy() { var c = PT.cfg; return !!(c && c.enabled !== false && c.season && c.ui_visible !== false); }
+function ptFind(id, name) { var A = PT.assets; if (!A) return null; return A.byId[id] || A.byNorm[ptNorm(name)] || null; }
+function ptBuyBtn(id, name) {
+  if (!ptCanBuy()) return '';
+  var a = ptFind(id, name); if (!a) return '';
+  return '<button class="tr-buy" data-act="ptbuy" data-v="' + esc(a.asset_id) + '">' + t('tour_buy') + '</button>';
+}
+function ptUuid() {
+  try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+}
+function ptAmt(v) { v = parseFloat(String(v).replace(',', '.')); return isFinite(v) && v > 0 ? v.toFixed(6) : ''; }
+function ptHold(aid) { var ps = (PT.me && PT.me.positions) || []; return ps.filter(function (p) { return p.asset_id === aid; }); }
+function ptOpenTrade(aid, mode) {
+  var go = function () {
+    var a = PT.assets && PT.assets.byId[aid]; if (!a) return;
+    if (!PT.me || !PT.me.joined) { S.view = null; S.tab = 'tour'; render(); return; }
+    var spotPos = ptHold(aid).filter(function (p) { return p.type === 'spot'; })[0];
+    PT.tr = { a: a, mode: mode || 'spot', sell: false, amt: '', lev: 5, q: null, coid: ptUuid(), busy: false, msg: '', spotPos: spotPos };
+    ptTradeModal(); ptQuoteSoon(0);
+  };
+  ptConfig(function () { ptLoadAssets(function () { if (PT.me) go(); else ptLoadMe(go); }); });
+}
+function ptMaxLev(a) { var m = (PT.cfg.max_leverage_by_class || {})[a.asset_class]; return m || a.max_leverage || 1; }
+function ptTradeModal() {
+  var T = PT.tr, a = T.a, c = PT.cfg, fut = T.mode !== 'spot', ml = ptMaxLev(a), canF = c.futures_enabled !== false && (c.open_by_class || {})[a.asset_class] !== false;
+  var tabs = [['spot', t('tour_spot_tab')]]; if (canF) tabs.push(['long', 'Long'], ['short', 'Short']);
+  var h = '<h3>' + ptIco(a) + ' ' + esc(a.asset_name) + ' <small class="tr-num" style="opacity:.7">' + GEM + nf(a.mark_price_gram, a.mark_price_gram < 10 ? 4 : 2) + '</small></h3>'
+    + '<div class="tr-seg sm">' + tabs.map(function (x) { return '<button class="' + (T.mode === x[0] ? 'on' : '') + '" data-act="pttmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  if (T.mode === 'spot' && T.spotPos) h += '<div class="tr-seg sm"><button class="' + (!T.sell ? 'on' : '') + '" data-act="pttside" data-v="buy">' + t('tour_buy') + '</button><button class="' + (T.sell ? 'on' : '') + '" data-act="pttside" data-v="sell">' + t('tour_sell') + '</button></div>';
+  if (!(T.mode === 'spot' && T.sell)) {
+    h += '<label class="tr-lbl">' + t(fut ? 'tour_margin' : 'tour_amount') + ' <small class="tr-num">(' + t('tour_cash') + ' ' + nf(PT.me.cash, 2) + ')</small></label>'
+      + '<input class="tr-inp tr-num" id="pt_amt" inputmode="decimal" placeholder="0" value="' + esc(T.amt) + '" data-pt="amt">'
+      + '<div class="tr-quick">' + [25, 50, 100].map(function (p) { return '<button data-act="ptquick" data-v="' + p + '">' + p + '%</button>'; }).join('') + '</div>';
+  } else h += '<div class="tr-note">' + t('tour_sell_all') + '</div>';
+  if (fut) h += '<label class="tr-lbl">' + t('tour_lev') + ' <b class="tr-num" id="pt_levv">×' + T.lev + '</b> <small>(max ×' + ml + ')</small></label><input type="range" class="tr-rng" min="1" max="' + ml + '" step="1" value="' + Math.min(T.lev, ml) + '" data-pt="lev">';
+  h += '<div id="pt_q" class="tr-q"></div><div id="pt_msg"></div>'
+    + '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('cancel') + '</button><button class="btn" id="pt_go" data-act="ptgo" disabled>' + t('tour_confirm') + '</button></div>';
+  modal(h); ptQuoteView();
+}
+function ptQuoteReq() {
+  var T = PT.tr, a = T.a, o = { asset_id: a.asset_id, asset_class: a.asset_class };
+  if (T.mode === 'spot') {
+    if (T.sell) { o.kind = 'spot_sell'; o.sell_all = true; return o; }
+    var m = ptAmt(T.amt); if (!m) return null; o.kind = 'spot_buy'; o.amount_gram = m; return o;
+  }
+  var g = ptAmt(T.amt); if (!g) return null;
+  o.kind = 'futures_open'; o.side = T.mode; o.leverage = Math.min(T.lev, ptMaxLev(a)); o.margin_gram = g; return o;
+}
+var ptQT = 0, ptQSeq = 0;
+function ptQuoteSoon(ms) {
+  clearTimeout(ptQT); var T = PT.tr; if (!T) return;
+  T.q = null; ptQuoteView();
+  var req = ptQuoteReq(); if (!req) return;
+  var seq = ++ptQSeq;
+  ptQT = setTimeout(function () {
+    ptReq('POST', '/quote', req).then(function (j) { if (seq !== ptQSeq || PT.tr !== T) return; T.q = j; ptQuoteView(); });
+  }, ms == null ? 500 : ms);
+}
+function ptRow2(k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="tr-num ' + (cls || '') + '">' + v + '</b></div>'; }
+function ptQuoteView() {
+  var T = PT.tr, box = $('#pt_q'), go = $('#pt_go'); if (!T || !box) return;
+  var q = T.q, h = '', ok = false;
+  if (!q) h = ptQuoteReq() ? '<div class="loading">' + t('loading') + '</div>' : '';
+  else if (!q.ok) h = '<div class="tr-warn">' + esc(ptErr(q)) + '</div>';
+  else {
+    var rej = q.would_reject;
+    h = ptRow2(t('tour_px'), GEM + nf(q.est_exec_price, +q.est_exec_price < 10 ? 4 : 2)) + ptRow2(t('tour_qty'), esc(q.qty));
+    if (q.notional) h += ptRow2(t('tour_notional'), GEM + nf(q.notional, 2));
+    h += ptRow2(t('tour_fee'), GEM + nf(q.fee, 4)) + ptRow2(t('tour_spread'), GEM + nf(q.spread_cost, 4));
+    if (q.liq_price) h += '<div class="tr-liqbox"><span>' + t('tour_liq_px') + '</span><b class="tr-num">' + nf(q.liq_price, +q.liq_price < 10 ? 4 : 2) + '</b></div><div class="tr-note">' + t('tour_liq_hint') + '</div>';
+    if (rej) h += '<div class="tr-warn">⛔ ' + esc(ptErr({ error: rej })) + '</div>';
+    (q.warnings || []).forEach(function (w) { var k = 'tour_w_' + w; if (I18N.en[k]) h += '<div class="tr-note">⚠️ ' + t(k) + '</div>'; });
+    h += '<div class="tr-note">' + t('tour_est_note') + '</div>';
+    ok = !rej;
+  }
+  box.innerHTML = h; if (go) go.disabled = !ok || T.busy;
+}
+document.addEventListener('input', function (e) {
+  var k = e.target && e.target.getAttribute && e.target.getAttribute('data-pt'); if (!k || !PT.tr) return;
+  if (k === 'amt') PT.tr.amt = e.target.value; else if (k === 'lev') { PT.tr.lev = +e.target.value; var l = $('#pt_levv'); if (l) l.textContent = '×' + PT.tr.lev; }
+  ptQuoteSoon();
+});
+function ptTradeDone(j, okMsg) {
+  var T = PT.tr; if (T) T.busy = false;
+  if (j && (j.ok || j.st === 202)) {
+    T && (T.coid = ptUuid());
+    closeModal(); PT.me = PT.me; ptLoadMe();
+    toast(j.status === 'pending_next_snapshot' ? t('tour_pending_ok') : okMsg);
+    return;
+  }
+  var box = $('#pt_msg'), txt = ptErr(j) + (j && j.retry_after ? ' (' + j.retry_after + 's)' : '');
+  if (j && j.error !== 'unavailable' && j.error !== 'rate_limited' && T) T.coid = ptUuid();
+  if (box) box.innerHTML = '<div class="tr-warn">' + esc(txt) + '</div>'; else toast(txt);
+  var go = $('#pt_go'); if (go) go.disabled = false;
+}
+function ptConfirm() {
+  var T = PT.tr; if (!T || T.busy || !T.q || !T.q.ok || T.q.would_reject) return;
+  T.busy = true; var go = $('#pt_go'); if (go) go.disabled = true;
+  var a = T.a, base = { client_order_id: T.coid, asset_id: a.asset_id, asset_class: a.asset_class };
+  if (T.mode === 'spot') {
+    var b = Object.assign({}, base, T.sell ? { side: 'sell', sell_all: true } : { side: 'buy', amount_gram: ptAmt(T.amt) });
+    return ptReq('POST', '/trade', b).then(function (j) { ptTradeDone(j, t('tour_done')); });
+  }
+  var f = Object.assign({}, base, { side: T.mode, leverage: Math.min(T.lev, ptMaxLev(a)), margin_gram: ptAmt(T.amt) });
+  ptReq('POST', '/futures/open', f).then(function (j) { ptTradeDone(j, t('tour_done')); });
+}
+function ptPosModal(pid) {
+  var p = ((PT.me && PT.me.positions) || []).filter(function (x) { return x.position_id === pid; })[0]; if (!p) return;
+  if (p.type === 'spot') return ptOpenTrade(p.asset_id, 'spot');
+  PT.pos = { p: p, coid: ptUuid(), busy: false, q: null };
+  var lq = p.liq_price ? '<div class="tr-liqbox"><span>' + t('tour_liq_px') + '</span><b class="tr-num">' + nf(p.liq_price, +p.liq_price < 10 ? 4 : 2) + '</b></div>' : '';
+  modal('<h3>' + ptIco(p) + ' ' + esc(p.asset_name) + ' <span class="tr-tag ' + (p.side === 'long' ? 'l' : 's') + '">' + (p.side === 'long' ? 'LONG' : 'SHORT') + ' ×' + p.leverage + '</span></h3>'
+    + ptRow2(t('tour_entry'), nf(p.entry_price, +p.entry_price < 10 ? 4 : 2)) + ptRow2(t('tour_mark'), nf(p.mark_price, +p.mark_price < 10 ? 4 : 2))
+    + ptRow2(t('tour_margin'), GEM + nf(p.margin, 2)) + ptRow2('PnL', nf(p.pnl, 2) + ' (' + ptPct(p.pnl_pct) + ')', +p.pnl < 0 ? 'down-t' : 'up-t') + lq
+    + '<label class="tr-lbl">' + t('tour_addm') + '</label><div class="tr-addm"><input class="tr-inp tr-num" id="pt_addm" inputmode="decimal" placeholder="0"><button class="btn" data-act="ptaddm">' + t('tour_add') + '</button></div>'
+    + '<div id="pt_q" class="tr-q"><div class="loading">' + t('loading') + '</div></div><div id="pt_msg"></div>'
+    + '<div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button><button class="btn danger" id="pt_go" data-act="ptclose" disabled>' + t('tour_close_all') + '</button></div>');
+  ptReq('POST', '/quote', { kind: 'futures_close', position_id: pid }).then(function (j) {
+    if (!PT.pos || PT.pos.p !== p) return; PT.pos.q = j; var b = $('#pt_q'), go = $('#pt_go');
+    if (!b) return;
+    if (!j.ok) { b.innerHTML = '<div class="tr-warn">' + esc(ptErr(j)) + '</div>'; return; }
+    b.innerHTML = ptRow2(t('tour_px'), nf(j.est_exec_price, +j.est_exec_price < 10 ? 4 : 2)) + ptRow2(t('tour_est_pnl'), nf(j.est_realized_pnl, 2), +j.est_realized_pnl < 0 ? 'down-t' : 'up-t') + ptRow2(t('tour_fee'), nf(j.fee, 4)) + (j.would_reject ? '<div class="tr-warn">⛔ ' + esc(ptErr({ error: j.would_reject })) + '</div>' : '') + '<div class="tr-note">' + t('tour_est_note') + '</div>';
+    if (go) go.disabled = !!j.would_reject;
+  });
+}
+function ptPosDone(j, okMsg) {
+  if (PT.pos) { PT.pos.busy = false; }
+  if (j && (j.ok || j.st === 202)) { if (PT.pos) PT.pos.coid = ptUuid(); closeModal(); ptLoadMe(); toast(j.status === 'pending_next_snapshot' ? t('tour_pending_ok') : okMsg); return; }
+  if (j && j.error !== 'unavailable' && j.error !== 'rate_limited' && PT.pos) PT.pos.coid = ptUuid();
+  var box = $('#pt_msg'), txt = ptErr(j) + (j && j.retry_after ? ' (' + j.retry_after + 's)' : '');
+  if (box) box.innerHTML = '<div class="tr-warn">' + esc(txt) + '</div>'; else toast(txt);
+  var go = $('#pt_go'); if (go && PT.pos && PT.pos.q && PT.pos.q.ok && !PT.pos.q.would_reject) go.disabled = false;
+}
+
 (function () { if (PT_DEV || (CONFIG.API_URL && window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)) setTimeout(function () { ptConfig(); }, 600); })();
 
 function killChart() {
@@ -775,7 +925,7 @@ function paintCryptoList() {
     }).join('') + '</div>';
   } else {
     html = L.map(function (x) {
-      return '<div class="row" data-act="coin" data-v="' + esc(x.id) + '"><img class="lg" src="' + esc(x.image) + '" loading="lazy"><div class="nm">' + esc(x.name) + '</div><div class="pr">$' + fmtPrice(x.current_price) + '</div>' + pill(x.price_change_percentage_24h) + '</div>';
+      return '<div class="row" data-act="coin" data-v="' + esc(x.id) + '"><img class="lg" src="' + esc(x.image) + '" loading="lazy"><div class="nm">' + esc(x.name) + '</div><div class="pr">$' + fmtPrice(x.current_price) + '</div>' + pill(x.price_change_percentage_24h) + ptBuyBtn(x.id, x.name) + '</div>';
     }).join('');
   }
   box.innerHTML = html + (c.tab === 'fav' ? addBtn : '') + (c.kind !== 'stock' && c.q && c.q.length >= 2 && (c.tab === 'all' || c.tab === 'fav') ? '<div id="xs"></div>' : '');
@@ -2083,7 +2233,7 @@ function paintGiftList() {
   box.innerHTML = L.map(function (x) {
     return '<div class="row"><button class="lgb" data-act="models" data-v="' + esc(x.id) + '">' + gImg(x, null, 'lg sq') + '</button>' +
       '<div class="nm" data-act="gift" data-v="' + esc(x.id) + '">' + esc(x.name) + '</div>' +
-      '<button class="pr" data-act="gift" data-v="' + esc(x.id) + '">' + gv(x.floor) + '</button>' + pill(x.change) + '</div>';
+      '<button class="pr" data-act="gift" data-v="' + esc(x.id) + '">' + gv(x.floor) + '</button>' + pill(x.change) + ptBuyBtn(x.id, x.name) + '</div>';
   }).join('') + (g.tab === 'fav' ? '<div class="empty" style="padding:16px"><button class="btn" data-act="addgifts">+ ' + t('add_gifts') + '</button></div>' : '');
 }
 function drawBrand(c, x, y, fs, ga) { // رمز الجرام + @ARBTON على الكانفس (x يسار، y منتصف)
@@ -2904,6 +3054,14 @@ function openTg(url) { try { if (tg && tg.openTelegramLink) return tg.openTelegr
 var A = {
   noop: function () {},
   tab: function (v) { setTab(v); },
+  ptbuy: function (v) { ptOpenTrade(v, 'spot'); },
+  ptpos: function (v) { ptPosModal(+v); },
+  pttmode: function (v) { if (!PT.tr) return; PT.tr.mode = v; PT.tr.sell = false; PT.tr.coid = ptUuid(); ptTradeModal(); ptQuoteSoon(0); },
+  pttside: function (v) { if (!PT.tr) return; PT.tr.sell = v === 'sell'; PT.tr.coid = ptUuid(); ptTradeModal(); ptQuoteSoon(0); },
+  ptquick: function (v) { if (!PT.tr || !PT.me) return; var c = Math.floor(+PT.me.cash * (+v) / 100 * 100) / 100; PT.tr.amt = String(c); var i = $('#pt_amt'); if (i) i.value = PT.tr.amt; ptQuoteSoon(0); },
+  ptgo: function () { ptConfirm(); },
+  ptaddm: function () { var P = PT.pos; if (!P || P.busy) return; var v = ptAmt(($('#pt_addm') || {}).value); if (!v) return; P.busy = true; ptReq('POST', '/futures/add-margin', { client_order_id: P.coid, position_id: P.p.position_id, amount_gram: v }).then(function (j) { ptPosDone(j, t('tour_done')); }); },
+  ptclose: function () { var P = PT.pos; if (!P || P.busy || !P.q || !P.q.ok || P.q.would_reject) return; P.busy = true; var go = $('#pt_go'); if (go) go.disabled = true; ptReq('POST', '/futures/close', { client_order_id: P.coid, position_id: P.p.position_id }).then(function (j) { ptPosDone(j, t('tour_done')); }); },
   tourtab: function (v) { PT.tab = v; PT.sig = ''; ptPaint(); if (v === 'rating') ptLoadLb(); },
   tourprz: function () { tourPrizes(); },
   tourhow: function () { ptHow(); },
