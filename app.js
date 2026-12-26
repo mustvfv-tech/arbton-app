@@ -165,8 +165,8 @@ function pill(n) {
   return '<span class="pill ' + (n > 0 ? 'up' : n < 0 ? 'down' : 'flat') + '">' + (n > 0 ? '+' : '') + n.toFixed(2) + '%</span>';
 }
 function pillN(n) { return n == null ? '' : pill(n); }
-function gv(n) { return S.cur === 'gem' ? GEM + nf(n, 2) : '$' + nf(n * Gifts.tonUsd, 2); }
-function gvBig(n) { return S.cur === 'gem' ? GEM + fmtBig(n) : '$' + fmtBig(n * Gifts.tonUsd); }
+function gv(n) { return n == null ? t('no_listings_yet') : S.cur === 'gem' ? GEM + nf(n, 2) : '$' + nf(n * Gifts.tonUsd, 2); }
+function gvBig(n) { return n == null ? t('no_listings_yet') : S.cur === 'gem' ? GEM + fmtBig(n) : '$' + fmtBig(n * Gifts.tonUsd); }
 var loadingBox = function () { return '<div class="loading">' + t('loading') + '</div>'; };
 var errBox = function (act) { return '<div class="empty"><p>' + t('error') + '</p><button class="btn" data-act="' + (act || 'retry') + '">' + t('retry') + '</button></div>'; };
 function toggle(arr, id, key) {
@@ -712,7 +712,7 @@ function chartPage(cfg) {
   $('#view').innerHTML =
     '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button>' +
     (cfg.imgHtml || '<img class="lg ' + (cfg.sq ? 'sq' : '') + '" src="' + esc(cfg.img) + '">') +
-    '<div class="dt"><div class="dn">' + esc(cfg.title) + '</div>' + (cfg.sub ? '<div class="ds">' + esc(cfg.sub) + '</div>' : '') + '<div class="dp">' + cfg.price + '</div></div>' + pill(cfg.chg) +
+    '<div class="dt"><div class="dn">' + esc(cfg.title) + '</div>' + (cfg.sub ? '<div class="ds">' + esc(cfg.sub) + '</div>' : '') + '<div class="dp">' + cfg.price + '</div></div>' + pillN(cfg.chg) +
     '<div class="grow"></div>' +
     (cfg.models ? '<button class="chip" data-act="cpmodels">' + t('models') + '</button>' : '') +
     '<button class="ib" data-act="share">' + ICON.share + '</button>' +
@@ -1233,7 +1233,7 @@ function gsPickBtn(kind, label, ic, dis) { return '<button class="gspick' + (dis
 function gsCols() {
   if (S.gscols) return Promise.resolve(S.gscols);
   if (!apiOn()) return Promise.resolve([]);
-  return apiPost('/api/gs', { kind: 'collections' }).then(function (r) { S.gscols = r && r.ok && r.data && r.data.length ? r.data.slice().sort() : null; if (S.gscols) { var have = {}; S.gscols.forEach(function (x) { have[String(x).toLowerCase().replace(/[^a-z0-9]/g, '')] = 1; }); ['Hoarse Horse'].forEach(function (x) { if (!have[x.toLowerCase().replace(/[^a-z0-9]/g, '')]) { S.gscols.push(x); } }); S.gscols.sort(); } return S.gscols || []; });
+  return apiPost('/api/gs', { kind: 'collections' }).then(function (r) { S.gscols = r && r.ok && r.data && r.data.length ? r.data.slice().sort() : null; if (S.gscols) { var have = {}; S.gscols.forEach(function (x) { have[String(x).toLowerCase().replace(/[^a-z0-9]/g, '')] = 1; }); ['Hoarse Horse', 'Creamy Bowl'].forEach(function (x) { if (!have[x.toLowerCase().replace(/[^a-z0-9]/g, '')]) { S.gscols.push(x); } }); S.gscols.sort(); } return S.gscols || []; });
 }
 function gsPickRows(kind) {
   var s = gsS(), a = s.attrs || {}, list, ph = { col: null, m: t('gs_models'), bd: t('gs_bds'), sym: t('gs_syms') }[kind];
@@ -1404,14 +1404,15 @@ function paintGifts() {
   var tabs = [['all', TIC_ALL, t('all_gifts')], ['hot', ICON.fireX, t('hot')], ['fav', ICON.heartS, t('favorites')], ['gain', ICON.upX, t('gainers')], ['loss', ICON.downX, t('losers')], ['deals', ICON.dealsX, t('deals')], ['top', ICON.topX, t('top_sales')], ['rank', ICON.rankX, t('rank_top')]];
   var L = S.cache.gifts, sumHtml;
   if (Gifts.hasSupply) {
-    var mc = L.reduce(function (a, x) { return a + x.floor * x.supply; }, 0);
-    var fdv = L.reduce(function (a, x) { return a + x.floor * x.maxSupply; }, 0);
-    var avgCh = L.reduce(function (a, x) { return a + x.change * x.floor * x.supply; }, 0) / mc;
+    var mc = L.reduce(function (a, x) { return a + (x.floor != null && x.supply ? x.floor * x.supply : 0); }, 0);
+    var fdv = L.reduce(function (a, x) { return a + (x.floor != null && x.maxSupply ? x.floor * x.maxSupply : 0); }, 0);
+    var avgCh = mc ? L.reduce(function (a, x) { return a + (x.floor != null && x.supply ? x.change * x.floor * x.supply : 0); }, 0) / mc : 0;
     sumHtml = '<div class="sum"><div><small>' + t('market_cap') + '</small><b>' + gvBig(mc) + '</b>' + pill(avgCh) + '</div>' +
       '<div><small>' + t('fdv') + '</small><b>' + gvBig(fdv) + '</b>' + pill(avgCh) + '</div></div>';
   } else {
     // المصدر الحي مفيهوش supply، فمفيش Market Cap: بنعرض عدد الكوليكشنز ومتوسط التغير
-    var avg = L.reduce(function (a, x) { return a + x.change; }, 0) / (L.length || 1);
+    var priced = L.filter(function (x) { return x.floor != null; });
+    var avg = priced.reduce(function (a, x) { return a + x.change; }, 0) / (priced.length || 1);
     sumHtml = '<div class="sum"><div><small>' + t('collections') + '</small><b>' + L.length + '</b></div>' +
       '<div><small>' + t('daily_change') + '</small>' + pill(avg) + '</div></div>';
   }
@@ -2213,10 +2214,10 @@ function giftFiltered() {
     var gs = S.gs, ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {};
     var cv = function (x, k) { var r = cols[x.name]; if (!r) { var nk = Object.keys(cols).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '') === x.name.toLowerCase().replace(/[^a-z0-9]/g, ''); }); r = nk ? cols[nk] : null; } return r ? r[k] || 0 : 0; };
     var mn = parseFloat(gs.min), mx = parseFloat(gs.max);
-    if (mn > 0) L = L.filter(function (x) { return x.floor >= mn; });
-    if (mx > 0) L = L.filter(function (x) { return x.floor <= mx; });
-    var fn = { floor_d: function (p, q) { return q.floor - p.floor; }, floor_a: function (p, q) { return p.floor - q.floor; }, chg_d: function (p, q) { return q.change - p.change; }, chg_a: function (p, q) { return p.change - q.change; },
-      name: function (p, q) { return p.name.localeCompare(q.name); }, sales: function (p, q) { return cv(q, 'c1') - cv(p, 'c1'); }, vol: function (p, q) { return cv(q, 'v1') - cv(p, 'v1'); } }[gs.sort] || function (p, q) { return q.floor - p.floor; };
+    if (mn > 0) L = L.filter(function (x) { return x.floor != null && x.floor >= mn; });
+    if (mx > 0) L = L.filter(function (x) { return x.floor != null && x.floor <= mx; });
+    var fn = { floor_d: function (p, q) { return (p.floor == null) - (q.floor == null) || q.floor - p.floor; }, floor_a: function (p, q) { return (p.floor == null) - (q.floor == null) || p.floor - q.floor; }, chg_d: function (p, q) { return (p.floor == null || p.change == null) - (q.floor == null || q.change == null) || q.change - p.change; }, chg_a: function (p, q) { return (p.floor == null || p.change == null) - (q.floor == null || q.change == null) || p.change - q.change; },
+      name: function (p, q) { return p.name.localeCompare(q.name); }, sales: function (p, q) { return cv(q, 'c1') - cv(p, 'c1'); }, vol: function (p, q) { return cv(q, 'v1') - cv(p, 'v1'); } }[gs.sort] || function (p, q) { return (p.floor == null) - (q.floor == null) || q.floor - p.floor; };
     L.sort(fn);
   }
   return L;
@@ -2233,7 +2234,7 @@ function paintGiftList() {
   box.innerHTML = L.map(function (x) {
     return '<div class="row"><button class="lgb" data-act="models" data-v="' + esc(x.id) + '">' + gImg(x, null, 'lg sq') + '</button>' +
       '<div class="nm" data-act="gift" data-v="' + esc(x.id) + '">' + esc(x.name) + '</div>' +
-      '<button class="pr" data-act="gift" data-v="' + esc(x.id) + '">' + gv(x.floor) + '</button>' + pill(x.change) + ptBuyBtn(x.id, x.name) + '</div>';
+      '<button class="pr" data-act="gift" data-v="' + esc(x.id) + '">' + gv(x.floor) + '</button>' + (x.floor == null ? '' : pill(x.change)) + ptBuyBtn(x.id, x.name) + '</div>';
   }).join('') + (g.tab === 'fav' ? '<div class="empty" style="padding:16px"><button class="btn" data-act="addgifts">+ ' + t('add_gifts') + '</button></div>' : '');
 }
 function drawBrand(c, x, y, fs, ga) { // رمز الجرام + @ARBTON على الكانفس (x يسار، y منتصف)
@@ -2295,7 +2296,7 @@ function tmTiles(items, W, H) {
     var fs = Math.max(5, Math.min(18, w / (Math.max(nm.length, 4) * 0.6), h / 4.4));
     var ptxt = (n.priceTxt || '0.00'), plen = ptxt.length + (n.gem ? 2 : 1);
     var pf = Math.max(4.4, Math.min(fs * 0.78, (w - 4) / (plen * 0.6)));
-    var price = w >= 22 && h >= 20 && !!n.priceTxt, chg = w >= 22 && h >= 24;
+    var price = w >= 22 && h >= 20 && !!n.priceTxt, chg = w >= 22 && h >= 24 && n.change != null;
     // الأولوية: الاسم + السعر + النسبة. الصورة بتتحط بس لو فيه مساحة، وبتصغر قبل ما نصغّر الخط
     var textH = function () { return fs * 1.2 + (price ? pf * 1.2 + gap : 0) + (chg ? pf * 1.2 + gap : 0); };
     for (var it = 0; it < 40 && textH() > avail; it++) {
@@ -2364,13 +2365,13 @@ function topSelect(id, top) {
 }
 function paintMap(L, box) {
   var m = Gifts.hasSupply ? S.g.metric : 'floor', top = S.g.top || 50;
-  var key = function (x) { return m === 'chg' ? Math.abs(+x.change || 0) : m === 'cap' ? x.floor * x.supply : x.floor; };
+  var key = function (x) { return m === 'chg' ? (x.floor == null ? 0 : Math.abs(+x.change || 0)) : m === 'cap' ? (x.floor != null && x.supply ? x.floor * x.supply : 0) : (x.floor || 0); };
   var all = L.slice().sort(function (a, b) { return key(b) - key(a); }), pick = all.slice(0, top);
   var vals = tmScale(pick, key, m === 'chg' ? 0.03 : 0.008), mcur = mapCur();
   var items = pick.map(function (x, i) {
     return { id: x.id, act: 'gift', value: vals[i], name: x.name, short: x.name.split(' ')[0],
-             price: mcur === 'gem' ? GEM + nf(x.floor, 2) : '$' + nf(x.floor * Gifts.tonUsd, 2), priceTxt: mcur === 'gem' ? nf(x.floor, 2) : '$' + nf(x.floor * Gifts.tonUsd, 2), gem: mcur === 'gem',
-             change: x.change, gid: x.id, g: x, imgFn: function () { return gImg(x, null, 'tim'); } };
+             price: x.floor == null ? t('no_listings_yet') : mcur === 'gem' ? GEM + nf(x.floor, 2) : '$' + nf(x.floor * Gifts.tonUsd, 2), priceTxt: x.floor == null ? t('no_listings_yet') : mcur === 'gem' ? nf(x.floor, 2) : '$' + nf(x.floor * Gifts.tonUsd, 2), gem: mcur === 'gem' && x.floor != null,
+             change: x.floor == null ? null : x.change, gid: x.id, g: x, imgFn: function () { return gImg(x, null, 'tim'); } };
   });
   box.innerHTML = mapRow('<select id="metric">' +
     (Gifts.hasSupply ? '<option value="cap" ' + (m === 'cap' ? 'selected' : '') + '>' + t('market_cap') + '</option>' : '') +
@@ -2425,7 +2426,7 @@ function paintModels(g) {
     '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">' + esc(g.name) + '</div></div>' +
     '<div class="tabs">' + tabs.map(function (x) { return '<button class="' + (v === x[0] ? 'on' : '') + '" data-act="mtab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
     '<div class="grid">' + L.map(function (m) {
-      return '<div class="cell" data-act="model" data-v="' + g.id + '" data-m="' + esc(m.name) + '">' + gImg(g, m.name, 'lg sq big') + '<b>' + esc(m.name) + '</b>' + rarChip(m) + (m.floor != null ? '<span class="p">' + gv(m.floor) + '</span>' : '') + pillN(m.change) + '</div>';
+      return '<div class="cell" data-act="model" data-v="' + g.id + '" data-m="' + esc(m.name) + '">' + gImg(g, m.name, 'lg sq big') + '<b>' + esc(m.name) + '</b>' + rarChip(m) + '<span class="p">' + gv(m.floor) + '</span>' + pillN(m.change) + '</div>';
     }).join('') + '</div>' + (S.ms.length ? '' : '<div class="empty">' + t('no_models') + '</div>');
 }
 /* ---------- شارت الهدية الحي: مبيعات فعلية / فلور (لكل سوق) + تابات المبيعات والفوليوم ---------- */
@@ -2470,18 +2471,23 @@ function renderAboutTab(g) {
       if (g.issued) rows.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)]);
       if (g.issued && g.total) rows.push([t('ab_up'), nf(g.issued / g.total * 100, 1) + '%']);
       if (g.floor != null && g.issued) rows.push([t('market_cap'), gvBig(g.floor * g.issued)]);
-      if (g.t0 && g.total && g.t0 > g.total) rows.push([t('burned'), nf(g.t0 - g.total, 0) + ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)']);
+      // المحروق = العرض الأصلي (t0) − الحالي (t) من see.json؛ يظهر دايمًا للمدموجة: 0 لو المصدر أثبته، و— لو لسه مش في المصدر
+      if (g.t0 && g.total && g.t0 >= g.total) rows.push([t('burned'), nf(g.t0 - g.total, 0) + (g.t0 > g.total ? ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)' : '')]);
+      else if (g.merged) rows.push([t('burned'), '—']);
       var c = h && h.cols && h.cols[g.name];
       if (c) { var n = 0, v = 0; Object.keys(c).forEach(function (m) { var a = c[m].all || c[m].d30 || c[m].d7; if (a) { n += a[0]; v += a[1]; } }); if (n) rows.push([t('ab_rec'), nf(n, 0) + ' · ' + hubMoney(v)]); }
-      if (g.c7 != null) rows.push(['7d', pill(g.c7)]);
-      if (g.c30 != null) rows.push(['30d', pill(g.c30)]);
+      if (g.floor != null && g.c7 != null) rows.push(['7d', pill(g.c7)]);
+      if (g.floor != null && g.c30 != null) rows.push(['30d', pill(g.c30)]);
       var html = '<div class="card">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + '</span><span>' + x[1] + '</span></div>'; }).join('') + '</div>';
-      if (g.markets) {
-        var ks = Object.keys(g.markets).sort(function (x, y) { return g.markets[x].p - g.markets[y].p; }), bp = ks.length ? g.markets[ks[0]].p : 0;
+      var ks = g.markets ? Object.keys(g.markets).filter(function (k) { var m = g.markets[k]; return m && typeof m === 'object' && m.p > 0; }).sort(function (x, y) { return g.markets[x].p - g.markets[y].p; }) : [];
+      if (ks.length) {
+        var bp = g.markets[ks[0]].p;
         html += '<div class="vt" style="margin:12px 4px 6px">' + t('ab_buy') + '</div><div class="card">' + ks.map(function (k, i) {
           var m = g.markets[k];
           return '<div class="kv"><span>' + mkTag(k, Gifts.marketLabel[k]) + (i === 0 ? ' ★' : '') + (m.n != null ? ' <small style="opacity:.6">' + nf(m.n, 0) + '</small>' : '') + '</span><span>' + gv(m.p) + (i && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + '</span></div>';
         }).join('') + '</div>';
+      } else if (g.floor == null) {
+        html += '<div class="vt" style="margin:12px 4px 6px">' + t('ab_buy') + '</div><div class="card"><div class="kv"><span>' + t('by_market') + '</span><span>' + t('no_listings_yet') + '</span></div></div>';
       }
       if (h && h.since) html += '<div class="note">' + t('ab_note') + ' ' + esc(fmtDate(h.since)) + '</div>';
       // تجميع من المبيعات المسجلة: موديلات / خلفيات / رموز / أزواج
@@ -2511,7 +2517,7 @@ function renderAboutTab(g) {
         $('#abl').innerHTML = list.slice(0, 80).map(function (z) {
           var sub = z.a.n ? z.a.n + ' ' + t('sales_count') + (z.rar != null ? ' · ' + (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '') : (z.rar != null ? (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '');
           var lead = T.k === 'b' ? '<span class="gst sm" data-bd="' + esc(z.k.toLowerCase()) + '" style="width:36px;height:36px;border-radius:50%;flex:none"></span>' : (T.k === 'p' ? '<span class="gst sm" data-bd="' + esc(String(z.a.x || '').toLowerCase()) + '" style="width:36px;height:36px;border-radius:50%;flex:none"></span>' : '');
-          var right = '<span>' + (z.fl != null ? gv(z.fl) : '—') + '</span>';
+          var right = '<span>' + (z.fl != null ? gv(z.fl) : (T.k === 'm' ? t('no_listings_yet') : '—')) + '</span>';
           var inner = lead + '<span class="nm"><b>' + esc(z.k) + '</b><br><small style="opacity:.6">' + sub + '</small></span>' + right;
           return T.k === 'm' ? giftRowHtml(g, z.k, '<span class="nm"><b>' + esc(z.k) + '</b><br><small style="opacity:.6">' + sub + '</small></span>', right, 'model') : '<div class="row">' + inner + '</div>';
         }).join('') || '<div class="empty">' + t('no_models') + '</div>';
@@ -2545,7 +2551,7 @@ function renderVolTab(g, model) {
 function giftChartCfg(g, o) {
   var modes = ['floor', 'sales'].concat(!o.isModel && g.points && g.points.length > 1 ? ['frag'] : []);
   return {
-    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>', title: o.name, sub: !o.isModel && g.supply ? fmtBig(g.supply) : '', price: o.floor != null ? gv(o.floor) : '—', chg: o.chg,
+    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>', title: o.name, sub: !o.isModel && g.supply ? fmtBig(g.supply) : '', price: o.floor != null ? gv(o.floor) : t('no_listings_yet'), chg: o.floor != null ? o.chg : null,
     tfs: GTFS2, tf: '1W', curToggle: true, autoFallback: true, fname: g.name + (o.isModel ? '-' + o.model : ''), modes: modes, mode: modes[0], markets: true,
     hideMkt: o.isModel ? ['floor', 'frag'] : ['frag'], ovAsync: o.ovAsync,
     priceTxt: o.floor != null ? (S.cur === 'gem' ? '💎 ' + nf(o.floor, 2) : '$' + nf(o.floor * Gifts.tonUsd, 2)) : '',
@@ -2573,19 +2579,20 @@ function vGift(tok) {
       if (tok !== S.tok) return;
       var name = g.name, floor = g.floor, chg = g.change, rar = null, lst = null, isModel = false;
       if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.tier ? TIERN[m.tier] : m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; } } }
-      var hasMk = !isModel && g.markets && Gifts.mode === 'live';
-      var ov = floor != null ? [[hasMk ? t('best_floor') + ' (' + (Gifts.marketLabel[g.best] || g.best) + ')' : t('floor') + (Gifts.mode === 'live' ? ' (' + t('market_src') + ')' : ''), gv(floor)]] : [];
+      var mkKeys = !isModel && g.markets && Gifts.mode === 'live' ? Object.keys(g.markets).filter(function (k) { var m = g.markets[k]; return m && typeof m === 'object' && m.p > 0; }) : [];
+      var hasMk = mkKeys.length > 0 && g.best && mkKeys.indexOf(g.best) >= 0;
+      var ov = floor != null ? [[hasMk ? t('best_floor') + ' (' + (Gifts.marketLabel[g.best] || g.best) + ')' : t('floor') + (Gifts.mode === 'live' ? ' (' + t('market_src') + ')' : ''), gv(floor)]] : [[t('floor'), t('no_listings_yet')]];
       if (hasMk) {
-        Object.keys(g.markets).sort(function (a, b) { return g.markets[a].p - g.markets[b].p; }).forEach(function (k) {
+        mkKeys.sort(function (a, b) { return g.markets[a].p - g.markets[b].p; }).forEach(function (k) {
           var m = g.markets[k];
           var bp = g.markets[g.best] ? g.markets[g.best].p : m.p;
           ov.push([mkTag(k, Gifts.marketLabel[k]) + (k === g.best ? ' ★' : ''), gv(m.p) + (k !== g.best && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + ' <small style="opacity:.6">· ' + (m.n >= 50 ? '50+' : m.n) + '</small>', true]);
         });
-        var ps = Object.keys(g.markets).map(function (k) { return g.markets[k].p; });
+        var ps = mkKeys.map(function (k) { return g.markets[k].p; }).filter(function (p) { return p > 0; });
         if (ps.length > 1) ov.push([t('spread'), pill((Math.max.apply(null, ps) - Math.min.apply(null, ps)) / Math.min.apply(null, ps) * 100)]);
         if (g.fragFloor != null) ov.push([t('fragment'), gv(g.fragFloor)]);
       }
-      if (chg != null) ov.push([t(Gifts.hasSupply ? 'change24' : 'daily_change'), pill(chg)]);
+      if (floor != null && chg != null) ov.push([t(Gifts.hasSupply ? 'change24' : 'daily_change'), pill(chg)]);
       var mObj = isModel ? ms.find(function (x) { return x.name === S.view.model; }) : null;
       if (isModel) {
         if (mObj && mObj.live) {
@@ -2594,9 +2601,9 @@ function vGift(tok) {
             var bp2 = mObj.mk[mObj.best] || mObj.mk[k];
             ov.push([mkTag(k, Gifts.marketLabel[k]) + (k === mObj.best ? ' ★' : ''), gv(mObj.mk[k]) + (k !== mObj.best && bp2 > 0 ? ' <small class="up-t">+' + ((mObj.mk[k] - bp2) / bp2 * 100).toFixed(1) + '%</small>' : ''), true]);
           });
-          var ps2 = Object.keys(mObj.mk || {}).map(function (k) { return mObj.mk[k]; });
+          var ps2 = Object.keys(mObj.mk || {}).map(function (k) { return mObj.mk[k]; }).filter(function (p) { return p > 0; });
           if (ps2.length > 1) ov.push([t('spread'), pill((Math.max.apply(null, ps2) - Math.min.apply(null, ps2)) / Math.min.apply(null, ps2) * 100)]);
-          if (chg != null) ov.push([t('change24'), pill(chg)]);
+          if (floor != null && chg != null) ov.push([t('change24'), pill(chg)]);
         }
         if (rar != null) ov.push([t('rarity'), typeof rar === 'string' ? rar : (Math.round(rar) / 10) + '%']);
         if (mObj && mObj.c7 != null) ov.push(['7d', pill(mObj.c7)]);
@@ -2606,11 +2613,13 @@ function vGift(tok) {
         ov.push([t('collection'), esc(g.name)]);
       } else {
         if (g.sales != null) ov.push([t('recent_sales'), nf(g.sales, 0)]);
-        if (g.issued) ov.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)], [t('market_cap'), gvBig(g.floor * g.issued)]);
+        if (g.issued) ov.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)]);
+        if (g.issued && g.floor != null) ov.push([t('market_cap'), gvBig(g.floor * g.issued)]);
         if (g.t0 && g.total && g.t0 >= g.total) ov.push([t('init_supply'), nf(g.t0, 0)], [t('burned'), nf(g.t0 - g.total, 0) + (g.t0 > g.total ? ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)' : '')]);
-        if (g.c7 != null) ov.push(['7d', pill(g.c7)]);
-        if (g.c30 != null) ov.push(['30d', pill(g.c30)]);
-        if (Gifts.hasSupply) ov.push([t('minted'), nf(g.supply, 0)], [t('max_supply'), nf(g.maxSupply, 0)], [t('market_cap'), gvBig(g.floor * g.supply)]);
+        else if (g.merged) ov.push([t('burned'), '—']);
+        if (g.floor != null && g.c7 != null) ov.push(['7d', pill(g.c7)]);
+        if (g.floor != null && g.c30 != null) ov.push(['30d', pill(g.c30)]);
+        if (Gifts.hasSupply) { if (g.supply != null) ov.push([t('minted'), nf(g.supply, 0)]); if (g.maxSupply != null) ov.push([t('max_supply'), nf(g.maxSupply, 0)]); if (g.floor != null && g.supply) ov.push([t('market_cap'), gvBig(g.floor * g.supply)]); }
       }
       var mdl = isModel ? S.view.model : '';
       var ovAsync = function () {
@@ -2625,12 +2634,12 @@ function vGift(tok) {
         });
       };
       var cardRows = [];
-      var mks = isModel ? (mObj && mObj.mk) : (g.markets ? Object.keys(g.markets).reduce(function (o, k) { o[k] = g.markets[k].p; return o; }, {}) : null);
-      if (mks) Object.keys(mks).sort(function (x, y) { return mks[x] - mks[y]; }).slice(0, 5).forEach(function (k) { cardRows.push([Gifts.marketLabel[k] || k, '💎 ' + nf(mks[k], 2)]); });
-      var cardInfo = { title: g.name, sub: isModel ? mdl : '', g: g, model: isModel ? mdl : null, price: floor, chg: chg, rows: cardRows };
+      var mks = isModel ? (mObj && mObj.mk) : (g.markets ? Object.keys(g.markets).reduce(function (o, k) { var m = g.markets[k]; if (m && typeof m === 'object' && m.p > 0) o[k] = m.p; return o; }, {}) : null);
+      if (mks) Object.keys(mks).filter(function (k) { return mks[k] > 0; }).sort(function (x, y) { return mks[x] - mks[y]; }).slice(0, 5).forEach(function (k) { cardRows.push([Gifts.marketLabel[k] || k, '💎 ' + nf(mks[k], 2)]); });
+      var cardInfo = { title: g.name, sub: isModel ? mdl : '', g: g, model: isModel ? mdl : null, price: floor, chg: floor != null ? chg : null, rows: cardRows };
       if (Gifts.mode === 'live') { var cfgG = giftChartCfg(g, { name: name, floor: floor, chg: chg, isModel: isModel, model: mdl, ov: ov, ovAsync: ovAsync }); cfgG.card = cardInfo; return chartPage(cfgG); }
       chartPage({
-        imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(isModel ? S.view.model : '') + '">' + gImg(g, isModel ? S.view.model : null, 'lg sq') + '</span>', title: name, price: floor != null ? gv(floor) : '—', chg: chg, tfs: GTFS, tf: '1d', fname: g.name,
+        imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(isModel ? S.view.model : '') + '">' + gImg(g, isModel ? S.view.model : null, 'lg sq') + '</span>', title: name, price: floor != null ? gv(floor) : t('no_listings_yet'), chg: floor != null ? chg : null, tfs: GTFS, tf: '1d', fname: g.name,
         fetch: function (tf) { return Gifts.chart(g.id, S.view.model || '', tf, floor); },
         isFav: function () { return S.favG.indexOf(g.id) >= 0; }, toggleFav: function () { toggle(S.favG, g.id, 'favG'); },
         forceStyle: Gifts.mode === 'live' ? 'area' : null, // المصدر لقطات يومية: خط حقيقي أصدق من شموع مصطنعة
@@ -2643,7 +2652,7 @@ function vGift(tok) {
 
 /* ---------- PROFILE ---------- */
 function giftById(id) { return (S.cache.gifts || []).find(function (x) { return x.id === id; }); }
-function itemValue(it) { var g = giftById(it.gid); return g ? g.floor * it.qty : 0; }
+function itemValue(it) { var g = giftById(it.gid); return g && g.floor != null ? g.floor * it.qty : 0; }
 function vProfile(tok) {
   getGifts().then(function () { if (S.tab === 'profile' && !S.view) paintProfile(); });
 }
@@ -2702,7 +2711,7 @@ function wcBind() {
 }
 function wcExport() {
   var w = WC(), th = wcCols(), W = 1280, H = 737, total = 0;
-  S.prof.items.forEach(function (it) { var g = giftById(it.gid); if (g) total += g.floor * it.qty; });
+  S.prof.items.forEach(function (it) { var g = giftById(it.gid); if (g && g.floor != null) total += g.floor * it.qty; });
   total = wcTotal(total);
   var jobs = w.stk.map(function (st) { var g = giftById(st.gid); return g ? loadImgTry(Gifts.exportImgs(g, st.m || null)) : Promise.resolve(null); });
   modal('<div class="loading">' + t('generating') + '</div>');
@@ -2736,7 +2745,7 @@ function pfKey(o) { return o.manual ? o.slug : (o.addr || (o.name + '#' + (o.num
 function pfCosts() { return S.pfc || (S.pfc = store.get('pfc', {})); }
 function pfExtra() { return S.pfw || (S.pfw = store.get('pfw', [])); }
 function pfWallets() { var a = [(WC().addr || '').trim()].concat(pfExtra()).filter(Boolean); return a.filter(function (x, i) { return a.indexOf(x) === i; }); }
-function pfPct(o) { var v = pfValue(o), c = pfCosts()[pfKey(o)]; if (c > 0 && v > 0) return (v - c) / c * 100; return o.k === 'g' && o.g && o.g.change != null ? o.g.change : null; }
+function pfPct(o) { var v = pfValue(o), c = pfCosts()[pfKey(o)]; if (c > 0 && v > 0) return (v - c) / c * 100; return o.k === 'g' && o.g && o.g.floor != null && o.g.change != null ? o.g.change : null; }
 function pfSnap(total) {
   if (!(total > 0)) return;
   var h = store.get('pfh', []), d = Math.floor(Date.now() / 86400000), L = h[h.length - 1];
@@ -2751,7 +2760,7 @@ function pfStats(items) {
   items.forEach(function (o) {
     var v = pfValue(o); s.tm += v;
     if (o.k === 'g') s.tf += o.floor || 0; else s.tf += v;
-    var c = C[pfKey(o)]; if (c > 0) { s.cost += c; s.cval += v; }
+    var c = C[pfKey(o)]; if (c > 0 && v > 0) { s.cost += c; s.cval += v; }
   });
   return s;
 }
@@ -2932,7 +2941,7 @@ function pwGrid(allItems) {
     var buy = '<div style="display:flex;gap:4px;align-items:center;width:100%;padding:0 4px;box-sizing:border-box"><input class="pfc" type="number" inputmode="decimal" step="any" min="0" data-k="' + esc(key) + '" value="' + esc(cost) + '" placeholder="' + t('pf_buy') + '" style="flex:1;min-width:0;font-size:12px;padding:4px">' + (o.k === 'g' ? '<button class="ib" data-act="pfalert" data-v="' + esc(o.name) + '" style="flex:none">🔔</button>' : '') + '</div>';
     if (o.k === 'g') {
       return '<div class="cell">' + x + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + gsTile(o.g.name, o.model, o.bd, 'pf') + '<b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + esc([o.model, o.bd].filter(Boolean).join(' · ')) + '</small>' +
-        '<span class="p">' + t('pw_floor') + ' ' + gv(o.floor || 0) + '</span><span class="p">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span>' + (o.bd ? '<span class="p" style="color:var(--accent)">' + t('pw_combo') + ' ' + (o.cfloor ? gv(o.cfloor) : (o.cdone ? '—' : '…')) + '</span>' : '') + pl + buy + '</div>';
+        '<span class="p">' + t('pw_floor') + ' ' + (o.floor != null ? gv(o.floor) : t('no_listings_yet')) + '</span><span class="p">' + t('pw_model') + ' ' + (o.mfloor ? gv(o.mfloor) : '—') + '</span>' + (o.bd ? '<span class="p" style="color:var(--accent)">' + t('pw_combo') + ' ' + (o.cfloor ? gv(o.cfloor) : (o.cdone ? '—' : '…')) + '</span>' : '') + pl + buy + '</div>';
     }
     var s = o.s, f = s.floor;
     return '<div class="cell">' + (o.num ? '<span class="num">#' + esc(o.num) + '</span>' : '') + '<img class="lg sq big" src="' + esc(o.img || '') + '" loading="lazy" style="object-fit:cover;border-radius:14px"><b>' + esc(o.name) + '</b><small style="color:var(--muted)">' + t('sticker') + '</small><span class="p">' + t('pw_floor') + ' ' + stP(s, f) + '</span>' + pl + buy + '</div>';
@@ -2949,7 +2958,7 @@ function paintProfile() {
   var name = U.first_name || 'User', un = U.username ? '@' + U.username : '@username';
   var av = U.photo_url ? '<img class="av" src="' + esc(U.photo_url) + '">' : '<div class="av">' + esc(name.charAt(0).toUpperCase()) + '</div>';
   var total = 0, wch = 0, cost = 0;
-  P.items.forEach(function (it) { var g = giftById(it.gid); if (g) { var v = g.floor * it.qty; total += v; wch += v * g.change; if (it.cost > 0) cost += it.cost * it.qty; } });
+  P.items.forEach(function (it) { var g = giftById(it.gid); if (g && g.floor != null) { var v = g.floor * it.qty; total += v; wch += v * g.change; if (it.cost > 0) cost += it.cost * it.qty; } });
   var pch = total ? wch / total : 0;
   var tabs = '<button class="' + (p.tab === 'assets' ? 'on' : '') + '" data-act="ptab" data-v="assets">' + t('assets') + '</button>' +
     '<button class="' + (p.tab === 'all' ? 'on' : '') + '" data-act="ptab" data-v="all">' + t('all_gifts') + '</button>' +
@@ -2966,8 +2975,8 @@ function paintProfile() {
       var g = giftById(it.gid); if (!g) return '';
       return '<div class="cell" data-act="' + (p.edit ? 'noop' : 'pitem') + '" data-v="' + esc(it.uid) + '">' +
         (p.edit ? '<button class="x" data-act="pdel" data-v="' + esc(it.uid) + '">×</button>' : (it.num ? '<span class="num">#' + esc(it.num) + '</span>' : '')) +
-        gImg(g, null, 'lg sq big') + '<b>' + esc(g.name) + (it.qty > 1 ? ' ×' + it.qty : '') + '</b><span class="p">' + gv(g.floor * it.qty) + '</span>' +
-        (it.cost > 0 ? '<small class="' + (g.floor >= it.cost ? 'up-t' : 'down-t') + '">' + (g.floor >= it.cost ? '+' : '') + ((g.floor - it.cost) / it.cost * 100).toFixed(1) + '%</small>' : '') + '</div>';
+        gImg(g, null, 'lg sq big') + '<b>' + esc(g.name) + (it.qty > 1 ? ' ×' + it.qty : '') + '</b><span class="p">' + (g.floor != null ? gv(g.floor * it.qty) : t('no_listings_yet')) + '</span>' +
+        (it.cost > 0 && g.floor != null ? '<small class="' + (g.floor >= it.cost ? 'up-t' : 'down-t') + '">' + (g.floor >= it.cost ? '+' : '') + ((g.floor - it.cost) / it.cost * 100).toFixed(1) + '%</small>' : '') + '</div>';
     }).join('') + '</div>' : '<div class="empty">' + t('empty_assets') + '</div>';
   }
   $('#view').innerHTML =
@@ -3210,9 +3219,9 @@ var A = {
   // صفحة تنبيهاتي (من الملف الشخصي)
   gcard: function () { if (S.cp && S.cp.card) exportCard(S.cp.card); },
   pcard: function () {
-    var rows = S.prof.items.map(function (it) { var g = giftById(it.gid); return g ? [g.name + (it.qty > 1 ? ' ×' + it.qty : ''), g.floor * it.qty] : null; }).filter(Boolean).sort(function (p, q) { return q[1] - p[1]; });
+    var rows = S.prof.items.map(function (it) { var g = giftById(it.gid); return g && g.floor != null ? [g.name + (it.qty > 1 ? ' ×' + it.qty : ''), g.floor * it.qty] : null; }).filter(Boolean).sort(function (p, q) { return q[1] - p[1]; });
     var total = rows.reduce(function (s, r) { return s + r[1]; }, 0), wch = 0;
-    S.prof.items.forEach(function (it) { var g = giftById(it.gid); if (g) wch += g.floor * it.qty * g.change; });
+    S.prof.items.forEach(function (it) { var g = giftById(it.gid); if (g && g.floor != null) wch += g.floor * it.qty * g.change; });
     exportCard({ title: t('portfolio_chart'), sub: '', g: null, price: total, chg: total ? wch / total : 0, rows: rows.slice(0, 6).map(function (r) { return [r[0], '💎 ' + nf(r[1], 2)]; }) });
   },
   calc: function () {
