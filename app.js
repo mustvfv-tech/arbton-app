@@ -4143,6 +4143,11 @@ try {
     var nm = decodeURIComponent(sp.slice(2)).match(/^([A-Za-z0-9_]+-\d+)$/);
     if (nm) { S.tab = 'gifts'; render(); getGifts().then(function () { go({ type: 'apr' }); aprRun(nm[1]); }); }
   }
+  // زرار "افتح العملة" في تنبيه pump العملات: startapp=c_<coingecko id> (مثال c_the-open-network)
+  else if (/^c_/.test(sp)) {
+    var cid = decodeURIComponent(sp.slice(2)).match(/^([a-z0-9][a-z0-9._-]{0,80})$/i);
+    if (cid) { S.tab = 'crypto'; render(); go({ type: 'coin', id: cid[1].toLowerCase() }); }
+  }
 } catch (e) {}
 // تحديث تلقائي لقائمة العملات كل دقيقة
 setInterval(function () {
