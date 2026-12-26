@@ -4138,6 +4138,11 @@ intro();
 try {
   var sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
   if (/^g_/.test(sp)) { var gn = decodeURIComponent(sp.slice(2)); S.tab = 'gifts'; render(); getGifts().then(function () { openGiftByName(gn); }); }
+  // زرار "افتح في التطبيق" في كارت البوت: startapp=n_<slug> (مثال n_PlushPepe-1234) ← تسعير الهدية دي مباشرة
+  else if (/^n_/.test(sp)) {
+    var nm = decodeURIComponent(sp.slice(2)).match(/^([A-Za-z0-9_]+-\d+)$/);
+    if (nm) { S.tab = 'gifts'; render(); getGifts().then(function () { go({ type: 'apr' }); aprRun(nm[1]); }); }
+  }
 } catch (e) {}
 // تحديث تلقائي لقائمة العملات كل دقيقة
 setInterval(function () {
