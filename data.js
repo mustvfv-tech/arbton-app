@@ -409,10 +409,38 @@
     });
     return { updated: fl.updated, hit: hit, total: Object.keys(fl.collections).length };
   }
+  // احتياطي: لو TG Gifts وقع، نبني قايمة الهدايا من بياناتنا نحن (floors.json) بدل التجريبي
+  function ownGifts(fl) {
+    if (!isObj(fl) || !isObj(fl.collections)) return [];
+    const ids = {}; // نحافظ على نفس الـid القديم (المفضلة) لو عندنا لقطة محلية
+    const sn = gSnapReadAny();
+    if (sn) sn.gifts.forEach(function (g) { ids[norm(g.official || g.name)] = g.id; });
+    const nm = {}; OFFICIAL.forEach(function (n) { nm[norm(n)] = n; });
+    const out = [];
+    Object.keys(fl.collections).forEach(function (k) {
+      const e = fl.collections[k];
+      if (!e || !(e.floor > 0)) return;
+      const name = nm[norm(k)] || k;
+      out.push({ id: ids[norm(name)] || norm(name), name: name, floor: e.floor, change: 0, sales: null, points: [] });
+    });
+    return out;
+  }
+  function gSnapReadAny() { // لقطة الهدايا بأي عمر (للـids فقط)
+    try { const s = JSON.parse(localStorage.getItem(GSNAP_KEY) || 'null'); if (s && Array.isArray(s.gifts)) return s; } catch (e) {}
+    return null;
+  }
   async function loadLive() {
-    const f = await firstJSON(FLOOR_URLS);
-    const gifts = buildGifts(extractCollections(f.json));
-    if (!gifts.length) throw new Error('Unexpected data format (' + hostOf(f.url) + ')');
+    let f = null, gifts = [], own = null;
+    try {
+      f = await firstJSON(FLOOR_URLS);
+      gifts = buildGifts(extractCollections(f.json));
+      if (!gifts.length) throw new Error('Unexpected data format (' + hostOf(f.url) + ')');
+    } catch (e1) {
+      own = await dataGet('floors.json');
+      gifts = ownGifts(own);
+      if (!gifts.length) throw e1; // لا مصدر خارجي ولا بياناتنا: التجريبي
+      f = { json: null, url: 'arbton-data' };
+    }
     const res = await Promise.all([
       firstJSON(MODEL_URLS).then(function (x) { return extractModels(x.json); }).catch(function () { return {}; }),
       fetch(RATE_URL).then(function (x) { return x.json(); }).then(findRate).catch(function () { return null; }),
