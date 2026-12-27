@@ -117,13 +117,22 @@ if (MODE === "cols") {
   // التحقق cr <= t (مش <= i لأن i بتاع see.tg بيتأخر في الجديد وعدد الكرافت ممكن يعديه بصدق)
   // الستة بيشتغلوا بس لو المجاني المتبقي يكفيهم كلهم: أقل من كده = تخطي هادي ونشر cols بالقديم،
   // بدل حرق اللي فاضل على تحديث جزئي وترك التشغيلات الجاية من غير حصة
-  const craftedNeeded = CRAFT.filter(name => cols[norm(name)]).length;
+  // حماية الحصة (100 مجاني/يوم، بتتصفر 00:00 UTC): عدد الكرافت بيتجاب بس لو آخر جلب
+  // عدى عليه 5 ساعات أو مفيش قيمة أصلًا — كده أقصى استهلاك مجدول ~52/يوم بدل 76،
+  // والتشغيلات اليدوية المتكررة مش هتحرق الحصة ولا تسيب اليوم من غير تحديث
+  const nowS = Math.floor(Date.now() / 1000);
+  const craftedDue = CRAFT.filter(name => {
+    const prev = prevCols[norm(name)] || {};
+    return cols[norm(name)] && !(Number.isInteger(prev.cr) && Number.isInteger(prev.cru) && nowS - prev.cru < 5 * 3600);
+  });
+  const craftedNeeded = craftedDue.length;
   const craftedSkipped = !dead && free < craftedNeeded;
   if (craftedSkipped) console.log("::warning::crafted skipped: free-remaining=" + freeStr() + " < needed=" + craftedNeeded + " — publishing cols with carry-over cr/cru");
+  if (!craftedNeeded) console.log("crafted fresh (<5h) for all six — no quota spent");
   for (const name of CRAFT) {
     const k = norm(name), c = cols[k], prev = prevCols[k] || {};
     if (!c) { console.log("crafted: not in see.tg list:", name); continue; }
-    const total = craftedSkipped ? null : await getCrafted(name);
+    const total = (craftedSkipped || !craftedDue.includes(name)) ? null : await getCrafted(name);
     if (total != null && Number.isInteger(total) && total >= 0 && typeof c.t === "number" && total <= c.t) {
       c.cr = total; c.cru = Math.floor(Date.now() / 1000);
       console.log("crafted", name, total);
