@@ -682,19 +682,109 @@ function paintPicker(q) {
 }
 
 /* ---------- charts ---------- */
+// محور قوي ضد سبايك بداية هدية جديدة (v141): أول فلور ممكن يبقى 1100 وبعدين
+// العروض تملأ السوق وينزل لـ28، فالمحور العادي يطلع لـ1400 وباقي الشارت يبقى
+// خطًا مسطحًا تحت. الحل قصّ المحور بس (الداتا زي ما هي، والخط بيخرج من فوق)
+// لما القمة شاذة فعلًا: برّه سور Tukey (Q3+1.5×IQR) وأكبر من 3×Q3، أو سبايك
+// في أول ربع السلسلة أكبر من 4×أعلى النص التاني و8×وسيطه (اكتشاف سعر أولي).
+// السعر الحالي عمره ما يتقصّ: لو آخر إغلاق نفسه هو الشاذ مفيش قصّ من ناحيته.
+// والقصّ معلن دايمًا بنوتة فيها القمة/القاع الفعلي (chartClipNoteTxt)، في
+// الشارت الحي وفي صورة التصدير، فمفيش رقم بيختفي من غير ما يتقال.
+function chartRobustRange(data) {
+  if (!data || data.length < 8) return null;
+  var closes = [], maxV = -Infinity, minV = Infinity;
+  for (var i = 0; i < data.length; i++) {
+    var x = data[i], c = x.close != null ? x.close : x.value;
+    if (typeof c !== 'number' || !isFinite(c) || c <= 0) continue;
+    closes.push(c);
+    var hi = typeof x.high === 'number' && isFinite(x.high) ? x.high : c;
+    var lo = typeof x.low === 'number' && isFinite(x.low) && x.low > 0 ? x.low : c;
+    if (hi > maxV) maxV = hi;
+    if (lo < minV) minV = lo;
+  }
+  if (closes.length < 8 || !(maxV > minV)) return null;
+  var sorted = closes.slice().sort(function (a, b) { return a - b; });
+  var q = function (p) {
+    var idx = (sorted.length - 1) * p, a = Math.floor(idx), b = Math.ceil(idx);
+    return sorted[a] + (sorted[b] - sorted[a]) * (idx - a);
+  };
+  var q1 = q(0.25), q3 = q(0.75), iqr = q3 - q1;
+  var fenceHi = q3 + 1.5 * iqr, fenceLo = q1 - 1.5 * iqr;
+  var last = closes[closes.length - 1];
+  // النص التاني = النظام الحالي؛ سبايك البداية بيتحكم عليه ضده
+  var tail = closes.slice(Math.floor(closes.length / 2));
+  var tailSorted = tail.slice().sort(function (a, b) { return a - b; });
+  var tailMed = tailSorted[Math.floor((tailSorted.length - 1) / 2)];
+  var tailMax = tailSorted[tailSorted.length - 1], tailMin = tailSorted[0];
+  var headN = Math.max(1, Math.ceil(closes.length / 4));
+  var headMax = -Infinity, headMin = Infinity;
+  for (var h = 0; h < headN; h++) {
+    if (closes[h] > headMax) headMax = closes[h];
+    if (closes[h] < headMin) headMin = closes[h];
+  }
+  var inHi = null, inLo = null, outHi = 0, outLo = 0;
+  closes.forEach(function (v) {
+    if (v > fenceHi) outHi++; else if (inHi === null || v > inHi) inHi = v;
+    if (v < fenceLo) outLo++; else if (inLo === null || v < inLo) inLo = v;
+  });
+  // قفزة مفاجئة بين نقطتين متتاليتين = تغيير نظام (سبايك بداية/انهيار)،
+  // وترند ناعم صاعد أو هابط خطوة خطوة مش سبايك ومش بيتقصّ أبدًا
+  var abruptHi = false, abruptLo = false;
+  for (var j = 1; j < closes.length; j++) {
+    if (closes[j - 1] > tailMax * 2 && closes[j - 1] / closes[j] >= 2.5) abruptHi = true;
+    if (closes[j - 1] < tailMin / 2 && closes[j] / closes[j - 1] >= 2.5) abruptLo = true;
+  }
+  var capHi = null, capLo = null;
+  if (last <= fenceHi && inHi !== null && maxV > fenceHi && maxV > q3 * 3 && outHi <= closes.length * 0.25) {
+    capHi = inHi * 1.12;
+  }
+  if (abruptHi && last <= tailMax && headMax > tailMax * 4 && headMax > tailMed * 8 && maxV >= headMax) {
+    var headCap = tailMax * 1.2;
+    if (capHi === null || headCap < capHi) capHi = headCap;
+  }
+  if (capHi !== null && !(capHi < maxV * 0.8 && capHi > last)) capHi = null;
+  if (last >= fenceLo && inLo !== null && minV < fenceLo && fenceLo > 0 && minV < q1 / 3 && outLo <= closes.length * 0.25) {
+    capLo = inLo * 0.88;
+  }
+  if (abruptLo && last >= tailMin && headMin < tailMin / 4 && headMin < tailMed / 8 && minV <= headMin) {
+    var headFloor = tailMin * 0.8;
+    if (capLo === null || headFloor > capLo) capLo = headFloor;
+  }
+  if (capLo !== null && !(capLo > minV * 1.25 && capLo < last)) capLo = null;
+  if (capHi === null && capLo === null) return null;
+  return {
+    min: capLo !== null ? capLo : minV,
+    max: capHi !== null ? capHi : maxV,
+    peak: maxV, trough: minV,
+    clipHi: capHi !== null, clipLo: capLo !== null
+  };
+}
+function chartClipNoteTxt(range) {
+  if (!range) return '';
+  var fmt = function (v) { return nf(v, v >= 100 ? 0 : 2); }, parts = [];
+  if (range.clipHi) parts.push(t('chart_clip_hi').replace('{n}', fmt(range.peak)));
+  if (range.clipLo) parts.push(t('chart_clip_lo').replace('{n}', fmt(range.trough)));
+  return parts.join(' · ');
+}
 function addSeries(chart, data, forced) {
   var up = '#22c55e', down = '#ef4444', s, st = forced || S.cs;
+  var range = chartRobustRange(data);
+  var scaleOpt = range ? {
+    autoscaleInfoProvider: function () {
+      return { priceRange: { minValue: range.min, maxValue: range.max }, margins: { above: 12, below: 12 } };
+    }
+  } : {};
   if (st === 'candles') {
-    s = chart.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, borderVisible: true, wickUpColor: up, wickDownColor: down });
+    s = chart.addCandlestickSeries(Object.assign({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, borderVisible: true, wickUpColor: up, wickDownColor: down }, scaleOpt));
     s.setData(data);
   } else if (st === 'dots') {
-    s = chart.addLineSeries({ color: '#3b82f6', lineWidth: 2, pointMarkersVisible: true, pointMarkersRadius: 5, crosshairMarkerRadius: 6 });
+    s = chart.addLineSeries(Object.assign({ color: '#3b82f6', lineWidth: 2, pointMarkersVisible: true, pointMarkersRadius: 5, crosshairMarkerRadius: 6 }, scaleOpt));
     s.setData(data.map(function (x) { return { time: x.time, value: x.close }; }));
   } else if (st === 'line') {
-    s = chart.addLineSeries({ color: '#3b82f6', lineWidth: 3, crosshairMarkerRadius: 5 });
+    s = chart.addLineSeries(Object.assign({ color: '#3b82f6', lineWidth: 3, crosshairMarkerRadius: 5 }, scaleOpt));
     s.setData(data.map(function (x) { return { time: x.time, value: x.close }; }));
   } else {
-    s = chart.addAreaSeries({ lineColor: '#3b82f6', lineWidth: 3, topColor: 'rgba(59,130,246,.35)', bottomColor: 'rgba(59,130,246,0)' });
+    s = chart.addAreaSeries(Object.assign({ lineColor: '#3b82f6', lineWidth: 3, topColor: 'rgba(59,130,246,.35)', bottomColor: 'rgba(59,130,246,0)' }, scaleOpt));
     s.setData(data.map(function (x) { return { time: x.time, value: x.close }; }));
   }
   return s;
@@ -796,7 +886,18 @@ function drawCP() {
     if ((!data || !data.length) && S.cp.emptyMsg) { S.lastData = null; $('#chart').innerHTML = '<div class="empty">' + esc(S.cp.emptyMsg(S.cpState)) + '</div>'; return; }
     var sparse = data.length <= 15 && !S.cpState.style && (S.cp.curToggle || S.cp.sparse); // عمليات قليلة: نقط على خط أوضح من شموع مسطحة
     makeChart($('#chart'), data, sparse ? 'dots' : S.cpState.style === 'line' ? 'area' : S.cp.forceStyle);
-    if (sparse) { var nt = $('#cpnote'); if (nt) { nt.style.display = ''; nt.textContent = t('few_pts').replace('{n}', data.length); } }
+    // نوتة قصّ المحور (v141) بتتضاف على نوتة الصفحة، مش بتمسحها: القمة الفعلية معلنة
+    var clipTxt = chartClipNoteTxt(chartRobustRange(data));
+    if (sparse || clipTxt) {
+      var nt = $('#cpnote');
+      if (nt) {
+        var notes = [];
+        if (nt.textContent) notes.push(nt.textContent);
+        if (sparse) notes.push(t('few_pts').replace('{n}', data.length));
+        if (clipTxt) notes.push(clipTxt);
+        nt.style.display = ''; nt.textContent = notes.join(' ');
+      }
+    }
   }).catch(function () {
     if (tok === S.ctok && $('#chart')) $('#chart').innerHTML = errBox('retrychart');
   });
@@ -2503,7 +2604,9 @@ function renderSalesTab(g, model) {
    ومش مقطع في الشريط (الشريط يفضل up/not/burned ومجموعه الأصلي). الرقم يظهر بس لو
    التعداد كامل (مجموع a بين 990 و1010) وطازج (u من ≤72 ساعة، إيقاع النماذج يومي) —
    غير كده «—» بصدق: ملف غايب (Creamy لسه)، تعداد ناقص (Hoarse)، أو قديم (Resistance).
-   ووقت الكارت بيبقى الأقدم بين see.json وsee/m لما رقم Crafted باين.
+   ووقت الكارت هو وقت أرقام i/t المعروضة بس (الحي لما يطبّق)، مش الأقدم مع
+   Crafted (v141): تقدير التعداد بيبان وقته صغير في صف Crafted نفسه مع ≈،
+   فالكارت ما يبانش قديم (07:44) وأرقامه الحية أحدث من كده بكتير.
    عدد مباشر (v136): سكربت التوليد بيحط cr (عدد القطع المكرافتة الحية من see.tg
    مباشرة) وcru (وقت جلبه بالثواني) في صف المجموعة في see.json للستة، بإيقاع cols
    (~3 ساعات). الصف يفضّل cr لو سليم (عدد صحيح >= 0، وcr <= t المعروض، وcru موجود
@@ -2511,7 +2614,7 @@ function renderSalesTab(g, model) {
    المثبت بيبان 0 مش «—»؛ أي cr غايب/غير سليم أو cru قديم/مستقبلي = رجوع لتقدير
    التعداد فوق، وغياب الاتنين = «—». التحقق من cr بيحصل وقت العرض ضد t المعروض
    نفسه، فلو الحي طبّق t أصغر من cr الرقم بيترفض ويرجع للتعداد. ووقت الكارت
-   يفضل الأقدم بين وقت i/t المعروض ووقت Crafted الباين (cru أو تعداد see/m).
+   وقت i/t المعروض بس (v141)، ووقت Crafted ما بيشدّوش لورا أبدًا.
    حي (v136 للستة، وv137 لكل مجموعات الكارت): طبقة ثالثة فوق نفس البنية —
    POST /api/supply {collection} بيرجع
    {ok, i, t, t0, burned, asOf (ثواني), source: live|stale} وبيكتب فوق i/t بس لو
@@ -2614,9 +2717,9 @@ function supplyCardHtml(g, seed, asofU) {
   var c = supplyCalc(g, seed); if (!c) return '';
   var pct = function (n) { return nf(n / c.t0 * 100, 1) + '%'; };
   var seg = function (cls, n) { return n > 0 ? '<i class="' + cls + '" style="flex:' + n + ' 1 0"></i>' : ''; };
-  var row = function (cls, label, n) {
-    return '<div class="sup-row"><span class="sup-dot ' + cls + '"></span><span class="sup-lb">' + label + '</span>' +
-      '<b class="sup-num">' + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
+  var row = function (cls, label, n, extra, prefix) {
+    return '<div class="sup-row"><span class="sup-dot ' + cls + '"></span><span class="sup-lb">' + label + (extra || '') + '</span>' +
+      '<b class="sup-num">' + (prefix || '') + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
   };
   // صف Crafted للستة اللي ليهم بذرة بس (v137): غيرهم كارت 3 صفوف من غير أي
   // عرض cr/تعداد حتى لو أرقام قديمة موجودة على الأوبجكت. للستة، الصف قبل
@@ -2633,7 +2736,14 @@ function supplyCardHtml(g, seed, asofU) {
       g.craftedU * 1000 - Date.now() <= 3600000) ? g.crafted : null;
     craftN = direct ? direct.n : censusN;
     craftU = direct ? direct.u : g.craftedU;
-    if (craftN !== null) craftRow = row('sup-craft', t('crafted'), craftN);
+    if (craftN !== null && direct) craftRow = row('sup-craft', t('crafted'), craftN);
+    else if (craftN !== null) {
+      // تقدير تعداد (v141): ≈ ووقت التعداد صغير تحت اسم الصف، عشان وقت
+      // الكارت فوق يفضل وقت الـsupply الحي لوحده من غير ما التقدير يبان لحظي
+      var craftAsof = supplyAsofTxt(craftU);
+      craftRow = row('sup-craft', t('crafted'), craftN,
+        craftAsof ? '<small class="sup-craft-asof">' + craftAsof + '</small>' : '', '≈ ');
+    }
     else if (g.crafted !== undefined) {
       craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
         '<b class="sup-num">—</b><span class="sup-pct sup-num">—</span></div>';
@@ -2642,12 +2752,9 @@ function supplyCardHtml(g, seed, asofU) {
         '<span class="sup-skel-line" style="min-width:64px"></span><span class="sup-pct"></span></div>';
     }
   }
-  // وقت الكارت = الأقدم بين وقت i/t المعروض ووقت Crafted الباين فعلًا (cru للمباشر،
-  // ووقت تعداد see/m للتقدير) — نفس قاعدة v135، المصدر الباين هو اللي وقته بيتحسب
+  // وقت الكارت = وقت i/t المعروض بس (الحي لما يطبّق، وإلا see) — v141:
+  // وقت Crafted (cru أو تعداد) ما بيشدّش وقت الكارت لورا، والتقدير وقته في صفه
   var effU = asofU;
-  if (craftN !== null && typeof asofU === 'number' && asofU > 0) {
-    effU = Math.min(asofU, craftU);
-  }
   var asof = supplyAsofTxt(effU);
   // effU = -1 معناها الجلب خلص وفشل ومفيش وقت معروف: مفيش سكيليتون معلّق
   var asofHtml = asof ? '<span class="sup-asof">' + asof + '</span>' : (effU === -1 ? '' : '<span class="sup-asof sup-skel-line"></span>');
@@ -2860,7 +2967,7 @@ function supplyMountHtml(g) {
 }
 function supplyPaint(g, seed) {
   // رسم ذري في نفس #supcard وبنفس البنية: الأرقام والشريط والوقت بيتبدلوا من غير قفز layout.
-  // وقت الكارت = وقت الأرقام المعروضة (supU/seeU)، وsupplyCardHtml بياخد الأقدم مع Crafted زي v135
+  // وقت الكارت = وقت الأرقام المعروضة (supU/seeU) بس، ووقت Crafted في صفه لو تقدير (v141)
   var el = $('#supcard');
   if (!el || el.dataset.gid !== String(g.id || '')) return false; // المستخدم مشي أو بدّل تاب
   if (!supplyCalc(g, seed)) return false; // لسه سكيليتون: الأرقام متخزّنة وهتبان لما مصدر يحسم
@@ -4574,6 +4681,17 @@ function exportChart() {
       c.fillText(fitText(c, sub, 300 * sc), cv.width - 28 * sc, 70 * sc);
       c.fillText(new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }), cv.width - 28 * sc, 112 * sc);
       c.drawImage(shot, 0, head);
+      // قصّ المحور معلن في الصورة المصدّرة زي الشارت الحي بالظبط (v141)
+      var clipTxt = chartClipNoteTxt(chartRobustRange(data));
+      if (clipTxt) {
+        c.save(); c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = '600 ' + 24 * sc + 'px ' + FONT;
+        var cw = c.measureText(clipTxt).width;
+        c.fillStyle = dark ? 'rgba(11,11,13,.72)' : 'rgba(255,255,255,.78)';
+        c.fillRect(18 * sc, head + 14 * sc, cw + 24 * sc, 40 * sc);
+        c.fillStyle = dark ? '#c4c7cc' : '#333';
+        c.fillText(clipTxt, 30 * sc, head + 35 * sc);
+        c.restore();
+      }
       c.save(); c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = dark ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.12)'; c.font = '800 ' + 70 * sc + 'px ' + FONT;
       var bw = 70 * sc * 1.3 + c.measureText('@' + CONFIG.BRAND).width; drawBrand(c, (cv.width - bw) / 2, head + shot.height / 2, 70 * sc, 0.18); c.restore();
       showImage(cv, CONFIG.BRAND + '-' + (cfg.fname || 'chart') + '.png');
