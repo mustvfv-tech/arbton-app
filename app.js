@@ -2466,7 +2466,7 @@ function renderSalesTab(g, model) {
     });
   };
 }
-/* ---------- كارت Supply (v134) ----------
+/* ---------- كارت Supply (v134 + صف Crafted في v135) ----------
    Upgraded = issued (i)، Not upgraded = total − issued، Burned = t0 الفعّال − total،
    والنسب من العرض الأصلي (t0 الفعّال = max(t0 المصدر، بذرة SUPPLY_SEED في data.js)).
    الكارت يظهر بس لو الأرقام سليمة (t0 >= t >= i) وفيه محروق فعلي أو المجموعة من الستة
@@ -2474,7 +2474,15 @@ function renderSalesTab(g, model) {
    ومفيش أصفار مخترعة أبدًا. الأرقام بتتحدّث بجلب see.json طازج عند فتح الهدية
    (jsonFresh: من غير لقطة محلية ولا كاش جلسة، وكاش عام واحد للملف كله)، ووقت آخر
    توليد للمصدر (u) باين صغير في الكارت، وبتاريخه لو مش النهاردة بتوقيت القاهرة —
-   دي صدق مستوى أ: صح حتى وقت آخر توليد (~3 ساعات إيقاع)، مش لحظي. */
+   دي صدق مستوى أ: صح حتى وقت آخر توليد (~3 ساعات إيقاع)، مش لحظي.
+   Crafted (v135): قطع موجودة فعلًا موديلها موديل كرافت (فئة L/E/R/U)، مش أحداث حرق
+   ومش مشتقة من المحروق أبدًا. المصدر see/m/<المجموعة>.json: حقل a لكل موديل هو
+   actualPermille (حصة الموديل بالألف من القطع الـupgraded الموجودة، مجموعها ≈1000)،
+   فالعدد = مجموع a لموديلات الفئات ÷ 1000 × issued، وده جزء من Upgraded فهو صف بس
+   ومش مقطع في الشريط (الشريط يفضل up/not/burned ومجموعه الأصلي). الرقم يظهر بس لو
+   التعداد كامل (مجموع a بين 990 و1010) وطازج (u من ≤72 ساعة، إيقاع النماذج يومي) —
+   غير كده «—» بصدق: ملف غايب (Creamy لسه)، تعداد ناقص (Hoarse)، أو قديم (Resistance).
+   ووقت الكارت بيبقى الأقدم بين see.json وsee/m لما رقم Crafted باين. */
 function supNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function supplyCalc(g, seed) {
   if (!g) return null;
@@ -2502,6 +2510,27 @@ function supplyAsofTxt(u, nowMs) {
     return t('supply_asof').replace('{t}', label);
   } catch (e) { return ''; }
 }
+function supplyCraftedCalc(sm, issued, nowMs) {
+  // عدد الـCrafted من تعداد see/m، أو null لو مفيش رقم صادق (الصف يعرض «—»)
+  if (!sm || !sm.m || typeof sm.m !== 'object') return null;
+  if (typeof issued !== 'number' || !isFinite(issued) || issued <= 0) return null;
+  var u = sm.u, now = typeof nowMs === 'number' ? nowMs : Date.now();
+  if (typeof u !== 'number' || !isFinite(u) || u <= 0) return null;
+  if (u * 1000 > now + 3600000) return null; // وقت من المستقبل = بيانات فاسدة
+  if (now - u * 1000 > 72 * 3600000) return null; // تعداد قديم: الناس بتكرافت والرقم هيبقى غلط
+  var sumA = 0, craftA = 0, tierN = 0, keys = Object.keys(sm.m);
+  for (var k = 0; k < keys.length; k++) {
+    var x = sm.m[keys[k]];
+    if (!x || typeof x.a !== 'number' || !isFinite(x.a) || x.a < 0) return null;
+    sumA += x.a;
+    if (x.t === 'L' || x.t === 'E' || x.t === 'R' || x.t === 'U') { craftA += x.a; tierN++; }
+  }
+  if (!tierN || !(craftA > 0)) return null; // مفيش موديلات كرافت في التعداد = مفيش رقم
+  if (sumA < 990 || sumA > 1010) return null; // تعداد ناقص (صفحات المصدر خلصت قبل المجموعة)
+  var n = Math.round(craftA / 1000 * issued);
+  if (!(n >= 0) || n > issued) return null; // جزء من الـupgraded، عمره ما يعدّيه
+  return { n: n, u: u };
+}
 function supplyCardHtml(g, seed, asofU) {
   var c = supplyCalc(g, seed); if (!c) return '';
   var pct = function (n) { return nf(n / c.t0 * 100, 1) + '%'; };
@@ -2510,15 +2539,37 @@ function supplyCardHtml(g, seed, asofU) {
     return '<div class="sup-row"><span class="sup-dot ' + cls + '"></span><span class="sup-lb">' + label + '</span>' +
       '<b class="sup-num">' + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
   };
-  var asof = supplyAsofTxt(asofU);
+  // صف Crafted قبل Burned: رقم، أو «—» لو مفيش تعداد صادق، أو سكيليتون صغير لحد ما الجلب يخلص
+  // الرقم بيبان بس لو تعداده لسه في حد الطزاجة (حماية من رقم راجع من لقطة محلية قديمة)
+  var craftN = (typeof g.crafted === 'number' && g.crafted >= 0 && g.crafted <= c.up &&
+    typeof g.craftedU === 'number' && g.craftedU > 0 &&
+    Date.now() - g.craftedU * 1000 <= 72 * 3600000 &&
+    g.craftedU * 1000 - Date.now() <= 3600000) ? g.crafted : null;
+  var craftRow;
+  if (craftN !== null) craftRow = row('sup-craft', t('crafted'), craftN);
+  else if (g.crafted !== undefined) {
+    craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
+      '<b class="sup-num">—</b><span class="sup-pct sup-num">—</span></div>';
+  } else {
+    craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
+      '<span class="sup-skel-line" style="min-width:64px"></span><span class="sup-pct"></span></div>';
+  }
+  // وقت الكارت = الأقدم بين مصدر الأرقام ومصدر التعداد لما رقم Crafted باين فعلًا
+  var effU = asofU;
+  if (craftN !== null && typeof asofU === 'number' && asofU > 0) {
+    effU = Math.min(asofU, g.craftedU);
+  }
+  var asof = supplyAsofTxt(effU);
+  // effU = -1 معناها الجلب خلص وفشل ومفيش وقت معروف: مفيش سكيليتون معلّق
+  var asofHtml = asof ? '<span class="sup-asof">' + asof + '</span>' : (effU === -1 ? '' : '<span class="sup-asof sup-skel-line"></span>');
   return '<div class="card sup" id="supcard" data-gid="' + esc(g.id || '') + '">' +
-    '<div class="sup-t">' + t('hub_supply') + (asof ? '<span class="sup-asof">' + asof + '</span>' : '<span class="sup-asof sup-skel-line"></span>') + '</div>' +
+    '<div class="sup-t">' + t('hub_supply') + asofHtml + '</div>' +
     '<div class="sup-nums">' +
       '<div><small>' + t('current_supply') + '</small><b class="sup-num">' + nf(c.t, 0) + '</b></div>' +
       '<div><small>' + t('init_supply') + '</small><b class="sup-num">' + nf(c.t0, 0) + '</b></div>' +
     '</div>' +
     '<div class="sup-bar">' + seg('sup-up', c.up) + seg('sup-not', c.notUp) + seg('sup-burn', c.burned) + '</div>' +
-    row('sup-up', t('ab_up'), c.up) + row('sup-not', t('not_upgraded'), c.notUp) + row('sup-burn', t('burned'), c.burned) +
+    row('sup-up', t('ab_up'), c.up) + row('sup-not', t('not_upgraded'), c.notUp) + craftRow + row('sup-burn', t('burned'), c.burned) +
     '</div>';
 }
 function supplySkeletonHtml(g) {
@@ -2528,6 +2579,7 @@ function supplySkeletonHtml(g) {
     '<div class="sup-nums"><div><small>' + t('current_supply') + '</small><span class="sup-skel-num"></span></div>' +
     '<div><small>' + t('init_supply') + '</small><span class="sup-skel-num"></span></div></div>' +
     '<div class="sup-bar sup-skel-bar"></div>' +
+    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
     '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
     '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
     '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div></div>';
@@ -2558,6 +2610,33 @@ function supplyFresh(g, seed, apply) {
 function supplyApplyFresh(g, d) { // نحدّث أوبجكت المجموعة نفسه عشان كل الأسطح تشوف نفس الرقم
   if (!d || !d.calc) return;
   g.issued = d.calc.i; g.total = d.calc.t; g.t0 = d.calc.t0; g.seeU = d.u;
+  // issued اتغيّر: نعيد حساب Crafted من نفس التعداد في كاش الجلب لو وصل قبل see.json
+  // (التعداد الخام مش بيتحط على أوبجكت المجموعة عشان ميتسرّبش للقطة localStorage)
+  var ce = SUP_CRAFT_FRESH[supNorm(g.official || g.name)];
+  if (ce && ce.sm) supplyApplyCrafted(g, ce.sm);
+}
+var SUP_CRAFT_FRESH = {}; // كاش لكل مجموعة لملف see/m بتاعها: dedup + نجاح 60 ثانية + backoff فشل 30 ثانية
+function supplyCraftedFresh(g, apply) {
+  var key = supNorm(g.official || g.name), now = Date.now(), e = SUP_CRAFT_FRESH[key];
+  if (e && e.sm && now - e.at < 60000) { apply(e.sm); return Promise.resolve(e.sm); }
+  if (e && e.fail && now - e.at < 30000) { apply(null); return Promise.resolve(null); }
+  if (e && e.p) return e.p.then(function (sm) { apply(sm); return sm; });
+  var p = Gifts.jsonFresh('see/m/' + key + '.json').then(function (sm) {
+    if (sm && sm.m && typeof sm.m === 'object') { SUP_CRAFT_FRESH[key] = { at: Date.now(), sm: sm }; return sm; }
+    SUP_CRAFT_FRESH[key] = { at: Date.now(), fail: true }; return null;
+  }).catch(function () { SUP_CRAFT_FRESH[key] = { at: Date.now(), fail: true }; return null; });
+  SUP_CRAFT_FRESH[key] = { at: now, p: p };
+  return p.then(function (sm) { apply(sm); return sm; });
+}
+function supplyApplyCrafted(g, sm) {
+  if (!sm) { // الجلب فشل: آخر رقم معروف يفضل طول ما تعداده لسه في حد الطزاجة، غير كده «—»
+    var keep = typeof g.crafted === 'number' && typeof g.craftedU === 'number' && Date.now() - g.craftedU * 1000 <= 72 * 3600000;
+    if (!keep) { g.crafted = null; g.craftedU = null; }
+    return;
+  }
+  var calc = supplyCraftedCalc(sm, g.issued);
+  if (calc) { g.crafted = calc.n; g.craftedU = calc.u; }
+  else { g.crafted = null; g.craftedU = null; } // تعداد غايب/ناقص/قديم = «—» بصدق
 }
 function supplyScope(g) { // المجموعة في نطاق الكارت؟ (بذرة أو محروق فعلي بالأرقام الحالية)
   var seed = Gifts.supplySeed(g);
@@ -2585,8 +2664,19 @@ function supplyMount(g) {
     } else if (!supplyCalc(g, seed)) {
       el.remove(); // الجلب فشل ومفيش أرقام معروفة: مفيش كارت، وصفوف «—» تفضل زي ما هي
     } else {
-      var sk = el.querySelector('.sup-skel-line'); if (sk) sk.remove(); // آخر رقم معروف يفضل، من غير سكيليتون معلّق
+      if (!g.seeU) g.seeU = -1; // مفيش وقت معروف: آخر رقم معروف يفضل من غير سكيليتون معلّق
+      el.outerHTML = supplyCardHtml(g, seed, g.seeU);
+      supplyDropDupRows();
     }
+  });
+  // تعداد Crafted بييجي بالتوازي من see/m، ووصوله بيرسم الكارت من جديد في نفس مكانه
+  supplyCraftedFresh(g, function (sm) {
+    supplyApplyCrafted(g, sm);
+    var el = $('#supcard');
+    if (!el || el.dataset.gid !== String(g.id || '')) return;
+    if (!supplyCalc(g, seed)) return; // لسه سكيليتون: الرقم متخزّن على المجموعة وهيبان مع الكارت
+    el.outerHTML = supplyCardHtml(g, seed, g.seeU);
+    supplyDropDupRows();
   });
 }
 function renderAboutTab(g) {
@@ -2699,7 +2789,7 @@ function vGift(tok) {
     var g = list.find(function (x) { return x.id === S.view.id; }); if (!g) return back();
     // كارت Supply: جلب see.json طازج من لحظة فتح التفاصيل (مش لما تاب Overview يتفتح)،
     // والفشل بيخلّي آخر أرقام معروفة زي ما هي — الصفحة عمرها ما بتتعلّق عليه
-    if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); }
+    if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) { supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); supplyCraftedFresh(g, function (sm) { supplyApplyCrafted(g, sm); }); } }
     var mp = S.view.model ? Gifts.models(g.id) : Promise.resolve(null), fb = null;
     if (S.view.model) mp = mp.then(function (ms) { // موديل من غير فلور: نستخدم آخر عملية بيع بدل "—"
       var m0 = ms && ms.find(function (x) { return x.name === S.view.model; });
