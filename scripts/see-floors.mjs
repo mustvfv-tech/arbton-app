@@ -1,25 +1,51 @@
 // see.tg /v1/floors → _out/see.json (المجموعات) و _out/see/m/<اسم>.json (النماذج)
 // MODE=cols (طلب مجموعات + 6 طلبات عدد كرافت مباشر /v1/gifts) | MODE=models (6 بفلتر صريح + حتى 14 صفحة).
 // بيوقف لما الطلبات المجانية تخلص (مفيش صرف فلوس).
+// الفشل الكلي (quota/auth/توكن مفقود) عمره ما يعدي ساكت: تشغيل يدوي = ::error:: وخروج 1،
+// ومجدول = ::warning:: وخروج 0 (من غير صرف ومن غير إزعاج أحمر كل 3 ساعات).
 import fs from "node:fs";
 const T = process.env.SEE_TOKEN, OUT = process.env.OUT_DIR || "_out", MODE = process.env.MODE || "cols";
-if (!T) { console.log("SEE_TOKEN missing"); process.exit(0); }
+const MANUAL = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" || process.env.TRIGGER === "workflow_dispatch";
+let free = 99, freeKnown = false, reqs = 0, dead = ""; // dead = سبب وقف الطلبات (quota/auth/صرف) — بعدها مفيش أي طلب تاني
+const freeStr = () => freeKnown ? String(free) : "unknown (est " + free + ")";
+function failVisible(msg) {
+  console.log((MANUAL ? "::error::" : "::warning::") + msg + " [free-remaining=" + freeStr() + ", requests=" + reqs + (dead ? ", cause=" + dead : "") + "]");
+  process.exit(MANUAL ? 1 : 0);
+}
+if (!T) failVisible("SEE_TOKEN missing — nothing fetched, data NOT updated");
 const norm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const r1 = n => n == null ? null : Math.round(n * 100) / 100;
 // مجموعات الكرافت الستة: عددها المباشر في cols، وتعداد نماذجها بفلتر صريح في models
 const CRAFT = ["Myth Mask", "Resistance Dog", "Hoarse Horse", "Creamy Bowl", "Desk Calendar", "Jingle Bells"];
 const slugOf = name => String(name).replace(/[^A-Za-z0-9]/g, "");
-let free = 99, reqs = 0; // reqs = عدد طلبات kartoshka في التشغيل ده (للحصة المجانية 100/يوم)
+// reqs = عدد طلبات kartoshka في التشغيل ده (للحصة المجانية 100/يوم)
+function noteResponse(r) {
+  const f = r.headers.get("x-free-remaining");
+  if (f != null && Number.isFinite(+f)) { free = +f; freeKnown = true; } else free--; // مفيش هيدر = تقدير محلي بينقص، مش 99 ثابتة
+  const cost = r.headers.get("x-request-cost");
+  if (cost != null && +cost > 0) { console.log("::warning::paid request seen, cost", cost, "— stopping all further requests"); dead = "paid-spend"; }
+  if (!r.ok) {
+    if (r.status === 401 || r.status === 403) dead = "auth HTTP " + r.status;
+    else if (r.status === 402 || r.status === 429) dead = "quota HTTP " + r.status;
+  }
+}
 async function get(q) {
-  if (free <= 0) { console.log("free quota used up — stop"); return null; }
+  if (dead) { console.log("skip request (stopped:", dead + ")", q); return null; }
+  if (freeKnown && free <= 0) { dead = "quota (free-remaining=0)"; console.log("free quota used up — stop"); return null; }
   reqs++;
-  const r = await fetch("https://kartoshka.free/v1/floors?" + q, { headers: { Authorization: "Bearer " + T } });
-  const f = r.headers.get("x-free-remaining"); if (f != null) free = +f;
-  console.log("GET", q, r.status, "free-left", f, "cost", r.headers.get("x-request-cost"));
-  if (!r.ok) return null;
-  const j = await r.json(); await sleep(1200);
-  return j && j.ok ? j.result : null;
+  let r;
+  try {
+    r = await fetch("https://kartoshka.free/v1/floors?" + q, { headers: { Authorization: "Bearer " + T } });
+  } catch (e) { console.log("GET", q, "fetch failed:", e && e.message); await sleep(1200); return null; }
+  noteResponse(r);
+  console.log("GET", q, r.status, "free-left", freeStr(), "cost", r.headers.get("x-request-cost"));
+  if (!r.ok) { await sleep(1200); return null; }
+  let j = null;
+  try { j = await r.json(); } catch { console.log("GET", q, "unparseable json"); await sleep(1200); return null; }
+  await sleep(1200);
+  if (!j || !j.ok) { console.log("GET", q, "ok:false / bad shape"); return null; }
+  return j.result;
 }
 // شكل رد /v1/gifts مش متجرب حي: نقبل بس الأشكال الموثقة ({ok,result:{total|totalCount,items}} أو total على السطح)
 // وأي شكل تاني = فشل (القيمة القديمة تفضل)، وبنطبع مفاتيح الشكل بس — التوكن عمره ما بيطبع
@@ -43,15 +69,16 @@ function giftsTotal(j) {
   return { ok: true, total: vals[0] };
 }
 async function getCrafted(name) {
-  if (free <= 0) { console.log("free quota used up — stop"); return null; }
+  if (dead) { console.log("skip crafted (stopped:", dead + ")", name); return null; }
+  if (freeKnown && free <= 0) { dead = "quota (free-remaining=0)"; console.log("free quota used up — stop"); return null; }
   const q = "collection=" + slugOf(name) + "&crafted=true&burned=false&limit=1";
   reqs++;
   let r;
   try {
     r = await fetch("https://kartoshka.free/v1/gifts?" + q, { headers: { Authorization: "Bearer " + T } });
   } catch (e) { console.log("GET gifts", q, "fetch failed:", e && e.message); await sleep(1200); return null; }
-  const f = r.headers.get("x-free-remaining"); if (f != null) free = +f;
-  console.log("GET gifts", q, r.status, "free-left", f, "cost", r.headers.get("x-request-cost"));
+  noteResponse(r);
+  console.log("GET gifts", q, r.status, "free-left", freeStr(), "cost", r.headers.get("x-request-cost"));
   if (!r.ok) { await sleep(1200); return null; }
   let j = null;
   try { j = await r.json(); } catch { console.log("gifts bad shape", name, "keys: (unparseable json)"); await sleep(1200); return null; }
@@ -64,7 +91,7 @@ const mkOf = (x, price) => Object.fromEntries((x.markets || []).map(m => [m.mark
 fs.mkdirSync(OUT + "/see/m", { recursive: true });
 if (MODE === "cols") {
   const res = await get("by=collection&limit=500");
-  if (!res) process.exit(0);
+  if (!res || !(res.items || []).length) failVisible("cols fetch failed — see.json NOT updated");
   const cols = {};
   // العرض الأصلي (initial supply) = أكبر إجمالي اتسجّل قبل كده (أو قيمة يدوية من extra-supply.json) → المحروق = الأصلي − الحالي
   let prevCols = {}; try { prevCols = JSON.parse(fs.readFileSync(OUT + "/see.json", "utf8")).cols || {}; } catch {}
@@ -88,10 +115,15 @@ if (MODE === "cols") {
   }
   // عدد الكرافت المباشر للستة (cr + وقت جلبه cru): فشل/شكل وحش/قيمة مرفوضة = القديم يفضل زي ما هو، عمره ما يتصفر
   // التحقق cr <= t (مش <= i لأن i بتاع see.tg بيتأخر في الجديد وعدد الكرافت ممكن يعديه بصدق)
+  // الستة بيشتغلوا بس لو المجاني المتبقي يكفيهم كلهم: أقل من كده = تخطي هادي ونشر cols بالقديم،
+  // بدل حرق اللي فاضل على تحديث جزئي وترك التشغيلات الجاية من غير حصة
+  const craftedNeeded = CRAFT.filter(name => cols[norm(name)]).length;
+  const craftedSkipped = !dead && free < craftedNeeded;
+  if (craftedSkipped) console.log("::warning::crafted skipped: free-remaining=" + freeStr() + " < needed=" + craftedNeeded + " — publishing cols with carry-over cr/cru");
   for (const name of CRAFT) {
     const k = norm(name), c = cols[k], prev = prevCols[k] || {};
     if (!c) { console.log("crafted: not in see.tg list:", name); continue; }
-    const total = await getCrafted(name);
+    const total = craftedSkipped ? null : await getCrafted(name);
     if (total != null && Number.isInteger(total) && total >= 0 && typeof c.t === "number" && total <= c.t) {
       c.cr = total; c.cru = Math.floor(Date.now() / 1000);
       console.log("crafted", name, total);
@@ -104,7 +136,8 @@ if (MODE === "cols") {
     }
   }
   fs.writeFileSync(OUT + "/see.json", JSON.stringify({ u: Math.floor(Date.now() / 1000), cols }));
-  console.log("collections:", Object.keys(cols).length, "kartoshka requests:", reqs);
+  console.log("collections:", Object.keys(cols).length, "kartoshka requests:", reqs, "free-remaining:", freeStr());
+  if (dead) console.log("::warning::cols published but crafted incomplete (" + dead + ") — cr/cru carried over [free-remaining=" + freeStr() + ", requests=" + reqs + "]");
 } else {
   const by = {}, craftBy = {}; let off = 0, total = 1, pages = 0, got = 0;
   const ingest = (items, target = by) => { for (const x of items) {
@@ -176,5 +209,7 @@ if (MODE === "cols") {
     if (stamp !== u) console.log("models incomplete, keep old u:", k, "sum-a", Math.round(sumA(m) * 100) / 100, "u", stamp);
     fs.writeFileSync(file, JSON.stringify({ u: stamp, m }));
   }
-  console.log("models:", got, "of", total, "collections:", Object.keys(by).length, "kartoshka requests:", reqs);
+  console.log("models:", got, "of", total, "collections:", Object.keys(by).length, "kartoshka requests:", reqs, "free-remaining:", freeStr());
+  if (!got) failVisible("models fetch got nothing — model files NOT updated");
+  if (dead) console.log("::warning::models published partial (" + dead + ") [free-remaining=" + freeStr() + ", requests=" + reqs + "]");
 }
