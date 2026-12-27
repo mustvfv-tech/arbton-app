@@ -1885,7 +1885,7 @@ function gmScanCol(g, from, cnt, light, short) {
         if (!R.length) return;
         if (!(ref > 0) && m0 > 0) ref = m0;
         GM.seen[x[0]] = 1;
-        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, R: R, np: np, disc: ref > 0 ? (ref - price) / ref * 100 : 0, ref: ref, fam: fm, cs: cs, b: GM.batch });
+        out.push({ g: g, slug: x[0], num: num, model: model, bd: bd, sym: x[4], price: price, mk: mk, link: x[6] || '', R: R, np: np, disc: ref > 0 ? (ref - price) / ref * 100 : 0, ref: ref, fam: fm, cs: cs, b: GM.batch });
       }); }); });
       return { out: out, total: names.length + nums.length, next: from + slice.length + nsl.length };
     });
@@ -1961,7 +1961,7 @@ function paintGem() {
   var RT = { under: 'r_under', rare: 'r_rare', num: 'r_num', color: 'r_color', black: 'r_black' };
   var cards = L.map(function (x) {
     var chips = x.R.map(function (k) { return '<span class="rc">' + t(RT[k]) + (k === 'color' && x.cs != null ? ' ' + x.cs + '/100' : '') + '</span>'; }).join('');
-    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '" data-mk="' + esc(x.mk || '') + '" data-col="' + esc(x.g.name) + '" data-model="' + esc(x.model || '') + '" data-bdn="' + esc(x.bd || '') + '" data-price="' + esc(String(x.price)) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + (x.b && x.b === GM.batch ? ' <span class="rc hot">NEW</span>' : '') + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
+    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '" data-mk="' + esc(x.mk || '') + '" data-link="' + esc(x.link || '') + '" data-col="' + esc(x.g.name) + '" data-model="' + esc(x.model || '') + '" data-bdn="' + esc(x.bd || '') + '" data-price="' + esc(String(x.price)) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + (x.b && x.b === GM.batch ? ' <span class="rc hot">NEW</span>' : '') + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
       '<div class="gmp">' + GEM + nf(x.price, 2) + (x.ref > 0 ? ' <span class="pill ' + (x.disc >= 0 ? 'up' : 'down') + '">' + (x.disc >= 0 ? '−' : '+') + nf(Math.abs(x.disc), 1) + '%</span>' : '') + '</div><small>' + mkTag(x.mk, mkName(x.mk)) + (x.ref > 0 ? ' · ' + t('gm_ref') + ' ' + nf(x.ref, 2) + ' (' + (x.price <= x.ref ? '−' : '+') + nf(Math.abs(x.ref - x.price), 2) + ')' : '') + '</small>' + (x.R.length >= 2 ? '<div class="rc hot">🔥🔥 ' + t('gm_strong') + '</div>' : '') + '<div class="rcs">' + chips + '</div></div></div>';
   }).join('');
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px"><span style="display:inline-flex;align-items:center;gap:6px">' + TIC_OPP + t('gm_title') + '</span></div></div><div class="note">' + t('gm_note') + '</div>' +
@@ -1998,7 +1998,7 @@ function paintApr() {
     body = '<div class="card" style="padding:14px;text-align:center">' + '<div style="width:112px;margin:0 auto">' + gsTile(r.g.name, r.model, r.bd, 'pf', true) + '</div><div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
       '<div style="margin-top:10px;font-size:13px;color:var(--muted)">' + t('ap_est') + '</div><div style="font-size:26px;font-weight:800;color:var(--accent)">' + (r.est ? GEM + nf(r.est, 2) : '—') + '</div><small style="color:var(--muted)">' + t(r.basis) + '</small></div>' +
       (aprSpecial(r.num) ? '<div class="note" style="margin:0 0 8px">🔢 ' + t('ap_special').replace('{n}', esc(r.num)) + '</div>' : '') + (r.cscore != null ? '<div class="card" style="padding:8px 12px"><div class="kv"><span>🎨 ' + t('ap_color') + '</span><b class="' + (r.cscore >= GM_COLOR_MIN ? 'up-t' : '') + '">' + r.cscore + '/100</b></div></div>' : '') + '<div class="card" style="padding:8px 12px">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + (x[2] ? ' <small>(' + x[2] + ')</small>' : '') + '</span><b>' + (x[1] > 0 ? gv(x[1]) : '—') + '</b></div>'; }).join('') + '</div>' +
-      (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '" data-mk="' + esc(x.mk || '') + '" data-col="' + esc(r.g.name) + '" data-model="' + esc(r.model || '') + '" data-bdn="' + esc(r.bd || '') + '" data-price="' + esc(String(x.price)) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
+      (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '" data-mk="' + esc(x.mk || '') + '" data-link="' + esc(x.link || '') + '" data-col="' + esc(r.g.name) + '" data-model="' + esc(r.model || '') + '" data-bdn="' + esc(r.bd || '') + '" data-price="' + esc(String(x.price)) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
       aprMore(r) + '<div class="pacts"><button class="chip on" data-act="aprpf">➕ ' + t('ap_addpf') + '</button></div>';
   }
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">🧮 ' + t('ap_title') + '</div></div><div class="note">' + t('ap_note') + '</div>' +
@@ -2029,7 +2029,7 @@ function aprRun(slug) {
       var mc = z[3] || {}, ck = gmNorm(g.name), bk2 = String(bd).toLowerCase(), cscore = gmColorMatch(mc, ck, model, bk2);
       var mfv = 0; (z[0] || []).forEach(function (m) { if (m.name === model && m.floor > 0) mfv = m.floor; });
       var sr = (z[1] && z[1].rows) || [], csAll = sr.filter(function (x) { return x[4] === model && String(x[5]).toLowerCase() === bd.toLowerCase() && x[1] > 0; }), cs = csAll.slice(0, 5), ms = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 8);
-      var list = [], cmb = 0; if (z[2] && z[2].ok && z[2].data) Object.keys(z[2].data).forEach(function (mk) { (z[2].data[mk] || []).forEach(function (x) { if (+x[5] > 0) { list.push({ mk: mk, slug: x[0], price: +x[5] }); if (!cmb || +x[5] < cmb) cmb = +x[5]; } }); });
+      var list = [], cmb = 0; if (z[2] && z[2].ok && z[2].data) Object.keys(z[2].data).forEach(function (mk) { (z[2].data[mk] || []).forEach(function (x) { if (+x[5] > 0) { list.push({ mk: mk, slug: x[0], price: +x[5], link: x[6] || '' }); if (!cmb || +x[5] < cmb) cmb = +x[5]; } }); });
       list.sort(function (a, b) { return a.price - b.price; });
       var mAll = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 10), c10 = csAll.slice(0, 10), csv = cs.length >= 3 ? gmMedian(cs.map(function (x) { return x[1]; })) : 0, msv = ms.length >= 3 ? gmMedian(ms.map(function (x) { return x[1]; })) : 0;
       var est = 0, basis = '';
@@ -3509,7 +3509,7 @@ function vSettings() {
     '<button class="promo" data-act="grp" style="background:linear-gradient(135deg,var(--card),#7c4a1b55)"><span class="si" style="background:#f97316">' + ICON.users + '</span><b>' + t('to_group') + '</b><small>' + t('to_group_sub') + '</small></button>' +
     '<button class="promo" data-act="chn" style="background:linear-gradient(135deg,var(--card),#1b3f7c55)"><span class="si" style="background:#3b82f6">' + ICON.mega + '</span><b>' + t('to_channel') + '</b><small>' + t('to_channel_sub') + '</small></button></div>' +
     '<div style="text-align:center;margin-top:10px"><button class="chip" data-act="diag">' + t('diagnostics') + '</button> <button class="chip" data-act="stat">📊 ' + t('st_title') + '</button></div>' +
-    '<div class="attr">' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>' + t('images_credit') + ': <a href="#" data-act="credit" style="color:var(--accent)">@GiftChanges</a><br>NFT: <a href="https://opensea.io" target="_blank" rel="noopener" style="color:var(--accent)">OpenSea</a><br>Powered by <a href="https://www.coingecko.com" target="_blank" rel="noopener" style="color:var(--accent)">CoinGecko</a><br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
+    '<div class="attr">' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>NFT: <a href="https://opensea.io" target="_blank" rel="noopener" style="color:var(--accent)">OpenSea</a><br>Powered by <a href="https://www.coingecko.com" target="_blank" rel="noopener" style="color:var(--accent)">CoinGecko</a><br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
 }
 
 /* ---------- actions ---------- */
@@ -3787,7 +3787,6 @@ var A = {
   nft: function (v) { if (v) openTg('https://t.me/nft/' + encodeURIComponent(v)); },
   cpmodels: function () { go({ type: 'models', id: S.cp.gid }); },
   // gifts
-  credit: function (v, el, e) { if (e && e.preventDefault) e.preventDefault(); openTg('https://t.me/GiftChanges'); },
   diag: function () {
     modal('<h3>' + t('diagnostics') + '</h3><div id="dg" class="loading">' + t('loading') + '</div>');
     Promise.all([Gifts.diagnose(), apiOn() ? apiPost('/api/gs', { kind: 'diag' }).catch(function () { return null; }) : Promise.resolve(null)]).then(function (z) {
@@ -3863,13 +3862,16 @@ var A = {
     if (!v) return; var d = (el && el.dataset) || {}, mk = d.mk || '', col = d.col || '', model = d.model || '', bd = d.bdn || '', price = +d.price || 0, num = String(v).split('-').pop(), link = d.link || '';
     var hasNum = /^\d+$/.test(num) && String(v).indexOf('-') > 0, g = col && giftByName(col);
     var MB = { portals: 'https://t.me/portals/market', mrkt: 'https://t.me/mrkt/app' };
-    // MRKT بيفتح الهدية نفسها بـ startapp=<collection-slug>-<number> بصيغة
-    // slug المجموعة الصغيرة بشرطات (Creamy Bowl -> creamy-bowl-3202)،
-    // مش slug الـNFT (CreamyBowl-3202 بيفتح السوق العام — تجربة مصطفى 27/12).
-    var mrktSlug = col ? col.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : '';
-    var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link :
-      (mk === 'mrkt' && hasNum && mrktSlug ? MB.mrkt + '?startapp=' + mrktSlug + '-' + num : MB[mk] || ''),
-      nft = hasNum ? 'https://t.me/nft/' + v : '';
+    // رابط الهدية نفسها بييجي من السيرفر في data-link بس، بصيغته المثبتة:
+    // MRKT ‏startapp=<dashed UUID> وPortals ‏startapp=gift_<dashed UUID>.
+    // slug المجموعة (creamy-bowl-<number>) فشل في تجربة مصطفى فاتشال خالص؛
+    // من غير رابط سيرفر صالح بنفتح السوق العام بدل رابط مخترع.
+    var UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', srv = '';
+    if (mk === 'mrkt') srv = new RegExp('^https://t\\.me/mrkt/app\\?startapp=' + UUID + '$').test(link) ? link : '';
+    else if (mk === 'portals') srv = new RegExp('^https://t\\.me/portals/market\\?startapp=gift_' + UUID + '$').test(link) ? link : '';
+    else if (/^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0) srv = link;
+    var murl = srv || MB[mk] || '';
+    var nft = hasNum ? 'https://t.me/nft/' + v : '';
     S.gsAct = { v: v, col: col, model: model, bd: bd, price: price, murl: murl, nft: nft };
     modal('<h3>' + esc(col ? col + (hasNum ? ' #' + num : '') : v) + '</h3>' +
       '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">' + gsTile(col, model, bd, 'pf', true) + '<div><div>' + esc([model, bd].filter(Boolean).join(' · ')) + '</div><div style="font-weight:800;font-size:18px;margin-top:4px">' + GEM + nf(price, 2) + '</div><small style="color:var(--muted)">' + (mk ? mkTag(mk, GS_MKN[mk] || mk) : '') + '</small></div></div>' +
