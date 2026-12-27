@@ -1961,7 +1961,7 @@ function paintGem() {
   var RT = { under: 'r_under', rare: 'r_rare', num: 'r_num', color: 'r_color', black: 'r_black' };
   var cards = L.map(function (x) {
     var chips = x.R.map(function (k) { return '<span class="rc">' + t(RT[k]) + (k === 'color' && x.cs != null ? ' ' + x.cs + '/100' : '') + '</span>'; }).join('');
-    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + (x.b && x.b === GM.batch ? ' <span class="rc hot">NEW</span>' : '') + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
+    return '<div class="gmc" data-act="gsact" data-v="' + esc(x.slug) + '" data-mk="' + esc(x.mk || '') + '" data-col="' + esc(x.g.name) + '" data-model="' + esc(x.model || '') + '" data-bdn="' + esc(x.bd || '') + '" data-price="' + esc(String(x.price)) + '">' + gsTile(x.g.name, x.model, x.bd, 'pf') + '<div class="gmi"><b>' + esc(x.g.name) + ' #' + esc(x.num) + (x.b && x.b === GM.batch ? ' <span class="rc hot">NEW</span>' : '') + '</b><small>' + esc([x.model, x.bd].filter(Boolean).join(' · ')) + '</small>' +
       '<div class="gmp">' + GEM + nf(x.price, 2) + (x.ref > 0 ? ' <span class="pill ' + (x.disc >= 0 ? 'up' : 'down') + '">' + (x.disc >= 0 ? '−' : '+') + nf(Math.abs(x.disc), 1) + '%</span>' : '') + '</div><small>' + mkTag(x.mk, mkName(x.mk)) + (x.ref > 0 ? ' · ' + t('gm_ref') + ' ' + nf(x.ref, 2) + ' (' + (x.price <= x.ref ? '−' : '+') + nf(Math.abs(x.ref - x.price), 2) + ')' : '') + '</small>' + (x.R.length >= 2 ? '<div class="rc hot">🔥🔥 ' + t('gm_strong') + '</div>' : '') + '<div class="rcs">' + chips + '</div></div></div>';
   }).join('');
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px"><span style="display:inline-flex;align-items:center;gap:6px">' + TIC_OPP + t('gm_title') + '</span></div></div><div class="note">' + t('gm_note') + '</div>' +
@@ -1998,7 +1998,7 @@ function paintApr() {
     body = '<div class="card" style="padding:14px;text-align:center">' + '<div style="width:112px;margin:0 auto">' + gsTile(r.g.name, r.model, r.bd, 'pf', true) + '</div><div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
       '<div style="margin-top:10px;font-size:13px;color:var(--muted)">' + t('ap_est') + '</div><div style="font-size:26px;font-weight:800;color:var(--accent)">' + (r.est ? GEM + nf(r.est, 2) : '—') + '</div><small style="color:var(--muted)">' + t(r.basis) + '</small></div>' +
       (aprSpecial(r.num) ? '<div class="note" style="margin:0 0 8px">🔢 ' + t('ap_special').replace('{n}', esc(r.num)) + '</div>' : '') + (r.cscore != null ? '<div class="card" style="padding:8px 12px"><div class="kv"><span>🎨 ' + t('ap_color') + '</span><b class="' + (r.cscore >= GM_COLOR_MIN ? 'up-t' : '') + '">' + r.cscore + '/100</b></div></div>' : '') + '<div class="card" style="padding:8px 12px">' + rows.map(function (x) { return '<div class="kv"><span>' + x[0] + (x[2] ? ' <small>(' + x[2] + ')</small>' : '') + '</span><b>' + (x[1] > 0 ? gv(x[1]) : '—') + '</b></div>'; }).join('') + '</div>' +
-      (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
+      (r.list.length ? '<div class="lbl">' + t('ap_listed') + '</div><div class="card" style="padding:6px 12px">' + r.list.map(function (x) { return '<div class="kv" data-act="gsact" data-v="' + esc(x.slug) + '" data-mk="' + esc(x.mk || '') + '" data-col="' + esc(r.g.name) + '" data-model="' + esc(r.model || '') + '" data-bdn="' + esc(r.bd || '') + '" data-price="' + esc(String(x.price)) + '"><span>' + mkTag(x.mk, mkName(x.mk)) + ' #' + esc(String(x.slug).split('-').pop()) + '</span><b>' + gv(x.price) + '</b></div>'; }).join('') + '</div>' : '<div class="note">' + t('ap_nolist') + '</div>') +
       aprMore(r) + '<div class="pacts"><button class="chip on" data-act="aprpf">➕ ' + t('ap_addpf') + '</button></div>';
   }
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">🧮 ' + t('ap_title') + '</div></div><div class="note">' + t('ap_note') + '</div>' +
@@ -2569,14 +2569,22 @@ function supplyCraftedCalc(sm, issued, nowMs) {
   if (typeof u !== 'number' || !isFinite(u) || u <= 0) return null;
   if (u * 1000 > now + 3600000) return null; // وقت من المستقبل = بيانات فاسدة
   if (now - u * 1000 > 72 * 3600000) return null; // تعداد قديم: الناس بتكرافت والرقم هيبقى غلط
-  var sumA = 0, craftA = 0, tierN = 0, keys = Object.keys(sm.m);
+  var sumA = 0, craftA = 0, tierN = 0, nullN = 0, keys = Object.keys(sm.m);
   for (var k = 0; k < keys.length; k++) {
     var x = sm.m[keys[k]];
-    if (!x || typeof x.a !== 'number' || !isFinite(x.a) || x.a < 0) return null;
+    if (!x || typeof x !== 'object') return null;
+    var isTier = x.t === 'L' || x.t === 'E' || x.t === 'R' || x.t === 'U';
+    // a:null لموديل عادي بس (حصته أصغر من دقة المصدر، زي Creamy أول يوم) ما
+    // يبوّظش التعداد كله: بنتجاهله، وبوابة مجموع الحصص الرقمية تحت هي إثبات
+    // الاكتمال — لو الحصص الناقصة ليها وزن حقيقي المجموع هينزل عن 990 ويترفض.
+    // a:null لموديل كرافت أو أي قيمة فاسدة تانية = رفض كامل زي ما كان
+    if (x.a === null && !isTier) { nullN++; continue; }
+    if (typeof x.a !== 'number' || !isFinite(x.a) || x.a < 0) return null;
     sumA += x.a;
-    if (x.t === 'L' || x.t === 'E' || x.t === 'R' || x.t === 'U') { craftA += x.a; tierN++; }
+    if (isTier) { craftA += x.a; tierN++; }
   }
   if (!tierN || !(craftA > 0)) return null; // مفيش موديلات كرافت في التعداد = مفيش رقم
+  if (nullN > keys.length / 2) return null; // أغلب التعداد بلا حصص = مصدر مش مكتمل
   if (sumA < 990 || sumA > 1010) return null; // تعداد ناقص (صفحات المصدر خلصت قبل المجموعة)
   var n = Math.round(craftA / 1000 * issued);
   if (!(n >= 0) || n > issued) return null; // جزء من الـupgraded، عمره ما يعدّيه
@@ -3855,7 +3863,11 @@ var A = {
     if (!v) return; var d = (el && el.dataset) || {}, mk = d.mk || '', col = d.col || '', model = d.model || '', bd = d.bdn || '', price = +d.price || 0, num = String(v).split('-').pop(), link = d.link || '';
     var hasNum = /^\d+$/.test(num) && String(v).indexOf('-') > 0, g = col && giftByName(col);
     var MB = { portals: 'https://t.me/portals/market', mrkt: 'https://t.me/mrkt/app' };
-    var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link : MB[mk] || '', nft = hasNum ? 'https://t.me/nft/' + v : '';
+    // MRKT بيفتح الهدية نفسها بـ startapp=<slug>-<number> (نفس slug الـNFT)؛
+    // من غيره الزرار بيودي لصفحة السوق العامة. slug سليم الشكل بس، وإلا fallback
+    var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link :
+      (mk === 'mrkt' && /^[A-Za-z0-9]+-\d+$/.test(v) ? MB.mrkt + '?startapp=' + v : MB[mk] || ''),
+      nft = hasNum ? 'https://t.me/nft/' + v : '';
     S.gsAct = { v: v, col: col, model: model, bd: bd, price: price, murl: murl, nft: nft };
     modal('<h3>' + esc(col ? col + (hasNum ? ' #' + num : '') : v) + '</h3>' +
       '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">' + gsTile(col, model, bd, 'pf', true) + '<div><div>' + esc([model, bd].filter(Boolean).join(' · ')) + '</div><div style="font-weight:800;font-size:18px;margin-top:4px">' + GEM + nf(price, 2) + '</div><small style="color:var(--muted)">' + (mk ? mkTag(mk, GS_MKN[mk] || mk) : '') + '</small></div></div>' +
