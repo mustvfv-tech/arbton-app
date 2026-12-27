@@ -557,6 +557,8 @@ function render() {
     if (v.type === 'stat') return vStat(tok);
     if (v.type === 'apr') return vApr(tok);
     if (v.type === 'models') return vModels(tok);
+    if (v.type === 'glist') return vGlist(tok);
+    if (v.type === 'gstats') return vGstats(tok);
     if (v.type === 'portfolio') return vPortfolio(tok);
   }
   ({ crypto: vCrypto, gifts: vGifts, hush: vHush, portfolio: vPfTab, stickers: vStickers, profile: vProfile, settings: vSettings, tour: vTour })[S.tab](tok);
@@ -1521,6 +1523,298 @@ function gramLoad() {
   fetch('https://api.coingecko.com/api/v3/coins/the-open-network/market_chart?vs_currency=usd&days=1').then(function (r) { return r.json(); }).then(function (j) { done((j.prices || []).map(function (x) { return x[1]; })); })
     .catch(function () { return fetch('https://api.binance.com/api/v3/klines?symbol=GRAMUSDT&interval=30m&limit=48').then(function (r) { return r.json(); }).then(function (k) { if (!Array.isArray(k)) throw 0; done(k.map(function (x) { return +x[4]; })); }); }).catch(function () {});
 }
+/* ---------- Gifts hero (v143): أعلى 5 مجموعات بحجم 24 ساعة أعلى صفحة الهدايا ----------
+   المصدر: loadExtra() المشترك (opps.json cols: v1=حجم 24س، c1=عدد مبيعات 24س)،
+   والفلور/تغيّر اليوم من S.cache.gifts الحي. بيظهر في التابات العادية بس
+   (مش deals/top/rank). السكيليتون في نفس المكان والمقاسات لحد ما الداتا تيجي،
+   والصور lazy (gImg) عشان الموبايلات الضعيفة. */
+var GHERO = { sel: 0, id: null };
+function heroTop(ex) {
+  var cols = (ex && ex.opps && ex.opps.cols) || (ex && ex.top && ex.top.cols) || {};
+  var norm = {};
+  Object.keys(cols).forEach(function (n) { norm[String(n).toLowerCase().replace(/[^a-z0-9]/g, '')] = cols[n]; });
+  return (S.cache.gifts || []).map(function (g) {
+    var r = cols[g.name] || norm[String(g.name).toLowerCase().replace(/[^a-z0-9]/g, '')] || {};
+    return { g: g, v1: +r.v1 || 0, c1: +r.c1 || 0 };
+  }).filter(function (x) { return x.v1 > 0; })
+    .sort(function (a, b) { return b.v1 - a.v1 || b.c1 - a.c1; }).slice(0, 5);
+}
+function heroSkeletonHtml() {
+  var th = '';
+  for (var i = 0; i < 5; i++) th += '<span class="gh-th gh-skel"></span>';
+  return '<section class="ghero" aria-busy="true"><div class="gh-top"><span class="gh-skel gh-sk-t"></span></div>' +
+    '<div class="gh-main"><span class="gh-skel gh-sk-img"></span><div class="gh-info">' +
+    '<span class="gh-skel gh-sk-n"></span><span class="gh-skel gh-sk-s"></span></div></div>' +
+    '<div class="gh-stats"><span class="gh-skel gh-sk-st"></span><span class="gh-skel gh-sk-st"></span><span class="gh-skel gh-sk-st"></span></div>' +
+    '<div class="gh-btns"><span class="gh-skel gh-sk-b"></span><span class="gh-skel gh-sk-b"></span></div>' +
+    '<div class="gh-strip">' + th + '</div></section>';
+}
+function heroHtml(items) {
+  if (!items.length) return '';
+  // الاختيار بالهدية نفسها مش بالترتيب: لو التحديث بدّل ترتيب الخمسة،
+  // اللي المستخدم اختاره يفضل هو المعروض (والضغطة بتصفّر id في A.ghero)
+  var byId = GHERO.id ? items.findIndex(function (y) { return y.g.id === GHERO.id; }) : -1;
+  var sel = byId >= 0 ? byId : Math.min(Math.max(GHERO.sel || 0, 0), items.length - 1);
+  GHERO.sel = sel; GHERO.id = items[sel].g.id;
+  var x = items[sel], g = x.g;
+  var strip = items.map(function (y, i) {
+    return '<button class="gh-th' + (i === sel ? ' on' : '') + '" data-act="ghero" data-v="' + i + '" aria-label="' + esc(y.g.name) + '">' +
+      gImg(y.g, null, 'gh-thi') + '<small>' + (i === 0 ? t('hero_no1') : '#' + (i + 1)) + '</small></button>';
+  }).join('');
+  return '<section class="ghero"><div class="gh-top"><span class="gh-kick">🔥 ' + t('hero_top') + '</span>' +
+    (sel === 0 ? '<span class="gh-no1">🏆 ' + t('hero_no1') + '</span>' : '<span class="gh-rank">#' + (sel + 1) + '</span>') + '</div>' +
+    '<div class="gh-main">' + gImg(g, null, 'gh-img') + '<div class="gh-info"><b class="gh-name">' + esc(g.name) + '</b>' +
+    '<span class="gh-sub">' + nf(x.c1, 0) + ' ' + t('sales24') + '</span></div></div>' +
+    '<div class="gh-stats">' +
+    '<div><small>' + t('floor') + '</small><b>' + gv(g.floor) + '</b></div>' +
+    '<div><small>1D · ' + t('daily_change') + '</small><b>' + (g.floor == null || g.change == null ? '—' : pill(g.change)) + '</b></div>' +
+    '<div><small>' + t('vol24') + '</small><b>' + gvBig(x.v1) + '</b></div></div>' +
+    '<div class="gh-btns"><button class="gh-open" data-act="gopen" data-v="' + esc(g.id) + '">' + t('hero_open') + '</button>' +
+    '<button class="gh-stat" data-act="gstats" data-v="' + esc(g.id) + '">📊 ' + t('hero_stats') + '</button></div>' +
+    '<div class="gh-strip">' + strip + '</div></section>';
+}
+function paintHero() {
+  var box = $('#ghero'); if (!box) return;
+  var ex = S.cache.extraData;
+  // آخر أرقام معروفة بتترسم فورًا، وloadExtra دايمًا بيتنادى: هو نفسه
+  // بيرجع الكاش لو لسه طازج (<5 دقايق) وبيحدّث لو قدم، فالهيرو عمره
+  // ما يفضل بأرقام قديمة طول الجلسة. فشل التحديث بيخلّي المعروض زي ما هو.
+  box.innerHTML = ex ? heroHtml(heroTop(ex)) : heroSkeletonHtml();
+  loadExtra().then(function (x) {
+    if (!box.isConnected) return;
+    box.innerHTML = heroHtml(heroTop(x));
+  }).catch(function () { if (box.isConnected && !ex) box.innerHTML = ''; });
+}
+/* ---------- Collection listings + stats (v143, من زرارين الهيرو) ----------
+   العروض الحية من نفس بحث الهدايا: POST /api/gs {kind:'search', collection}
+   وبيرجع {market: [[slug,col,model,backdrop,symbol,price,link,...], ...]}.
+   مفيش مصدر صادق في الفرونت لأفضل عرض شراء (best offer) ولا للملّاك،
+   فبيتعرضوا «—» ومش بنخترع أرقام. NEW LISTING بيظهر بس لو الصف شايل
+   وقت إدراج فعلي (epoch) خلال 24 ساعة. */
+var GL = { id: '', q: '', mk: 'all', sort: 'pa', n: 60, items: null, busy: false, err: '', msales: null, at: 0 };
+var GST = { id: '', mode: 'vol', rows: null, vol: null, busy: false, at: 0 };
+function glForSale(g, loaded) {
+  var ks = g.markets ? Object.keys(g.markets).filter(function (k) { var m = g.markets[k]; return m && m.p > 0 && m.n != null; }) : [];
+  if (ks.length) {
+    var sum = 0, capped = false;
+    ks.forEach(function (k) { sum += +g.markets[k].n || 0; if (g.markets[k].n >= 50) capped = true; });
+    return nf(sum, 0) + (capped ? '+' : '');
+  }
+  return loaded != null ? nf(loaded, 0) : '—';
+}
+function glHead(g, titleKey, otherAct, otherKey) {
+  return '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button>' + gImg(g, null, 'lg sq') +
+    '<div style="flex:1;min-width:0"><div class="dn">' + esc(g.name) + '</div><small style="color:var(--muted)">' + t(titleKey) + '</small></div>' +
+    '<button class="chip2" data-act="' + otherAct + '" data-v="' + esc(g.id) + '">' + t(otherKey) + '</button>' +
+    '<button class="chip2" data-act="gift" data-v="' + esc(g.id) + '">' + t('gl_detail') + '</button></div>';
+}
+function glStrip(g, loaded) {
+  var cell = function (lb, val) { return '<div><small>' + lb + '</small><b>' + val + '</b></div>'; };
+  return '<div class="sum gl-strip">' + cell(t('floor'), gv(g.floor)) +
+    cell('1D · ' + t('daily_change'), g.floor == null || g.change == null ? '—' : pill(g.change)) +
+    cell(t('gl_forsale'), glForSale(g, loaded)) + cell(t('gl_best_offer'), '—') + '</div>';
+}
+function glRecent(x, nowMs) {
+  for (var i = 7; i < x.length; i++) {
+    var v = +x[i]; if (!isFinite(v) || v <= 0) continue;
+    var ms = v > 1e12 ? v : v * 1000;
+    if (ms > 1.5e12 && ms <= (nowMs || Date.now()) + 300000 && (nowMs || Date.now()) - ms < 86400000) return true;
+  }
+  return false;
+}
+function glMerge(data) {
+  var out = [], seen = {};
+  Object.keys(data || {}).forEach(function (mk) {
+    (data[mk] || []).forEach(function (x) {
+      if (!x || !(+x[5] > 0)) return;
+      var key = mk + '|' + x[0]; if (seen[key]) return; seen[key] = 1;
+      out.push({ x: x, mk: mk, num: String(x[0] || '').split('-').pop(), price: +x[5] });
+    });
+  });
+  return out;
+}
+function glFiltered() {
+  var q = GL.q.trim().toLowerCase();
+  var L = (GL.items || []).filter(function (it) {
+    if (GL.mk !== 'all' && it.mk !== GL.mk) return false;
+    if (!q) return true;
+    var hay = (it.num + ' ' + (it.x[2] || '') + ' ' + (it.x[3] || '') + ' ' + (typeof it.x[4] === 'string' ? it.x[4] : '')).toLowerCase();
+    return hay.indexOf(q) >= 0;
+  });
+  var num = function (it) { var n = parseInt(it.num, 10); return isFinite(n) ? n : 1e18; };
+  L.sort(GL.sort === 'pd' ? function (a, b) { return b.price - a.price; }
+    : GL.sort === 'na' ? function (a, b) { return num(a) - num(b) || a.price - b.price; }
+    : GL.sort === 'nd' ? function (a, b) { return num(b) - num(a) || a.price - b.price; }
+    : function (a, b) { return a.price - b.price; });
+  return L;
+}
+function glCard(g, it) {
+  var x = it.x, sym = typeof x[4] === 'string' ? x[4] : '';
+  var ms = GL.msales && x[2] != null ? GL.msales[String(x[2]).toLowerCase()] : null;
+  return '<div class="gl-card" data-act="gsact" data-v="' + esc(x[0]) + '" data-mk="' + esc(it.mk) + '" data-link="' + esc(x[6] || '') +
+    '" data-col="' + esc(x[1] || g.name) + '" data-model="' + esc(x[2] || '') + '" data-bdn="' + esc(x[3] || '') + '" data-price="' + esc(String(x[5])) + '">' +
+    '<div class="gl-img">' + gsTile(x[1] || g.name, x[2], x[3], 'gl-tile') +
+    (glRecent(x) ? '<span class="gl-new">' + t('gl_new') + '</span>' : '') + '</div>' +
+    '<b class="gl-t">#' + esc(it.num) + (x[2] ? ' · ' + esc(x[2]) : '') + '</b>' +
+    '<small class="gl-s">' + esc([x[3], sym].filter(Boolean).join(' · ') || '—') + '</small>' +
+    '<div class="gl-p"><b>' + gv(it.price) + '</b><span>' + mkTag(it.mk, GS_MKN[it.mk] || it.mk) + '</span></div>' +
+    '<small class="gl-s">' + (ms != null ? nf(ms, 0) + ' ' + t('gl_model_sales') : '— ' + t('gl_model_sales')) + '</small></div>';
+}
+function paintGlistBody(g) {
+  var box = $('#glbody'); if (!box) return;
+  // سكيليتون بس لو مفيش عروض معروضة أصلًا؛ التحديث في الخلفية بيخلّي القديم باين
+  if (GL.busy && !GL.items) { box.innerHTML = '<div class="gl-grid">' + new Array(7).join('<span class="gl-skel"></span>') + '</div>'; return; }
+  if (GL.err) { box.innerHTML = '<div class="empty"><p>' + esc(GL.err) + '</p><button class="btn" data-act="glretry">' + t('retry') + '</button></div>'; return; }
+  var L = glFiltered();
+  if (!L.length) { box.innerHTML = '<div class="empty">' + t('gs_none') + '</div>'; return; }
+  box.innerHTML = '<div class="note">' + nf(L.length, 0) + ' ' + t('gs_found') + '</div><div class="gl-grid">' +
+    L.slice(0, GL.n).map(function (it) { return glCard(g, it); }).join('') + '</div>' +
+    (L.length > GL.n ? '<button class="btn ghost" data-act="glmore" style="width:100%;margin-top:10px">' + t('show_more') + ' (' + (L.length - GL.n) + ')</button>' : '');
+  applyBd(); bdColors().then(applyBd);
+}
+function glFetch(g) {
+  if (GL.busy) { paintGlistBody(g); return; } // طلب واحد بس، المتكرر بيندمج فيه
+  if (!apiOn()) { if (!GL.items) GL.err = t('gs_need_backend'); paintGlistBody(g); return; }
+  GL.busy = true; GL.err = ''; paintGlistBody(g);
+  // نفس عقد بحث الهدايا الحالي (A.gsgo): فشل جزئي (سوق واقع) بيُعاد لحد
+  // 3 محاولات وبنحتفظ بالرد الأكمل، ولو كل الأسواق واقعة ده خطأ صريح
+  // بزر إعادة — مش «مفيش نتائج» كاذبة
+  var cnt = function (r) { var n = 0; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { n += (r.data[k] || []).length; }); return n; };
+  var attempt = function (att) {
+    return apiPost('/api/gs', { kind: 'search', collection: g.name, models: [], backdrops: [], symbols: [], number: '' }).then(function (r) {
+      var part = r && r.ok && Object.keys(r.errs || {}).length;
+      if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return attempt(att + 1); })
+        .then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; });
+      return r;
+    });
+  };
+  attempt(1).then(function (r) {
+    if (GL.id !== g.id) return;
+    GL.busy = false;
+    var ek = r && r.ok ? Object.keys(r.errs || {}) : [], dk = r && r.ok && r.data ? Object.keys(r.data) : [];
+    if (!r || !r.ok || !r.data || (dk.length && ek.length === dk.length)) {
+      // تحديث فاشل فوق عروض معروضة: القديم يفضل باين وat مبيتقدّمش
+      if (!GL.items) GL.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err');
+    } else {
+      GL.items = glMerge(r.data); GL.at = Date.now();
+      var st = $('#glstrip'); if (st) st.innerHTML = glStrip(g, GL.items.length);
+    }
+    paintGlistBody(g);
+  }).catch(function () { if (GL.id === g.id) { GL.busy = false; if (!GL.items) GL.err = t('gs_err'); paintGlistBody(g); } });
+  // عدد مبيعات النموذج من المبيعات المسجلة (بيانات موجودة أصلًا)، بالتوازي
+  Gifts.salesRows(g, 'all').then(function (r) {
+    if (GL.id !== g.id) return;
+    var by = {};
+    (r.rows || []).forEach(function (x) { var k = String(x[4] || '').toLowerCase(); if (k) by[k] = (by[k] || 0) + 1; });
+    GL.msales = by; if (!GL.busy && GL.items) paintGlistBody(g);
+  }).catch(function () {});
+}
+function vGlist(tok) {
+  $('#view').innerHTML = loadingBox();
+  getGifts().then(function (list) {
+    if (tok !== S.tok) return;
+    var g = list.find(function (x) { return x.id === S.view.id; }); if (!g) return back();
+    if (GL.id !== g.id) { GL = { id: g.id, q: '', mk: 'all', sort: 'pa', n: 60, items: null, busy: false, err: '', msales: null, at: 0 }; }
+    var mks = ['all'].concat(Object.keys(GS_MKN));
+    $('#view').innerHTML = glHead(g, 'gl_listings', 'gstats', 'hero_stats') +
+      '<div id="glstrip">' + glStrip(g, GL.items ? GL.items.length : null) + '</div>' +
+      '<div class="bar"><label class="search">' + ICON.search + '<input id="gl_q" value="' + esc(GL.q) + '" placeholder="' + esc(t('gl_search_ph')) + '"></label>' +
+      '<select id="gl_sort" class="gl-sort">' + [['pa', 'gl_sort_pa'], ['pd', 'gl_sort_pd'], ['na', 'gl_sort_na'], ['nd', 'gl_sort_nd']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (GL.sort === o[0] ? ' selected' : '') + '>' + t(o[1]) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="chips">' + mks.map(function (k) {
+        return '<button class="chip2' + (GL.mk === k ? ' on' : '') + '" data-act="glmk" data-v="' + k + '">' + (k === 'all' ? t('all_markets') : mkTag(k, GS_MKN[k])) + '</button>';
+      }).join('') + '</div><div id="glbody"></div>';
+    // العروض الحية متفضلش مكاشة طول الجلسة: بعد دقيقتين تحديث في
+    // الخلفية فوق المعروض، ومن غير معروض سكيليتون لحد ما تيجي
+    if (GL.items) paintGlistBody(g);
+    if (!GL.items || Date.now() - GL.at > 120000) glFetch(g);
+  });
+}
+/* إحصائيات المجموعة: Supply من نفس كارت/مصادر صفحة الهدية، والحجم من
+   المبيعات المسجلة (salesRows + Gifts.volume)، والرسم مبيعات آخر 14 يوم. */
+function gstDayBuckets(rows, days, nowMs) {
+  var out = [], dayMs = 86400000, end = Math.floor((nowMs || Date.now()) / dayMs);
+  for (var i = days - 1; i >= 0; i--) out.push({ d: end - i, n: 0, v: 0 });
+  var by = {}; out.forEach(function (b) { by[b.d] = b; });
+  (rows || []).forEach(function (x) {
+    var b = by[Math.floor((+x[0] * 1000) / dayMs)];
+    if (b && +x[1] > 0) { b.n++; b.v += +x[1]; }
+  });
+  return out;
+}
+function gstChartHtml(rows) {
+  var bs = gstDayBuckets(rows, 14), mode = GST.mode;
+  var mx = Math.max.apply(null, bs.map(function (b) { return mode === 'vol' ? b.v : b.n; }).concat([0.0001]));
+  var bars = bs.map(function (b) {
+    var val = mode === 'vol' ? b.v : b.n, h = Math.max(2, val / mx * 100);
+    var dt = new Date(b.d * 86400000);
+    return '<div class="gst-col" title="' + dt.toISOString().slice(0, 10) + '"><small>' + (mode === 'vol' ? gvBig(b.v) : nf(b.n, 0)) + '</small>' +
+      '<i style="height:' + h.toFixed(0) + '%"></i><span>' + dt.getUTCDate() + '/' + (dt.getUTCMonth() + 1) + '</span></div>';
+  }).join('');
+  return '<div class="card" style="padding:12px"><div class="vt">' + t('gl_sales_by_day') + '</div>' +
+    '<div class="seg" style="display:flex;gap:6px;margin:8px 0">' +
+    '<button class="chip2' + (mode === 'vol' ? ' on' : '') + '" data-act="gstmode" data-v="vol">' + t('gl_vol') + '</button>' +
+    '<button class="chip2' + (mode === 'cnt' ? ' on' : '') + '" data-act="gstmode" data-v="cnt">' + t('gl_count') + '</button></div>' +
+    (rows && rows.length ? '<div class="gst-chart">' + bars + '</div>' : '<div class="empty" style="padding:14px">' + t('no_sales') + '</div>') + '</div>';
+}
+function gstGridHtml(g) {
+  var seed = Gifts.supplySeed(g), c = supplyCalc(g, seed);
+  var crafted = '—';
+  // نفس أولوية كارت Supply بالحرف: GiftSniper الدقيق (v142)، ثم cr، ثم التعداد ≈
+  var api = typeof supplyCraftedApi === 'function' ? supplyCraftedApi(g, c ? c.t : g.total) : null;
+  var direct = typeof supplyCraftedDirect === 'function' ? supplyCraftedDirect(g, c ? c.t : g.total) : null;
+  if (api) crafted = nf(api.n, 0);
+  else if (direct) crafted = nf(direct.n, 0);
+  else if (g.crafted != null) crafted = '≈ ' + nf(g.crafted, 0);
+  var num = function (v) { return v == null ? '—' : nf(v, 0); };
+  var ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {};
+  // نفس مطابقة الهيرو: الاسم الحرفي أو المطبّع (Durov's Cap وأشباهه)
+  var r = cols[g.name];
+  if (!r) { var nk = Object.keys(cols).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '') === String(g.name).toLowerCase().replace(/[^a-z0-9]/g, ''); }); r = nk ? cols[nk] : {}; }
+  var v = GST.vol;
+  var vol24 = v && v.d1 && v.d1.n ? gvBig(v.d1.vol) : (r.v1 > 0 ? gvBig(r.v1) : '—');
+  var sales24 = v && v.d1 && v.d1.n ? nf(v.d1.n, 0) : (r.c1 != null ? nf(r.c1, 0) : '—');
+  var cells = [
+    [t('minted'), num(c ? c.t0 : g.t0)], [t('crafted'), crafted],
+    [t('ab_up'), num(c ? c.up : g.issued)], [t('current_supply'), num(c ? c.t : g.total)],
+    [t('burned'), num(c ? c.burned : null)], [t('not_upgraded'), num(c ? c.notUp : null)],
+    [t('floor'), gv(g.floor)], [t('gl_best_offer'), '—'],
+    ['1D · ' + t('daily_change'), g.floor == null || g.change == null ? '—' : pill(g.change)],
+    [t('gl_forsale'), glForSale(g, GL.id === g.id && GL.items ? GL.items.length : null)],
+    [t('vol24'), vol24], [t('gl_vol7'), v && v.d7 && v.d7.n ? gvBig(v.d7.vol) : '—'],
+    [t('sales24'), sales24], [t('owners'), '—']
+  ];
+  return '<div class="vgrid gst-grid">' + cells.map(function (x) {
+    return '<div class="vc"><small>' + x[0] + '</small><b>' + x[1] + '</b></div>';
+  }).join('') + '</div>';
+}
+function paintGstatsBody(g) {
+  var box = $('#gstbody'); if (!box) return;
+  box.innerHTML = gstGridHtml(g) + gstChartHtml(GST.rows);
+}
+function vGstats(tok) {
+  $('#view').innerHTML = loadingBox();
+  getGifts().then(function (list) {
+    if (tok !== S.tok) return;
+    var g = list.find(function (x) { return x.id === S.view.id; }); if (!g) return back();
+    if (GST.id !== g.id) GST = { id: g.id, mode: 'vol', rows: null, vol: null, busy: false, at: 0 };
+    $('#view').innerHTML = glHead(g, 'hero_stats', 'gopen', 'hero_open') +
+      supplyMountHtml(g) + '<div id="gstbody"></div>';
+    supplyMount(g);
+    paintGstatsBody(g);
+    loadExtra().then(function () { if (GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); }).catch(function () {});
+    // المبيعات بتتجدد عند إعادة الفتح بعد 5 دقايق، مش بتفضل مكاشة طول الجلسة
+    if ((!GST.rows || Date.now() - GST.at > 300000) && !GST.busy) {
+      GST.busy = true;
+      Gifts.salesRows(g, 'all').then(function (r) {
+        GST.busy = false; if (GST.id !== g.id) return;
+        GST.rows = r.rows || []; GST.vol = Gifts.volume(GST.rows); GST.at = Date.now();
+        if (S.view && S.view.type === 'gstats') paintGstatsBody(g);
+      }).catch(function () { GST.busy = false; if (!GST.rows) GST.rows = []; if (GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); });
+    }
+  });
+}
 function paintGifts() {
   var g = S.g; gramLoad();
   var tabs = [['all', TIC_ALL, t('all_gifts')], ['hot', ICON.fireX, t('hot')], ['fav', ICON.heartS, t('favorites')], ['gain', ICON.upX, t('gainers')], ['loss', ICON.downX, t('losers')], ['deals', ICON.dealsX, t('deals')], ['top', ICON.topX, t('top_sales')], ['rank', ICON.rankX, t('rank_top')]];
@@ -1543,12 +1837,12 @@ function paintGifts() {
     : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + t('live') + '</div>';
   var special = g.tab === 'deals' || g.tab === 'top' || g.tab === 'rank';
   $('#view').innerHTML =
-    badge + gramHtml() +
+    badge + (special ? '' : '<div id="ghero">' + heroSkeletonHtml() + '</div>') + gramHtml() +
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">' + TIC_OPP + ' ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
     '<button class="ib" data-act="mcap" style="width:auto;padding:0 12px;font-weight:800;font-size:12px;letter-spacing:.3px">MCAP</button>' + '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
     '<button class="ib ' + (g.map ? 'act' : '') + '" data-act="gmap">' + (g.map ? ICON.list : ICON.grid) + '</button><button class="ib" data-act="bulletin" title="' + t('bul_title') + '">' + ICON.news + '</button></div>' + sumHtml + '<div id="mstat"></div>') + '<div id="glist"></div>';
-  if (!special) paintMStat($('#mstat'));
+  if (!special) { paintHero(); paintMStat($('#mstat')); }
   paintGiftList();
 }
 
@@ -3022,6 +3316,9 @@ function supplyPaint(g, seed) {
   if (!supplyCalc(g, seed)) return false; // لسه سكيليتون: الأرقام متخزّنة وهتبان لما مصدر يحسم
   el.outerHTML = supplyCardHtml(g, seed, supplyCurU(g) || g.seeU);
   supplyDropDupRows();
+  // صفحة إحصائيات v143: الجريد بيكرر أرقام supply، فيتحدّث مع الكارت
+  // في نفس اللحظة عشان المحروق/الحالي ميبقوش رقمين مختلفين في صفحة واحدة
+  if (typeof GST !== 'undefined' && GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g);
   return true;
 }
 function supplyDropDupRows() { // صفوف Overview المكررة (minted/init/burned) بتتشال لما الكارت يظهر
@@ -3967,6 +4264,13 @@ var A = {
   hubmore: function () { HUB.n += 40; hubRefresh(); },
   hubcur: function (v) { S.cur = v === 'usd' ? 'usd' : 'gem'; store.set('cur', S.cur); hubRefresh(); },
   gtab: function (v) { S.g.tab = v; paintGifts(); },
+  ghero: function (v) { GHERO.sel = +v || 0; GHERO.id = null; paintHero(); },
+  gopen: function (v) { go({ type: 'glist', id: v }); },
+  gstats: function (v) { go({ type: 'gstats', id: v }); },
+  glmk: function (v) { GL.mk = v; GL.n = 60; var g = (S.cache.gifts || []).find(function (x) { return x.id === GL.id; }); if (g) vGlist(S.tok); },
+  glmore: function () { GL.n += 60; var g = (S.cache.gifts || []).find(function (x) { return x.id === GL.id; }); if (g) paintGlistBody(g); },
+  glretry: function () { var g = (S.cache.gifts || []).find(function (x) { return x.id === GL.id; }); if (g) glFetch(g); },
+  gstmode: function (v) { GST.mode = v === 'cnt' ? 'cnt' : 'vol'; var g = (S.cache.gifts || []).find(function (x) { return x.id === GST.id; }); if (g) paintGstatsBody(g); },
   rankretry: function () { var b = $('#glist'); if (b) apiPost('/api/rank', { fresh: true }).then(function () { paintRank(b); }); },
   rankdiag: function () { var tx = JSON.stringify(S.rankErr || {}, null, 1).slice(0, 6000); try { navigator.clipboard.writeText(tx); } catch (e) {} modal('<h3>' + t('rank_diag') + '</h3><textarea style="width:100%;height:240px;direction:ltr" readonly>' + esc(tx) + '</textarea><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); },
   rankopen: function () { try { Telegram.WebApp.openLink('https://gramnews.org/numbers'); } catch (e) { window.open('https://gramnews.org/numbers', '_blank'); } },
@@ -4269,6 +4573,7 @@ document.addEventListener('input', function (e) {
   else if (e.target.id === 'gsq') { var q = e.target.value.toLowerCase().trim(); document.querySelectorAll('#modal .gspr[data-q]').forEach(function (b) { b.style.display = !q || b.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); }
   else if (e.target.id === 'arb_fee' || e.target.id === 'arb_min') { var as = arbS(); as.fee = $('#arb_fee').value; as.min = $('#arb_min').value; store.set('arb', as); var al = $('#arb_list'); if (al) al.innerHTML = arbListHtml(); }
   else if (e.target.id === 'gs_n') gsS().num = e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 6);
+  else if (e.target.id === 'gl_q') { GL.q = e.target.value; GL.n = 60; var gg = (S.cache.gifts || []).find(function (x) { return x.id === GL.id; }); if (gg) paintGlistBody(gg); }
   else if (e.target.id && e.target.id.indexOf('cc_') === 0) calcUpdate(e.target.id);
 });
 document.addEventListener('change', function (e) {
@@ -4279,6 +4584,7 @@ document.addEventListener('change', function (e) {
   else if (e.target.id === 'stmetric') { S.st.metric = e.target.value; paintStickerList(); }
   else if (e.target.id === 'sttop') { S.st.top = +e.target.value; paintStickerList(); }
   else if (e.target.id === 'ctop') { S.c.top = +e.target.value; paintCryptoList(); }
+  else if (e.target.id === 'gl_sort') { GL.sort = e.target.value; GL.n = 60; var gg2 = (S.cache.gifts || []).find(function (x) { return x.id === GL.id; }); if (gg2) paintGlistBody(gg2); }
 });
 
 /* ---------- تصدير صور عالية الجودة (خريطة / شارت) ---------- */
