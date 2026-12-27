@@ -2615,6 +2615,14 @@ function renderSalesTab(g, model) {
    التعداد فوق، وغياب الاتنين = «—». التحقق من cr بيحصل وقت العرض ضد t المعروض
    نفسه، فلو الحي طبّق t أصغر من cr الرقم بيترفض ويرجع للتعداد. ووقت الكارت
    وقت i/t المعروض بس (v141)، ووقت Crafted ما بيشدّوش لورا أبدًا.
+   Crafted من GiftSniper (v142): نفس رد /api/supply بيضيف للستة
+   {crafted (عدد|null), craftedAsOf (epoch بالمللي ثانية|null),
+   craftedSource: "giftsniper"|null}. الرقم السليم (عدد صحيح >= 0 وما يعدّيش t
+   المعروض، ومصدره giftsniper ووقته موجود ومش من المستقبل) هو الأولوية الأولى
+   لصف Crafted: بيبان دقيق من غير ≈ ووقته صغير تحت اسم الصف، قبل cr المباشر
+   وتقدير التعداد. غيابه/فساده (بما فيه سيرفر قديم ما بيبعتش الحقول أصلًا) =
+   الرجوع لنفس سلسلة cr ثم التعداد ≈ زي ما هي من غير أي تغيير، وفساد حقول
+   Crafted لوحدها ما بيرفضش أرقام الـsupply الحية ولا بيوقف النداء.
    حي (v136 للستة، وv137 لكل مجموعات الكارت): طبقة ثالثة فوق نفس البنية —
    POST /api/supply {collection} بيرجع
    {ok, i, t, t0, burned, asOf (ثواني), source: live|stale} وبيكتب فوق i/t بس لو
@@ -2713,6 +2721,30 @@ function supplyCraftedDirect(g, t) {
   if (cru * 1000 > nowMs + 120000) return null; // cru من المستقبل = بيانات فاسدة
   return { n: cr, u: cru };
 }
+function supplyCraftedApi(g, t) {
+  // Crafted الدقيق من GiftSniper في رد /api/supply (v142) أو null لو مش سليم،
+  // وساعتها الصف يرجع لسلسلة cr/التعداد زي ما هي. التحقق وقت العرض ضد t
+  // المعروض نفسه زي cr بالظبط (الحد الصادق هو t، مش issued اللي ممكن يتأخر)،
+  // والصفر المثبت رقم سليم وبيبان 0. الثلاثة لازم ييجوا مع بعض: crafted عدد
+  // صحيح >= 0، وcraftedSource هو "giftsniper" بعينه، وcraftedAsOf epoch
+  // بالمللي ثانية موجود عشان الرقم الدقيق يبان بوقته تحت اسم الصف — أي نقص
+  // أو فساد فيهم = مفيش رقم API، مش رقم دقيق من غير مصدر/وقت. وقت من
+  // المستقبل بأكتر من 120 ثانية (سماح فرق ساعة بس، زي cru) = بيانات فاسدة،
+  // ووقت قبل 2021 بالمللي = ثواني متنكرة في صورة مللي (asOf في نفس الرد
+  // بالثواني، فالخلط بين الوحدتين هو الخطر الحقيقي) = رفض برضه.
+  // مفيش بوابة عمر قصوى هنا: السيرفر هو اللي بيقرر يبعت الرقم أو null، ووقته
+  // باين في الصف بتاريخه لو مش النهاردة فقدمه مش مستخبي أبدًا.
+  // بيرجع u بالثواني عشان supplyAsofTxt بياخد ثواني زي باقي أوقات الكارت.
+  if (!g) return null;
+  var n = g.craftedGs, ms = g.craftedGsAsOf;
+  if (g.craftedGsSource !== 'giftsniper') return null;
+  if (typeof n !== 'number' || !isFinite(n) || Math.floor(n) !== n || n < 0) return null;
+  if (typeof t !== 'number' || !isFinite(t) || n > t) return null;
+  if (typeof ms !== 'number' || !isFinite(ms) || Math.floor(ms) !== ms || ms <= 0) return null;
+  if (ms < 1609459200000) return null; // قبل 2021-01-01 بالمللي: دي ثواني مش مللي
+  if (ms > Date.now() + 120000) return null; // craftedAsOf من المستقبل = بيانات فاسدة
+  return { n: n, u: ms / 1000 };
+}
 function supplyCardHtml(g, seed, asofU) {
   var c = supplyCalc(g, seed); if (!c) return '';
   var pct = function (n) { return nf(n / c.t0 * 100, 1) + '%'; };
@@ -2722,21 +2754,30 @@ function supplyCardHtml(g, seed, asofU) {
       '<b class="sup-num">' + (prefix || '') + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
   };
   // صف Crafted للستة اللي ليهم بذرة بس (v137): غيرهم كارت 3 صفوف من غير أي
-  // عرض cr/تعداد حتى لو أرقام قديمة موجودة على الأوبجكت. للستة، الصف قبل
-  // Burned: cr المباشر السليم الأول، وإلا تقدير التعداد، وإلا «—» لو مفيش رقم
-  // صادق، أو سكيليتون صغير لحد ما جلب التعداد يخلص. تقدير التعداد بيبان بس لو
-  // لسه في حد الطزاجة (حماية من رقم راجع من لقطة محلية قديمة)، وcr بيتحقق منه
-  // ضد t المعروض دلوقتي (حي أو see) في supplyCraftedDirect
+  // عرض API/cr/تعداد حتى لو أرقام قديمة موجودة على الأوبجكت. للستة، الصف قبل
+  // Burned: رقم GiftSniper الدقيق من /api/supply الأول (v142)، وإلا cr المباشر
+  // السليم، وإلا تقدير التعداد، وإلا «—» لو مفيش رقم صادق، أو سكيليتون صغير
+  // لحد ما جلب التعداد يخلص. تقدير التعداد بيبان بس لو لسه في حد الطزاجة
+  // (حماية من رقم راجع من لقطة محلية قديمة)، ورقم الـAPI وcr بيتحقق منهما ضد
+  // t المعروض دلوقتي (حي أو see) في supplyCraftedApi/supplyCraftedDirect
   var craftN = null, craftU = null, craftRow = '';
   if (seed > 0) {
+    var api = supplyCraftedApi(g, c.t);
     var direct = supplyCraftedDirect(g, c.t);
     var censusN = (typeof g.crafted === 'number' && g.crafted >= 0 && g.crafted <= c.up &&
       typeof g.craftedU === 'number' && g.craftedU > 0 &&
       Date.now() - g.craftedU * 1000 <= 72 * 3600000 &&
       g.craftedU * 1000 - Date.now() <= 3600000) ? g.crafted : null;
-    craftN = direct ? direct.n : censusN;
-    craftU = direct ? direct.u : g.craftedU;
-    if (craftN !== null && direct) craftRow = row('sup-craft', t('crafted'), craftN);
+    craftN = api ? api.n : direct ? direct.n : censusN;
+    craftU = api ? api.u : direct ? direct.u : g.craftedU;
+    if (craftN !== null && api) {
+      // رقم GiftSniper الدقيق (v142): من غير ≈، ووقت craftedAsOf صغير تحت
+      // اسم الصف بنفس مكان/شكل وقت التعداد، ووقت الكارت فوق يفضل وقت i/t بس
+      var apiAsof = supplyAsofTxt(craftU);
+      craftRow = row('sup-craft', t('crafted'), craftN,
+        apiAsof ? '<small class="sup-craft-asof">' + apiAsof + '</small>' : '');
+    }
+    else if (craftN !== null && direct) craftRow = row('sup-craft', t('crafted'), craftN);
     else if (craftN !== null) {
       // تقدير تعداد (v141): ≈ ووقت التعداد صغير تحت اسم الصف، عشان وقت
       // الكارت فوق يفضل وقت الـsupply الحي لوحده من غير ما التقدير يبان لحظي
@@ -2753,7 +2794,7 @@ function supplyCardHtml(g, seed, asofU) {
     }
   }
   // وقت الكارت = وقت i/t المعروض بس (الحي لما يطبّق، وإلا see) — v141:
-  // وقت Crafted (cru أو تعداد) ما بيشدّش وقت الكارت لورا، والتقدير وقته في صفه
+  // وقت Crafted (GiftSniper أو cru أو تعداد) ما بيشدّش وقت الكارت لورا، ووقته في صفه
   var effU = asofU;
   var asof = supplyAsofTxt(effU);
   // effU = -1 معناها الجلب خلص وفشل ومفيش وقت معروف: مفيش سكيليتون معلّق
@@ -2904,6 +2945,14 @@ function supplyApplyLive(g, seed, r) {
   var d = supplyLiveCheck(g, seed, r);
   if (!d) return false;
   g.issued = d.i; g.total = d.t; g.t0 = d.t0; g.supU = d.asOf; // seeU ما بيتلمسش: ده وقت see لوحده
+  // Crafted بتاع GiftSniper (v142) للستة بس بيتنقل زي ما هو من الرد من غير
+  // تحقق هنا: التحقق وقت العرض ضد t المعروض في supplyCraftedApi، وغيابه/فساده
+  // (سيرفر قديم، أو null لما المصدر مش متاح) بيمسح أي رقم API قديم ويرجّع
+  // الصف لسلسلة cr/التعداد، من غير ما يرفض أرقام الـsupply الحية نفسها.
+  // لغير الستة ما بيتنقلش أصلًا فمفيش رقم Crafted يتخزّن أو يتعرض عندهم
+  if (seed > 0) {
+    g.craftedGs = r.crafted; g.craftedGsAsOf = r.craftedAsOf; g.craftedGsSource = r.craftedSource;
+  }
   // cr المباشر ما بيتلمسش هنا: التحقق منه وقت العرض ضد t الحي ده، ولو عدّاه
   // الصف يرجع لتقدير التعداد المعاد حسابه تحت على issued الحي
   // issued اتغيّر: نعيد حساب Crafted من تعداد الكاش لو وصل قبل الحي (للستة بس)
