@@ -604,22 +604,40 @@ function apiOn() { return !!(CONFIG.API_URL && window.Telegram && Telegram.WebAp
 // قاطع دائرة: لو مصدر الأسعار (Gift Satellite) رجّع أخطاء كتير ورا بعض، نوقف الفحوص الجماعية دقيقتين بدل ما نزوّد الضغط عليه
 var GSB = { fail: 0, until: 0 };
 function gsBusyMsg(e) { return e === 'busy' ? t('gs_busy') : ''; }
-function apiPost(path, body, bulk) {
+function apiPost(path, body, bulk, opts) {
+  // opts اختياري (v136 لمسار رسم Supply الحي بس): {timeoutMs, noRetry}، والافتراضي
+  // من غير opts هو سلوك v135 بالحرف: مهلة 40 ثانية + إعادة واحدة على الأخطاء المؤقتة
+  var timeoutMs = (opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) ? opts.timeoutMs : 40000;
+  var noRetry = !!(opts && opts.noRetry);
   var gsP = path === '/api/gs' && body.kind !== 'collections';
   if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
   body.initData = Telegram.WebApp.initData;
   var url = CONFIG.API_URL.replace(/\/$/, '') + path, payload = JSON.stringify(body);
   function once() {
-    return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(40000) : undefined })
+    var hasSignal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout;
+    var p = fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, signal: hasSignal ? AbortSignal.timeout(timeoutMs) : undefined })
       .then(function (res) {
         var ra = +res.headers.get('Retry-After') || 0;
         return res.json().then(function (j) { return { j: j, st: res.status, ra: ra }; }, function () { return { j: { ok: false }, st: res.status, ra: ra }; });
       }).catch(function () { return { j: { ok: false }, st: 0, ra: 0 }; });
+    // WebView قديم من غير AbortSignal.timeout: سباق مهلة بيحسم النتيجة في وقتها
+    // (الطلب نفسه ممكن يكمل في الخلفية، بس المستدعي مش هيتعلّق عليه)
+    if (!hasSignal && opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) {
+      return Promise.race([p, new Promise(function (res) {
+        setTimeout(function () { res({ j: { ok: false, error: 'timeout' }, st: 0, ra: 0 }); }, timeoutMs);
+      })]);
+    }
+    return p;
   }
   // حد الطلبات (rate_limited / 429) أو خطأ مؤقت (502/503): نستنى Retry-After ونعيد مرة واحدة، ومش بنحسبه فشل في القاطع
   return once().then(function (x) {
     var soft = x.st === 429 || x.st === 502 || x.st === 503 || (x.j && x.j.error === 'rate_limited');
     if (!soft) return x;
+    if (noRetry) { // مسار رسم: مفيش إعادة، و429 من غير جسم مميز بيبان rate_limited للمستدعي
+      x.soft = true;
+      if (x.st === 429 && !(x.j && x.j.ok === false && x.j.error)) x.j = { ok: false, error: 'rate_limited' };
+      return x;
+    }
     return new Promise(function (ok) { setTimeout(ok, Math.min(Math.max(x.ra, 1), 8) * 1000); }).then(once).then(function (y) {
       var again = y.st === 429 || y.st === 502 || y.st === 503 || (y.j && y.j.error === 'rate_limited');
       if (again) y.soft = true;
@@ -745,7 +763,7 @@ function paintCP() {
   var cfg = S.cp, st = S.cpState, body = $('#cpbody');
   killChart();
   if (st.tab === 'ov') {
-    // كارت Supply فوق كارت الـkv (للمجموعات اللي في نطاقه بس)، وصفوفه المكررة بتتشال عند ظهوره
+    // كارت Supply فوق كارت الـkv (لكل مجموعة هدية، مش صفحة موديل)، وصفوفه المكررة بتتشال عند ظهوره فعلًا
     body.innerHTML = (cfg.supply ? supplyMountHtml(cfg.supply) : '') +
       '<div class="card" id="ovc">' + cfg.overview.map(function (r) { return '<div class="kv"' + (r[3] ? ' data-supdup="1"' : '') + '><span>' + (r[2] ? r[0] : esc(r[0])) + '</span><b>' + r[1] + '</b></div>'; }).join('') + '</div>';
     if (cfg.supply) supplyMount(cfg.supply);
@@ -2466,11 +2484,14 @@ function renderSalesTab(g, model) {
     });
   };
 }
-/* ---------- كارت Supply (v134 + صف Crafted في v135) ----------
+/* ---------- كارت Supply (v134 + صف Crafted في v135 + كل الهدايا في v137) ----------
    Upgraded = issued (i)، Not upgraded = total − issued، Burned = t0 الفعّال − total،
    والنسب من العرض الأصلي (t0 الفعّال = max(t0 المصدر، بذرة SUPPLY_SEED في data.js)).
-   الكارت يظهر بس لو الأرقام سليمة (t0 >= t >= i) وفيه محروق فعلي أو المجموعة من الستة
-   اللي ليهم بذرة. غياب/فساد بيانات see = مفيش كارت، وسلوك «—» الحالي يفضل زي ما هو،
+   من v137 الكارت لكل مجموعة هدية (مش صفحة موديل) بنفس التصميم: اللي ليهم بذرة
+   (الستة بتوع الـcraft) ليهم صف Crafted، وغيرهم 3 صفوف بس من غير Crafted ومن غير
+   جلب see/m. النداء الحي /api/supply لكل مجموعات الكارت. الكارت يظهر بس لو الأرقام أعداد صحيحة سليمة
+   (t0 >= t >= i، وt موجب، وi مش سالب)؛ المحروق صفر بيبان بس لما مصدر صالح يثبت
+   t0 = t، وغياب/فساد بيانات see = مفيش كارت وصفوف Overview المكررة تفضل،
    ومفيش أصفار مخترعة أبدًا. الأرقام بتتحدّث بجلب see.json طازج عند فتح الهدية
    (jsonFresh: من غير لقطة محلية ولا كاش جلسة، وكاش عام واحد للملف كله)، ووقت آخر
    توليد للمصدر (u) باين صغير في الكارت، وبتاريخه لو مش النهاردة بتوقيت القاهرة —
@@ -2482,16 +2503,46 @@ function renderSalesTab(g, model) {
    ومش مقطع في الشريط (الشريط يفضل up/not/burned ومجموعه الأصلي). الرقم يظهر بس لو
    التعداد كامل (مجموع a بين 990 و1010) وطازج (u من ≤72 ساعة، إيقاع النماذج يومي) —
    غير كده «—» بصدق: ملف غايب (Creamy لسه)، تعداد ناقص (Hoarse)، أو قديم (Resistance).
-   ووقت الكارت بيبقى الأقدم بين see.json وsee/m لما رقم Crafted باين. */
+   ووقت الكارت بيبقى الأقدم بين see.json وsee/m لما رقم Crafted باين.
+   عدد مباشر (v136): سكربت التوليد بيحط cr (عدد القطع المكرافتة الحية من see.tg
+   مباشرة) وcru (وقت جلبه بالثواني) في صف المجموعة في see.json للستة، بإيقاع cols
+   (~3 ساعات). الصف يفضّل cr لو سليم (عدد صحيح >= 0، وcr <= t المعروض، وcru موجود
+   وطازج: عمره ≤24 ساعة ومش من المستقبل بأكتر من 120 ثانية) ووقته cru، والصفر
+   المثبت بيبان 0 مش «—»؛ أي cr غايب/غير سليم أو cru قديم/مستقبلي = رجوع لتقدير
+   التعداد فوق، وغياب الاتنين = «—». التحقق من cr بيحصل وقت العرض ضد t المعروض
+   نفسه، فلو الحي طبّق t أصغر من cr الرقم بيترفض ويرجع للتعداد. ووقت الكارت
+   يفضل الأقدم بين وقت i/t المعروض ووقت Crafted الباين (cru أو تعداد see/m).
+   حي (v136 للستة، وv137 لكل مجموعات الكارت): طبقة ثالثة فوق نفس البنية —
+   POST /api/supply {collection} بيرجع
+   {ok, i, t, t0, burned, asOf (ثواني), source: live|stale} وبيكتب فوق i/t بس لو
+   سليم تمامًا وأحدث من وقت الأرقام المعروضة (g.supU، وغيابه بيرجع لـg.seeU).
+   see.json يفضل الأساس والـfallback الصادق: أي فشل (flag مقفول disabled، مجموعة
+   مش مدعومة not_supported، مهلة 6 ثواني من غير إعادة، أرقام برّه البوابات، asOf
+   قديم/مستقبلي) = تجاهل صامت والكارت بأرقام see. disabled بيوقف النداء
+   لباقي الجلسة كلها، وnot_supported بيوقف مجموعته بس لباقي الجلسة (المجموعات
+   اللي ملهاش مصدر حي) وغيرها بيكمل ينادي عادي. الأحدث يكسب دايمًا: see واصل بعد live أحدث
+   منه ما يرجّعش الأرقام لورا (بيحدّث t0/seeU بس)، وlive واصل قبل see بيتحفظ
+   في كاشه وبيتطبق فوق see أول ما يوصل لو كان مستني t0 منه. */
 function supNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function supplyInt(x) { return typeof x === 'number' && isFinite(x) && Math.floor(x) === x; }
 function supplyCalc(g, seed) {
   if (!g) return null;
-  var i = g.issued, t = g.total, t0 = Math.max(+g.t0 || 0, +seed || 0);
-  if (typeof i !== 'number' || typeof t !== 'number' || !isFinite(i) || !isFinite(t) || !isFinite(t0)) return null;
+  var i = g.issued, t = g.total;
+  // البذرة: غيابها أو صفر = مجموعة عادية من غير Crafted، وأي قيمة تانية لازم
+  // تبقى عددًا صحيحًا موجبًا (بذور الستة في data.js كده بالفعل)
+  if (seed === undefined || seed === null) seed = 0;
+  if (!supplyInt(seed) || seed < 0) return null;
+  // t0 المصدر: غيابه مسموح بس لو البذرة بتثبت العرض الأصلي (الستة)، وفساده
+  // (نص/كسر/سالب) = مفيش كارت لحد ما مصدر صالح يصلّحه — مفيش t0 مخترع من t
+  var srcT0 = g.t0;
+  if (srcT0 === undefined || srcT0 === null) srcT0 = 0;
+  if (!supplyInt(srcT0) || srcT0 < 0) return null;
+  var t0 = Math.max(srcT0, seed);
+  if (!supplyInt(i) || !supplyInt(t)) return null;
   if (!(t0 > 0) || !(t > 0) || i < 0 || t > t0 || i > t) return null;
-  var burned = t0 - t;
-  if (!(burned > 0) && !(+seed > 0)) return null; // برّه نطاق الكارت: مفيش حرق ومفيش بذرة
-  return { t0: t0, t: t, i: i, up: i, notUp: t - i, burned: burned };
+  // المحروق صفر سليم هنا بس لأن صفًا صالحًا أثبت t0 = t (أو البذرة = t)؛
+  // غياب t0 من غير بذرة بيترفض فوق، فالصفر عمره ما بيخترع
+  return { t0: t0, t: t, i: i, up: i, notUp: t - i, burned: t0 - t };
 }
 function supplyAsofTxt(u, nowMs) {
   if (typeof u !== 'number' || !isFinite(u) || u <= 0) return '';
@@ -2531,6 +2582,26 @@ function supplyCraftedCalc(sm, issued, nowMs) {
   if (!(n >= 0) || n > issued) return null; // جزء من الـupgraded، عمره ما يعدّيه
   return { n: n, u: u };
 }
+function supplyCraftedDirect(g, t) {
+  // cr المباشر من see.json (عدد مكرافت حي من see.tg) أو null لو مش سليم، وساعتها
+  // الصف يرجع لتقدير التعداد. التحقق ضد t المعروض وقت العرض نفسه (مش t بتاع see
+  // وقت الجلب): لو الحي طبّق t أصغر من cr الرقم بيترفض هنا. ومش ضد issued لأن
+  // تعداد see ممكن يتأخر عن الجديد وcr يعدّي i بصدق، فالحد الصادق هو t.
+  // الصفر المثبت رقم سليم وبيبان 0. cru لازم يبقى موجود (epoch بالثواني) عشان
+  // الرقم يبان بوقته، وغيابه = مفيش رقم مباشر. وبوابة عمر: cru أقدم من 24 ساعة
+  // (إيقاع cols ~3 ساعات، فده توقف توليد/حمل قديم carry-over) أو من المستقبل
+  // بأكتر من 120 ثانية (سماح فرق ساعة بس) = رفض ورجوع لتقدير التعداد، عشان رقم
+  // قديم ما يفضلش مفضّل للأبد على تعداد أحدث منه.
+  if (!g) return null;
+  var cr = g.craftCr, cru = g.craftCru;
+  if (typeof cr !== 'number' || !isFinite(cr) || Math.floor(cr) !== cr || cr < 0) return null;
+  if (typeof t !== 'number' || !isFinite(t) || cr > t) return null;
+  if (typeof cru !== 'number' || !isFinite(cru) || Math.floor(cru) !== cru || cru <= 0) return null;
+  var nowMs = Date.now();
+  if (nowMs - cru * 1000 > 24 * 3600000) return null; // cru قديم: الرقم ما عادش حي
+  if (cru * 1000 > nowMs + 120000) return null; // cru من المستقبل = بيانات فاسدة
+  return { n: cr, u: cru };
+}
 function supplyCardHtml(g, seed, asofU) {
   var c = supplyCalc(g, seed); if (!c) return '';
   var pct = function (n) { return nf(n / c.t0 * 100, 1) + '%'; };
@@ -2539,25 +2610,35 @@ function supplyCardHtml(g, seed, asofU) {
     return '<div class="sup-row"><span class="sup-dot ' + cls + '"></span><span class="sup-lb">' + label + '</span>' +
       '<b class="sup-num">' + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
   };
-  // صف Crafted قبل Burned: رقم، أو «—» لو مفيش تعداد صادق، أو سكيليتون صغير لحد ما الجلب يخلص
-  // الرقم بيبان بس لو تعداده لسه في حد الطزاجة (حماية من رقم راجع من لقطة محلية قديمة)
-  var craftN = (typeof g.crafted === 'number' && g.crafted >= 0 && g.crafted <= c.up &&
-    typeof g.craftedU === 'number' && g.craftedU > 0 &&
-    Date.now() - g.craftedU * 1000 <= 72 * 3600000 &&
-    g.craftedU * 1000 - Date.now() <= 3600000) ? g.crafted : null;
-  var craftRow;
-  if (craftN !== null) craftRow = row('sup-craft', t('crafted'), craftN);
-  else if (g.crafted !== undefined) {
-    craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
-      '<b class="sup-num">—</b><span class="sup-pct sup-num">—</span></div>';
-  } else {
-    craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
-      '<span class="sup-skel-line" style="min-width:64px"></span><span class="sup-pct"></span></div>';
+  // صف Crafted للستة اللي ليهم بذرة بس (v137): غيرهم كارت 3 صفوف من غير أي
+  // عرض cr/تعداد حتى لو أرقام قديمة موجودة على الأوبجكت. للستة، الصف قبل
+  // Burned: cr المباشر السليم الأول، وإلا تقدير التعداد، وإلا «—» لو مفيش رقم
+  // صادق، أو سكيليتون صغير لحد ما جلب التعداد يخلص. تقدير التعداد بيبان بس لو
+  // لسه في حد الطزاجة (حماية من رقم راجع من لقطة محلية قديمة)، وcr بيتحقق منه
+  // ضد t المعروض دلوقتي (حي أو see) في supplyCraftedDirect
+  var craftN = null, craftU = null, craftRow = '';
+  if (seed > 0) {
+    var direct = supplyCraftedDirect(g, c.t);
+    var censusN = (typeof g.crafted === 'number' && g.crafted >= 0 && g.crafted <= c.up &&
+      typeof g.craftedU === 'number' && g.craftedU > 0 &&
+      Date.now() - g.craftedU * 1000 <= 72 * 3600000 &&
+      g.craftedU * 1000 - Date.now() <= 3600000) ? g.crafted : null;
+    craftN = direct ? direct.n : censusN;
+    craftU = direct ? direct.u : g.craftedU;
+    if (craftN !== null) craftRow = row('sup-craft', t('crafted'), craftN);
+    else if (g.crafted !== undefined) {
+      craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
+        '<b class="sup-num">—</b><span class="sup-pct sup-num">—</span></div>';
+    } else {
+      craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
+        '<span class="sup-skel-line" style="min-width:64px"></span><span class="sup-pct"></span></div>';
+    }
   }
-  // وقت الكارت = الأقدم بين مصدر الأرقام ومصدر التعداد لما رقم Crafted باين فعلًا
+  // وقت الكارت = الأقدم بين وقت i/t المعروض ووقت Crafted الباين فعلًا (cru للمباشر،
+  // ووقت تعداد see/m للتقدير) — نفس قاعدة v135، المصدر الباين هو اللي وقته بيتحسب
   var effU = asofU;
   if (craftN !== null && typeof asofU === 'number' && asofU > 0) {
-    effU = Math.min(asofU, g.craftedU);
+    effU = Math.min(asofU, craftU);
   }
   var asof = supplyAsofTxt(effU);
   // effU = -1 معناها الجلب خلص وفشل ومفيش وقت معروف: مفيش سكيليتون معلّق
@@ -2572,24 +2653,27 @@ function supplyCardHtml(g, seed, asofU) {
     row('sup-up', t('ab_up'), c.up) + row('sup-not', t('not_upgraded'), c.notUp) + craftRow + row('sup-burn', t('burned'), c.burned) +
     '</div>';
 }
-function supplySkeletonHtml(g) {
-  // سكيليتون في نفس مكان الكارت بالظبط أثناء الجلب الطازج، من غير ما يعطّل الصفحة
+function supplySkeletonHtml(g, seed) {
+  // سكيليتون في نفس مكان الكارت بالظبط أثناء الجلب الطازج، من غير ما يعطّل الصفحة:
+  // 4 صفوف للستة (مع Crafted) و3 لغيرهم، زي الكارت اللي هيحل محله بالظبط
+  if (seed === undefined) seed = Gifts.supplySeed(g);
+  var skelRow = '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>';
   return '<div class="card sup" id="supcard" data-gid="' + esc(g.id || '') + '" aria-hidden="true">' +
     '<div class="sup-t">' + t('hub_supply') + '<span class="sup-asof sup-skel-line"></span></div>' +
     '<div class="sup-nums"><div><small>' + t('current_supply') + '</small><span class="sup-skel-num"></span></div>' +
     '<div><small>' + t('init_supply') + '</small><span class="sup-skel-num"></span></div></div>' +
     '<div class="sup-bar sup-skel-bar"></div>' +
-    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
-    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
-    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
-    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div></div>';
+    skelRow + skelRow + skelRow + (seed > 0 ? skelRow : '') + '</div>';
 }
 function supplyFromSee(g, seed, sj) {
   if (!sj || !sj.cols || typeof sj.cols !== 'object') return null;
   var c = sj.cols[supNorm(g.official || g.name)];
   if (!c || typeof c !== 'object') return null;
   var calc = supplyCalc({ issued: c.i, total: c.t, t0: c.t0 }, seed);
-  return calc ? { calc: calc, u: sj.u } : null;
+  // cr/cru للستة بس بيعدّوا زي ما هما من غير تحقق هنا: التحقق وقت العرض ضد t
+  // المعروض، وغيابهم/فسادهم معناه رجوع الصف لتقدير التعداد مش رفض أرقام see
+  // كلها. لغير الستة ما بيتنقلوش أصلًا فمفيش cr يتخزّن أو يتعرض
+  return calc ? { calc: calc, u: sj.u, cr: seed > 0 ? c.cr : undefined, cru: seed > 0 ? c.cru : undefined } : null;
 }
 var SUP_FRESH = null; // كاش عام واحد لملف see.json كله (مش لكل مجموعة): dedup + نجاح 60 ثانية + backoff فشل 30 ثانية
 function supplyFresh(g, seed, apply) {
@@ -2607,16 +2691,48 @@ function supplyFresh(g, seed, apply) {
   SUP_FRESH = { at: now, p: p };
   return p.then(function (sj) { var d = supplyFromSee(g, seed, sj); apply(d); return d; });
 }
+function supplyCurU(g) { // وقت الأرقام المعروضة حاليًا أيًا كان مصدرها (حي أو see)، و0 لو مفيش وقت معروف
+  if (g && typeof g.supU === 'number' && g.supU > 0) return g.supU;
+  if (g && typeof g.seeU === 'number' && g.seeU > 0) return g.seeU;
+  return 0;
+}
 function supplyApplyFresh(g, d) { // نحدّث أوبجكت المجموعة نفسه عشان كل الأسطح تشوف نفس الرقم
   if (!d || !d.calc) return;
-  g.issued = d.calc.i; g.total = d.calc.t; g.t0 = d.calc.t0; g.seeU = d.u;
+  var curU = supplyCurU(g);
+  // الأحدث يكسب: see أقدم من أرقام معروضة أحدث (live غالبًا) ما يرجّعش i/t لورا،
+  // بيحدّث t0 (الأعلى المعروف) وseeU بس. see بنفس الوقت أو أحدث بيكتب عادي زي v135
+  var applyNums = !(curU > 0) || (typeof d.u === 'number' && d.u > 0 && d.u >= curU);
+  // t0 معروف فاسد (كسر/نص من لقطة) ما يبوّظش أرقام see الصالحة: بيتحسب بس لو
+  // عدد صحيح موجب، وغير كده t0 الطازج هو اللي يمشي
+  var knownT0 = (supplyInt(g.t0) && g.t0 > 0) ? g.t0 : 0;
+  g.t0 = Math.max(knownT0, d.calc.t0);
+  g.seeU = d.u;
+  // cr/cru أحدث نسخة see دايمًا، حتى لو i/t بتوعها أقدم من الحي المعروض: مصدر
+  // Crafted المباشر هو see.json لوحده، والتحقق منه وقت العرض ضد t الحي لو مطبّق.
+  // نسخة see من غير cr (أو بـcr فاسد) بتمسح القديم وترجّع الصف للتعداد/«—»
+  g.craftCr = d.cr; g.craftCru = d.cru;
+  if (applyNums) {
+    g.issued = d.calc.i; g.total = d.calc.t;
+    if (typeof d.u === 'number' && d.u > 0) g.supU = d.u;
+  } else if (!(typeof g.supU === 'number' && g.supU > 0)) {
+    g.supU = curU; // نحفظ وقت الأرقام المعروضة قبل ما seeU يتكتب فوقه بوقت see الأقدم
+  }
   // issued اتغيّر: نعيد حساب Crafted من نفس التعداد في كاش الجلب لو وصل قبل see.json
-  // (التعداد الخام مش بيتحط على أوبجكت المجموعة عشان ميتسرّبش للقطة localStorage)
-  var ce = SUP_CRAFT_FRESH[supNorm(g.official || g.name)];
-  if (ce && ce.sm) supplyApplyCrafted(g, ce.sm);
+  // (التعداد الخام مش بيتحط على أوبجكت المجموعة عشان ميتسرّبش للقطة localStorage).
+  // للستة بس: غيرهم مفيش تعداد أصلًا ولا حالة Crafted بتتلمس
+  if (Gifts.supplySeed(g) > 0) {
+    var ce = SUP_CRAFT_FRESH[supNorm(g.official || g.name)];
+    if (ce && ce.sm) supplyApplyCrafted(g, ce.sm);
+  }
+  // live وصل قبل see وكان مستني t0 منه (أو see أقدم منه): نجرّب تطبيقه فوق أرقام see دلوقتي
+  var le = (typeof SUP_LIVE_FRESH !== 'undefined') ? SUP_LIVE_FRESH[supNorm(g.official || g.name)] : null;
+  if (le && le.r) supplyApplyLive(g, Gifts.supplySeed(g), le.r);
 }
 var SUP_CRAFT_FRESH = {}; // كاش لكل مجموعة لملف see/m بتاعها: dedup + نجاح 60 ثانية + backoff فشل 30 ثانية
 function supplyCraftedFresh(g, apply) {
+  // Crafted للستة اللي ليهم بذرة بس: غيرهم صفر جلب see/m، وapply ما بيتناداش
+  // عشان حالة Crafted على الأوبجكت ما تتلمسش أصلًا
+  if (!(Gifts.supplySeed(g) > 0)) return Promise.resolve(null);
   var key = supNorm(g.official || g.name), now = Date.now(), e = SUP_CRAFT_FRESH[key];
   if (e && e.sm && now - e.at < 60000) { apply(e.sm); return Promise.resolve(e.sm); }
   if (e && e.fail && now - e.at < 30000) { apply(null); return Promise.resolve(null); }
@@ -2638,14 +2754,111 @@ function supplyApplyCrafted(g, sm) {
   if (calc) { g.crafted = calc.n; g.craftedU = calc.u; }
   else { g.crafted = null; g.craftedU = null; } // تعداد غايب/ناقص/قديم = «—» بصدق
 }
-function supplyScope(g) { // المجموعة في نطاق الكارت؟ (بذرة أو محروق فعلي بالأرقام الحالية)
-  var seed = Gifts.supplySeed(g);
-  return (seed > 0 || supplyCalc(g, seed)) ? seed : -1;
+var SUP_LIVE_FRESH = {}; // كاش لكل مجموعة للرقم الحي: dedup + نجاح 60 ثانية + backoff فشل 30 ثانية (rate_limited 60)
+var SUP_LIVE_OFF = false; // disabled من السيرفر: إيقاف النداء لباقي الجلسة كلها
+var SUP_LIVE_UNSUP = {}; // not_supported لكل مجموعة لوحدها: هي بس اللي تقف لباقي الجلسة، وغيرها بيكمل
+function supplyLiveInt(x) { return typeof x === 'number' && isFinite(x) && Math.floor(x) === x; }
+function supplyLiveShape(g, r) {
+  // شكل الرد السليم بس (من غير بوابات الوقت/t0): ده اللي بيقرر كاش نجاح ولا backoff فشل.
+  // رد سليم الشكل بس مرفوض عند التطبيق (asOf أقدم من المعروض، t فوق t0 المعروف لسه)
+  // بيتحفظ في الكاش وبيتعاد فحصه عند كل تطبيق — ممكن يبقى صالح لما see يوصل بـt0 أعلى
+  if (!r || r.ok !== true) return false;
+  if (!supplyLiveInt(r.i) || !supplyLiveInt(r.t) || !supplyLiveInt(r.t0) || !supplyLiveInt(r.burned) || !supplyLiveInt(r.asOf)) return false;
+  if (r.t <= 0 || r.t0 < 0 || r.i < 0 || r.i > r.t || r.burned < 0) return false;
+  if (r.asOf <= 0 || r.asOf > Date.now() / 1000 + 120) return false; // asOf ثواني، ومش من المستقبل بأكتر من دقيقتين
+  if (r.source !== 'live' && r.source !== 'stale') return false;
+  // رد مجموعة تانية بيترفض من اسم المجموعة نفسه؛ slug صيغته مش جزء من العقد فمش بوابة
+  if (typeof r.collection === 'string' && r.collection && supNorm(r.collection) !== supNorm(g.official || g.name)) return false;
+  return true;
+}
+function supplyLiveCheck(g, seed, r) {
+  // تحقق صارم قبل أي تطبيق: أي فشل = null والـfallback على أرقام see شغال بصمت
+  if (!supplyLiveShape(g, r)) return null;
+  var curU = supplyCurU(g);
+  if (curU > 0 && r.asOf <= curU) return null; // مش أحدث من الأرقام المعروضة: مفيش رجوع لورا
+  // t0 الفعّال = أعلى t0 معروف (بذرة، see/لقطة، سيرفر) والمحروق = t0 − t؛ t فوقه = رفض.
+  // t0 لقطة فاسد ما بيتحسبش، زي supplyApplyFresh بالظبط
+  var knownT0 = (supplyInt(g.t0) && g.t0 > 0) ? g.t0 : 0;
+  var t0 = Math.max(+seed || 0, knownT0, r.t0);
+  if (r.t > t0) return null;
+  var calc = supplyCalc({ issued: r.i, total: r.t, t0: t0 }, seed);
+  if (!calc) return null;
+  return { i: r.i, t: r.t, t0: t0, asOf: r.asOf, calc: calc };
+}
+function supplyApplyLive(g, seed, r) {
+  var d = supplyLiveCheck(g, seed, r);
+  if (!d) return false;
+  g.issued = d.i; g.total = d.t; g.t0 = d.t0; g.supU = d.asOf; // seeU ما بيتلمسش: ده وقت see لوحده
+  // cr المباشر ما بيتلمسش هنا: التحقق منه وقت العرض ضد t الحي ده، ولو عدّاه
+  // الصف يرجع لتقدير التعداد المعاد حسابه تحت على issued الحي
+  // issued اتغيّر: نعيد حساب Crafted من تعداد الكاش لو وصل قبل الحي (للستة بس)
+  if (seed > 0) {
+    var ce = SUP_CRAFT_FRESH[supNorm(g.official || g.name)];
+    if (ce && ce.sm) supplyApplyCrafted(g, ce.sm);
+  }
+  return true;
+}
+function supplyLiveFresh(g, seed, apply) {
+  // الحي لكل مجموعات الكارت (v137)، مش الستة بس: البذرة بتفرّق صف Crafted بس.
+  // مجموعة ملهاش مصدر حي بترجع not_supported وبتقف لوحدها لباقي الجلسة تحت
+  var key = supNorm(g.official || g.name), now = Date.now(), e = SUP_LIVE_FRESH[key];
+  // برّه Telegram (مفيش initData) أو بعد إيقاف الجلسة أو لمجموعة مش مدعومة: مفيش نداء أصلًا والكارت بأرقام see
+  if (SUP_LIVE_OFF || SUP_LIVE_UNSUP[key] || !apiOn()) { apply(null); return Promise.resolve(null); }
+  if (e && e.r && now - e.at < 60000) { apply(e.r); return Promise.resolve(e.r); }
+  if (e && e.fail && now - e.at < (e.backoff || 30000)) { apply(null); return Promise.resolve(null); }
+  // حارس سباق 6 ثواني لحسم الرسم في كل الحالات (حتى لو apiPost علّق): نتيجة متأخرة
+  // بعد الحسم بتملأ الكاش للفتحة الجاية بوقتها الصادق، بس ما بترسمش على الشاشة دي
+  var race = function (p) {
+    return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(null); }, 6000); })])
+      .then(function (r) { apply(r); return r; });
+  };
+  if (e && e.p) return race(e.p); // طلب معلّق: الكل يشترك فيه
+  var p;
+  try {
+    p = apiPost('/api/supply', { collection: g.official || g.name }, false, { timeoutMs: 6000, noRetry: true });
+  } catch (e) { // apiPost رمى قبل ما يرجع وعد: فشل صامت، الرسم ما يتكسرش أبدًا على الحي
+    SUP_LIVE_FRESH[key] = { at: Date.now(), fail: true, backoff: 30000 };
+    apply(null);
+    return Promise.resolve(null);
+  }
+  p = p.then(function (r) {
+    if (r && r.ok === false && r.error === 'disabled') {
+      SUP_LIVE_OFF = true; // flag مقفول: صفر نداءات لباقي الجلسة كلها
+      SUP_LIVE_FRESH[key] = { at: Date.now(), fail: true, backoff: 30000 };
+      return null;
+    }
+    if (r && r.ok === false && r.error === 'not_supported') {
+      SUP_LIVE_UNSUP[key] = true; // مجموعة ملهاش مصدر حي: هي بس اللي تقف لباقي الجلسة، وغيرها بيكمل ينادي
+      SUP_LIVE_FRESH[key] = { at: Date.now(), fail: true, backoff: 30000 };
+      return null;
+    }
+    if (supplyLiveShape(g, r)) { SUP_LIVE_FRESH[key] = { at: Date.now(), r: r }; return r; }
+    SUP_LIVE_FRESH[key] = { at: Date.now(), fail: true, backoff: (r && r.error === 'rate_limited') ? 60000 : 30000 };
+    return null;
+  }).catch(function () { SUP_LIVE_FRESH[key] = { at: Date.now(), fail: true, backoff: 30000 }; return null; });
+  SUP_LIVE_FRESH[key] = { at: now, p: p };
+  return race(p);
+}
+function supplyScope(g) { // كل مجموعة هدية في نطاق الكارت (v137)؛ البذرة بتفرّق الستة بس
+  return Gifts.supplySeed(g);
 }
 function supplyMountHtml(g) {
   var seed = Gifts.supplySeed(g);
-  if (supplyCalc(g, seed)) return supplyCardHtml(g, seed, g.seeU);
-  return seed > 0 ? supplySkeletonHtml(g) : ''; // بذرة بس ولسه مفيش أرقام: سكيليتون لحد ما الطازج يوصل
+  // أرقام لقطة صالحة بتترسم فورًا بوقتها أثناء انتظار الطازج — مفيش استبدال بسكيليتون
+  if (supplyCalc(g, seed)) return supplyCardHtml(g, seed, supplyCurU(g) || g.seeU);
+  // أرقام لسه مش معروفة/غير صالحة: سكيليتون في مكان الكارت لحد ما see الطازج
+  // يحسم، وsupplyMount بيمسحه لو الحسم فشل ومفيش أرقام صالحة معروفة
+  return supplySkeletonHtml(g, seed);
+}
+function supplyPaint(g, seed) {
+  // رسم ذري في نفس #supcard وبنفس البنية: الأرقام والشريط والوقت بيتبدلوا من غير قفز layout.
+  // وقت الكارت = وقت الأرقام المعروضة (supU/seeU)، وsupplyCardHtml بياخد الأقدم مع Crafted زي v135
+  var el = $('#supcard');
+  if (!el || el.dataset.gid !== String(g.id || '')) return false; // المستخدم مشي أو بدّل تاب
+  if (!supplyCalc(g, seed)) return false; // لسه سكيليتون: الأرقام متخزّنة وهتبان لما مصدر يحسم
+  el.outerHTML = supplyCardHtml(g, seed, supplyCurU(g) || g.seeU);
+  supplyDropDupRows();
+  return true;
 }
 function supplyDropDupRows() { // صفوف Overview المكررة (minted/init/burned) بتتشال لما الكارت يظهر
   var rows = document.querySelectorAll('#ovc [data-supdup]');
@@ -2653,30 +2866,40 @@ function supplyDropDupRows() { // صفوف Overview المكررة (minted/init/
 }
 function supplyMount(g) {
   var seed = supplyScope(g); if (seed < 0) return;
+  // صفوف Overview المكررة بتتشال بس لما الكارت يترسم فعلًا، مش مع السكيليتون
   if (supplyCalc(g, seed)) supplyDropDupRows();
-  supplyFresh(g, seed, function (d) {
-    var el = $('#supcard');
-    if (!el || el.dataset.gid !== String(g.id || '')) return; // المستخدم مشي أو بدّل تاب
-    if (d && d.calc) {
-      supplyApplyFresh(g, d);
-      el.outerHTML = supplyCardHtml(g, seed, d.u);
-      supplyDropDupRows();
-    } else if (!supplyCalc(g, seed)) {
-      el.remove(); // الجلب فشل ومفيش أرقام معروفة: مفيش كارت، وصفوف «—» تفضل زي ما هي
-    } else {
-      if (!g.seeU) g.seeU = -1; // مفيش وقت معروف: آخر رقم معروف يفضل من غير سكيليتون معلّق
-      el.outerHTML = supplyCardHtml(g, seed, g.seeU);
-      supplyDropDupRows();
-    }
-  });
-  // تعداد Crafted بييجي بالتوازي من see/m، ووصوله بيرسم الكارت من جديد في نفس مكانه
-  supplyCraftedFresh(g, function (sm) {
-    supplyApplyCrafted(g, sm);
+  var seeDone = false, seeOk = false, liveDone = false;
+  // الحسم النهائي بيستنى المصدرين (see والحي، وكلاهما لكل مجموعة): نجاح أي
+  // واحد بيرسم فورًا، وفشل واحد
+  // لوحده ما يمسحش السكيليتون ولا يختم الوقت طول ما التاني لسه شغال (الحي مهلته 6 ثواني)
+  function settle() {
     var el = $('#supcard');
     if (!el || el.dataset.gid !== String(g.id || '')) return;
-    if (!supplyCalc(g, seed)) return; // لسه سكيليتون: الرقم متخزّن على المجموعة وهيبان مع الكارت
-    el.outerHTML = supplyCardHtml(g, seed, g.seeU);
-    supplyDropDupRows();
+    if (supplyCalc(g, seed)) {
+      // المصدرين خلصوا وsee فشل ومفيش وقت معروف: آخر رقم معروف يفضل من غير سكيليتون معلّق
+      if (seeDone && liveDone && !seeOk && !supplyCurU(g) && !g.seeU) g.seeU = -1;
+      supplyPaint(g, seed);
+    } else if (seeDone && liveDone) {
+      el.remove(); // see فشل/غايب ومفيش أرقام صالحة معروفة: مفيش كارت، وصفوف Overview المكررة تفضل زي ما هي
+    }
+  }
+  supplyFresh(g, seed, function (d) {
+    seeDone = true; seeOk = !!(d && d.calc);
+    if (seeOk) supplyApplyFresh(g, d); // جواه إعادة فحص الحي المكاش فوق أرقام see
+    settle();
+  });
+  // تعداد Crafted بييجي بالتوازي من see/m للستة بس (البوابة جوه supplyCraftedFresh)،
+  // ووصوله بيرسم الكارت من جديد في نفس مكانه
+  supplyCraftedFresh(g, function (sm) {
+    supplyApplyCrafted(g, sm);
+    supplyPaint(g, seed);
+  });
+  // الرقم الحي بالتوازي معاهم لكل مجموعة: نجاحه بيبدّل الأرقام والوقت ذريًا،
+  // وفشله صامت تمامًا والكارت يفضل بأرقام see
+  supplyLiveFresh(g, seed, function (r) {
+    liveDone = true;
+    if (r) supplyApplyLive(g, seed, r);
+    settle();
   });
 }
 function renderAboutTab(g) {
@@ -2787,9 +3010,10 @@ function vGift(tok) {
   $('#view').innerHTML = loadingBox();
   getGifts().then(function (list) {
     var g = list.find(function (x) { return x.id === S.view.id; }); if (!g) return back();
-    // كارت Supply: جلب see.json طازج من لحظة فتح التفاصيل (مش لما تاب Overview يتفتح)،
+    // كارت Supply لكل مجموعة (مش موديل): جلب see.json طازج + نداء حي من لحظة
+    // فتح التفاصيل (مش لما تاب Overview يتفتح)، وsee/m للستة بس من بوابته،
     // والفشل بيخلّي آخر أرقام معروفة زي ما هي — الصفحة عمرها ما بتتعلّق عليه
-    if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) { supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); supplyCraftedFresh(g, function (sm) { supplyApplyCrafted(g, sm); }); } }
+    if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) { supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); supplyCraftedFresh(g, function (sm) { supplyApplyCrafted(g, sm); }); if (apiOn()) supplyLiveFresh(g, supSeed, function (r) { if (r) supplyApplyLive(g, supSeed, r); }); } }
     var mp = S.view.model ? Gifts.models(g.id) : Promise.resolve(null), fb = null;
     if (S.view.model) mp = mp.then(function (ms) { // موديل من غير فلور: نستخدم آخر عملية بيع بدل "—"
       var m0 = ms && ms.find(function (x) { return x.name === S.view.model; });
