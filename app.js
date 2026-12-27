@@ -745,7 +745,10 @@ function paintCP() {
   var cfg = S.cp, st = S.cpState, body = $('#cpbody');
   killChart();
   if (st.tab === 'ov') {
-    body.innerHTML = '<div class="card" id="ovc">' + cfg.overview.map(function (r) { return '<div class="kv"><span>' + (r[2] ? r[0] : esc(r[0])) + '</span><b>' + r[1] + '</b></div>'; }).join('') + '</div>';
+    // كارت Supply فوق كارت الـkv (للمجموعات اللي في نطاقه بس)، وصفوفه المكررة بتتشال عند ظهوره
+    body.innerHTML = (cfg.supply ? supplyMountHtml(cfg.supply) : '') +
+      '<div class="card" id="ovc">' + cfg.overview.map(function (r) { return '<div class="kv"' + (r[3] ? ' data-supdup="1"' : '') + '><span>' + (r[2] ? r[0] : esc(r[0])) + '</span><b>' + r[1] + '</b></div>'; }).join('') + '</div>';
+    if (cfg.supply) supplyMount(cfg.supply);
     if (cfg.card) body.insertAdjacentHTML('beforeend', '<button class="btn" data-act="gcard" style="width:100%;margin:6px 0">' + t('card') + '</button>');
     if (cfg.ovAsync) {
       var otk = S.ctok;
@@ -2463,13 +2466,137 @@ function renderSalesTab(g, model) {
     });
   };
 }
+/* ---------- كارت Supply (v134) ----------
+   Upgraded = issued (i)، Not upgraded = total − issued، Burned = t0 الفعّال − total،
+   والنسب من العرض الأصلي (t0 الفعّال = max(t0 المصدر، بذرة SUPPLY_SEED في data.js)).
+   الكارت يظهر بس لو الأرقام سليمة (t0 >= t >= i) وفيه محروق فعلي أو المجموعة من الستة
+   اللي ليهم بذرة. غياب/فساد بيانات see = مفيش كارت، وسلوك «—» الحالي يفضل زي ما هو،
+   ومفيش أصفار مخترعة أبدًا. الأرقام بتتحدّث بجلب see.json طازج عند فتح الهدية
+   (jsonFresh: من غير لقطة محلية ولا كاش جلسة، وكاش عام واحد للملف كله)، ووقت آخر
+   توليد للمصدر (u) باين صغير في الكارت، وبتاريخه لو مش النهاردة بتوقيت القاهرة —
+   دي صدق مستوى أ: صح حتى وقت آخر توليد (~3 ساعات إيقاع)، مش لحظي. */
+function supNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function supplyCalc(g, seed) {
+  if (!g) return null;
+  var i = g.issued, t = g.total, t0 = Math.max(+g.t0 || 0, +seed || 0);
+  if (typeof i !== 'number' || typeof t !== 'number' || !isFinite(i) || !isFinite(t) || !isFinite(t0)) return null;
+  if (!(t0 > 0) || !(t > 0) || i < 0 || t > t0 || i > t) return null;
+  var burned = t0 - t;
+  if (!(burned > 0) && !(+seed > 0)) return null; // برّه نطاق الكارت: مفيش حرق ومفيش بذرة
+  return { t0: t0, t: t, i: i, up: i, notUp: t - i, burned: burned };
+}
+function supplyAsofTxt(u, nowMs) {
+  if (typeof u !== 'number' || !isFinite(u) || u <= 0) return '';
+  try {
+    // HH:MM بتوقيت القاهرة، ولو يوم المصدر مش النهاردة (قاهرة) يبان DD/MM قبلها عشان
+    // وقت امبارح ميبانش كأنه النهاردة. hourCycle h23 عشان نص الليل يطلع 00 مش 24.
+    var fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    var parts = function (ms) {
+      var o = {};
+      fmt.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+      return o;
+    };
+    var a = parts(u * 1000), b = parts(typeof nowMs === 'number' ? nowMs : Date.now());
+    var hm = a.hour + ':' + a.minute;
+    var label = (a.day === b.day && a.month === b.month && a.year === b.year) ? hm : a.day + '/' + a.month + ' ' + hm;
+    return t('supply_asof').replace('{t}', label);
+  } catch (e) { return ''; }
+}
+function supplyCardHtml(g, seed, asofU) {
+  var c = supplyCalc(g, seed); if (!c) return '';
+  var pct = function (n) { return nf(n / c.t0 * 100, 1) + '%'; };
+  var seg = function (cls, n) { return n > 0 ? '<i class="' + cls + '" style="flex:' + n + ' 1 0"></i>' : ''; };
+  var row = function (cls, label, n) {
+    return '<div class="sup-row"><span class="sup-dot ' + cls + '"></span><span class="sup-lb">' + label + '</span>' +
+      '<b class="sup-num">' + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
+  };
+  var asof = supplyAsofTxt(asofU);
+  return '<div class="card sup" id="supcard" data-gid="' + esc(g.id || '') + '">' +
+    '<div class="sup-t">' + t('hub_supply') + (asof ? '<span class="sup-asof">' + asof + '</span>' : '<span class="sup-asof sup-skel-line"></span>') + '</div>' +
+    '<div class="sup-nums">' +
+      '<div><small>' + t('current_supply') + '</small><b class="sup-num">' + nf(c.t, 0) + '</b></div>' +
+      '<div><small>' + t('init_supply') + '</small><b class="sup-num">' + nf(c.t0, 0) + '</b></div>' +
+    '</div>' +
+    '<div class="sup-bar">' + seg('sup-up', c.up) + seg('sup-not', c.notUp) + seg('sup-burn', c.burned) + '</div>' +
+    row('sup-up', t('ab_up'), c.up) + row('sup-not', t('not_upgraded'), c.notUp) + row('sup-burn', t('burned'), c.burned) +
+    '</div>';
+}
+function supplySkeletonHtml(g) {
+  // سكيليتون في نفس مكان الكارت بالظبط أثناء الجلب الطازج، من غير ما يعطّل الصفحة
+  return '<div class="card sup" id="supcard" data-gid="' + esc(g.id || '') + '" aria-hidden="true">' +
+    '<div class="sup-t">' + t('hub_supply') + '<span class="sup-asof sup-skel-line"></span></div>' +
+    '<div class="sup-nums"><div><small>' + t('current_supply') + '</small><span class="sup-skel-num"></span></div>' +
+    '<div><small>' + t('init_supply') + '</small><span class="sup-skel-num"></span></div></div>' +
+    '<div class="sup-bar sup-skel-bar"></div>' +
+    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
+    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div>' +
+    '<div class="sup-row"><span class="sup-skel-line" style="flex:1"></span></div></div>';
+}
+function supplyFromSee(g, seed, sj) {
+  if (!sj || !sj.cols || typeof sj.cols !== 'object') return null;
+  var c = sj.cols[supNorm(g.official || g.name)];
+  if (!c || typeof c !== 'object') return null;
+  var calc = supplyCalc({ issued: c.i, total: c.t, t0: c.t0 }, seed);
+  return calc ? { calc: calc, u: sj.u } : null;
+}
+var SUP_FRESH = null; // كاش عام واحد لملف see.json كله (مش لكل مجموعة): dedup + نجاح 60 ثانية + backoff فشل 30 ثانية
+function supplyFresh(g, seed, apply) {
+  var now = Date.now(), e = SUP_FRESH;
+  // نجاح حديث: كل مجموعة تستخرج أرقامها من نفس نسخة الملف، من غير طلب جديد
+  if (e && e.sj && now - e.at < 60000) { var d0 = supplyFromSee(g, seed, e.sj); apply(d0); return Promise.resolve(d0); }
+  // فشل حديث: backoff 30 ثانية عشان تبديل التابات أثناء عطل ميعملش عاصفة طلبات، وآخر رقم يفضل
+  if (e && e.fail && now - e.at < 30000) { apply(null); return Promise.resolve(null); }
+  // طلب معلّق: الكل يشترك فيه وكل مجموعة تستخرج نصيبها لما يوصل
+  if (e && e.p) return e.p.then(function (sj) { var d = supplyFromSee(g, seed, sj); apply(d); return d; });
+  var p = Gifts.jsonFresh('see.json').then(function (sj) {
+    if (sj && sj.cols && typeof sj.cols === 'object') { SUP_FRESH = { at: Date.now(), sj: sj }; return sj; }
+    SUP_FRESH = { at: Date.now(), fail: true }; return null;
+  }).catch(function () { SUP_FRESH = { at: Date.now(), fail: true }; return null; });
+  SUP_FRESH = { at: now, p: p };
+  return p.then(function (sj) { var d = supplyFromSee(g, seed, sj); apply(d); return d; });
+}
+function supplyApplyFresh(g, d) { // نحدّث أوبجكت المجموعة نفسه عشان كل الأسطح تشوف نفس الرقم
+  if (!d || !d.calc) return;
+  g.issued = d.calc.i; g.total = d.calc.t; g.t0 = d.calc.t0; g.seeU = d.u;
+}
+function supplyScope(g) { // المجموعة في نطاق الكارت؟ (بذرة أو محروق فعلي بالأرقام الحالية)
+  var seed = Gifts.supplySeed(g);
+  return (seed > 0 || supplyCalc(g, seed)) ? seed : -1;
+}
+function supplyMountHtml(g) {
+  var seed = Gifts.supplySeed(g);
+  if (supplyCalc(g, seed)) return supplyCardHtml(g, seed, g.seeU);
+  return seed > 0 ? supplySkeletonHtml(g) : ''; // بذرة بس ولسه مفيش أرقام: سكيليتون لحد ما الطازج يوصل
+}
+function supplyDropDupRows() { // صفوف Overview المكررة (minted/init/burned) بتتشال لما الكارت يظهر
+  var rows = document.querySelectorAll('#ovc [data-supdup]');
+  for (var i = 0; i < rows.length; i++) rows[i].remove();
+}
+function supplyMount(g) {
+  var seed = supplyScope(g); if (seed < 0) return;
+  if (supplyCalc(g, seed)) supplyDropDupRows();
+  supplyFresh(g, seed, function (d) {
+    var el = $('#supcard');
+    if (!el || el.dataset.gid !== String(g.id || '')) return; // المستخدم مشي أو بدّل تاب
+    if (d && d.calc) {
+      supplyApplyFresh(g, d);
+      el.outerHTML = supplyCardHtml(g, seed, d.u);
+      supplyDropDupRows();
+    } else if (!supplyCalc(g, seed)) {
+      el.remove(); // الجلب فشل ومفيش أرقام معروفة: مفيش كارت، وصفوف «—» تفضل زي ما هي
+    } else {
+      var sk = el.querySelector('.sup-skel-line'); if (sk) sk.remove(); // آخر رقم معروف يفضل، من غير سكيليتون معلّق
+    }
+  });
+}
 function renderAboutTab(g) {
   return function (box, st, alive) {
     Promise.all([loadHub(), Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; })]).then(function (r) {
       if (!alive()) return;
       var h = r[0], ms = r[1] || [], sr = r[2].rows || [], rows = [];
       if (g.issued) rows.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)]);
-      if (g.issued && g.total) rows.push([t('ab_up'), nf(g.issued / g.total * 100, 1) + '%']);
+      // نسبة الترقية من العرض الأصلي (t0) زي كارت Supply لما فيه حرق، وإلا من الحالي زي ما هي
+      if (g.issued && g.total) rows.push([t('ab_up'), nf(g.issued / (g.t0 && g.t0 > g.total ? g.t0 : g.total) * 100, 1) + '%']);
       if (g.floor != null && g.issued) rows.push([t('market_cap'), gvBig(g.floor * g.issued)]);
       // المحروق = العرض الأصلي (t0) − الحالي (t) من see.json؛ يظهر دايمًا للمدموجة: 0 لو المصدر أثبته، و— لو لسه مش في المصدر
       if (g.t0 && g.total && g.t0 >= g.total) rows.push([t('burned'), nf(g.t0 - g.total, 0) + (g.t0 > g.total ? ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)' : '')]);
@@ -2562,13 +2689,17 @@ function giftChartCfg(g, o) {
     note: function (st) { return st.mode === 'floor' ? (o.isModel ? t('model_floor_note') : t('floor_note')) : st.mode === 'frag' ? t('daily_note') : ''; },
     extra: (o.isModel ? [] : [{ id: 'about', label: t('tab_about'), render: renderAboutTab(g) }]).concat([{ id: 'sales', label: t('tab_sales'), render: renderSalesTab(g, o.model) }, { id: 'vol', label: t('tab_volume'), render: renderVolTab(g, o.model) }]),
     isFav: function () { return S.favG.indexOf(g.id) >= 0; }, toggleFav: function () { toggle(S.favG, g.id, 'favG'); },
-    alertName: g.name, models: !o.isModel, gid: g.id, shareText: o.name + (o.floor != null ? ' — ' + '💎 ' + nf(o.floor, 2) : ''), overview: o.ov
+    alertName: g.name, models: !o.isModel, gid: g.id, shareText: o.name + (o.floor != null ? ' — ' + '💎 ' + nf(o.floor, 2) : ''), overview: o.ov,
+    supply: o.isModel ? null : g // كارت Supply للمجموعة بس، مش لصفحة موديل
   };
 }
 function vGift(tok) {
   $('#view').innerHTML = loadingBox();
   getGifts().then(function (list) {
     var g = list.find(function (x) { return x.id === S.view.id; }); if (!g) return back();
+    // كارت Supply: جلب see.json طازج من لحظة فتح التفاصيل (مش لما تاب Overview يتفتح)،
+    // والفشل بيخلّي آخر أرقام معروفة زي ما هي — الصفحة عمرها ما بتتعلّق عليه
+    if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); }
     var mp = S.view.model ? Gifts.models(g.id) : Promise.resolve(null), fb = null;
     if (S.view.model) mp = mp.then(function (ms) { // موديل من غير فلور: نستخدم آخر عملية بيع بدل "—"
       var m0 = ms && ms.find(function (x) { return x.name === S.view.model; });
@@ -2613,10 +2744,11 @@ function vGift(tok) {
         ov.push([t('collection'), esc(g.name)]);
       } else {
         if (g.sales != null) ov.push([t('recent_sales'), nf(g.sales, 0)]);
-        if (g.issued) ov.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0)]);
+        // العنصر الرابع 1 = صف مكرر مع كارت Supply، بيتمسح من Overview لما الكارت يظهر (About زي ما هو)
+        if (g.issued) ov.push([t('minted'), nf(g.issued, 0) + ' / ' + nf(g.total, 0), false, 1]);
         if (g.issued && g.floor != null) ov.push([t('market_cap'), gvBig(g.floor * g.issued)]);
-        if (g.t0 && g.total && g.t0 >= g.total) ov.push([t('init_supply'), nf(g.t0, 0)], [t('burned'), nf(g.t0 - g.total, 0) + (g.t0 > g.total ? ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)' : '')]);
-        else if (g.merged) ov.push([t('burned'), '—']);
+        if (g.t0 && g.total && g.t0 >= g.total) ov.push([t('init_supply'), nf(g.t0, 0), false, 1], [t('burned'), nf(g.t0 - g.total, 0) + (g.t0 > g.total ? ' (' + nf((g.t0 - g.total) / g.t0 * 100, 1) + '%)' : ''), false, 1]);
+        else if (g.merged) ov.push([t('burned'), '—', false, 1]);
         if (g.floor != null && g.c7 != null) ov.push(['7d', pill(g.c7)]);
         if (g.floor != null && g.c30 != null) ov.push(['30d', pill(g.c30)]);
         if (Gifts.hasSupply) { if (g.supply != null) ov.push([t('minted'), nf(g.supply, 0)]); if (g.maxSupply != null) ov.push([t('max_supply'), nf(g.maxSupply, 0)]); if (g.floor != null && g.supply) ov.push([t('market_cap'), gvBig(g.floor * g.supply)]); }

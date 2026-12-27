@@ -168,6 +168,23 @@
   const API = 'https://api.changes.tg';
   const CDN_MODELS = 'https://cdn.changes.tg/gifts/models/';
   const norm = function (s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); };
+  /* بذرة العرض الأصلي (initial supply) لمجموعات الـcraft/الحرق الست — كارت Supply (v134).
+     see.tg بيسجّل t0 = الحالي وقت أول ظهور للمجموعة، فالمجموعة اللي اتحرق منها قبل ما
+     تدخل المصدر بيطلع محروقها صفر غلط (Creamy Bowl: t0 في see = 247,502 وهو الحالي،
+     والأصلي الحقيقي 250,000 من مصطفى 2026-12-27). الخمسة الباقيين مرآة extra-supply.json
+     على main (نفس القيم اللي سكربت التوليد بيستخدمها). القاعدة: t0 الفعّال = max(t0 المصدر،
+     البذرة) — أول ما المصدر يتصلّح ويعدّي البذرة، رقمه هو اللي يمشي لوحده من غير تعديل كود.
+     معيار حذف بذرة: see.json يثبت t0 >= البذرة للمجموعة في تشغيلين متتاليين، وساعتها
+     تتشال من هنا ومن extra-supply.json في نفس الخطوة (انظر design.md). */
+  const SUPPLY_SEED = {
+    'creamybowl': 250000,     // مصدرها مصطفى 2026-12-27 (seed مؤقت لحد ما see يتصلّح)
+    'hoarsehorse': 10000,     // مرآة extra-supply.json
+    'mythmask': 250000,       // مرآة extra-supply.json
+    'jinglebells': 200000,    // مرآة extra-supply.json
+    'deskcalendar': 500000,   // مرآة extra-supply.json
+    'resistancedog': 20000    // مرآة extra-supply.json
+  };
+  function supplySeedOf(name) { return SUPPLY_SEED[norm(name)] || 0; }
   function nameMap(json) {
     const out = {};
     const vals = Array.isArray(json) ? json : (isObj(json) ? Object.keys(json).map(function (k) { return json[k]; }) : []);
@@ -573,7 +590,11 @@
   // كانت هتخفي المدموجة أول جلسة لأن التحديث الخلفي بيحدّث التخزين مش الشاشة. رفع المفتاح
   // بيجبر أول فتح بعد التحديث على تحميل حي شامل المدموجة (بنخسر الفتح الفوري مرة واحدة بس)،
   // والمفتاح القديم بيضل يتيم صغير وبيتقرأ للـids فقط (gSnapReadAny) عشان المفضلة متضيعش
-  const GSNAP_KEY = 'arbton_gifts_v2', GSNAP_KEY_OLD = 'arbton_gifts_v1', GSNAP_MAX_AGE = 24 * 3600 * 1000;
+  // v3 (v134): لقطة v2 شايلة t0 غلط لـCreamy Bowl (247,502 بدل 250,000) ومن غير seeU،
+  // وكانت هتخلي صف المحروق في About صفر أول جلسة رغم إن الكارت بيتصلّح بالبذرة والجلب
+  // الطازج. رفع المفتاح بيجبر أول فتح بعد التحديث على تحميل حي (بنخسر الفتح الفوري مرة
+  // واحدة)، والمفتاح القديم v2 بيضل يتقرأ للـids فقط (gSnapReadAny) عشان المفضلة متضيعش
+  const GSNAP_KEY = 'arbton_gifts_v3', GSNAP_KEY_OLD = 'arbton_gifts_v2', GSNAP_MAX_AGE = 24 * 3600 * 1000;
   function gSnapRead() {
     try {
       const s = JSON.parse(localStorage.getItem(GSNAP_KEY) || 'null');
@@ -593,7 +614,9 @@
       if (!sj || !isObj(sj.cols) || !Array.isArray(L.gifts)) return;
       L.gifts.forEach(function (g) {
         const c = sj.cols[norm(g.official || g.name)]; if (!isObj(c)) return;
-        g.issued = c.i; g.total = c.t; g.t0 = c.t0; g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk;
+        // t0 الفعّال = الأكبر بين المصدر وبذرة العرض الأصلي (SUPPLY_SEED) — المصدر المتصلّح يكسب لوحده
+        g.issued = c.i; g.total = c.t; g.t0 = Math.max(+c.t0 || 0, supplySeedOf(g.official || g.name)) || c.t0;
+        g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk; g.seeU = sj.u;
         if (g.floor == null && c.f > 0) g.floor = c.f;
       });
       // مجموعة في see وغائبة عن TG وfloors.json: تدخل القايمة بس لو اسمها الرسمي معروف
@@ -610,7 +633,8 @@
         const f = num(c.f);
         L.gifts.push({ id: ids[nk] || nk, name: name, official: name, floor: f > 0 ? f : null, change: 0, sales: null, points: [],
           markets: undefined, mfl: {}, best: undefined, merged: true,
-          issued: c.i, total: c.t, t0: c.t0, c7: c.c7, c30: c.c30, seeF: c.f, seeMk: c.mk });
+          issued: c.i, total: c.t, t0: Math.max(+c.t0 || 0, supplySeedOf(name)) || c.t0,
+          c7: c.c7, c30: c.c30, seeF: c.f, seeMk: c.mk, seeU: sj.u });
         have[nk] = 1;
       });
     } catch (e) {}
@@ -833,7 +857,11 @@
     },
     // ---- شارت الهدايا الحقيقي: مبيعات فعلية + فلور الأسواق (لقطات كل 30 دقيقة) ----
     json: function (p) { return dataGet(p); },
-    jsonFresh: function (p) { return dataFetch(p, Math.floor(Date.now() / 300000)); }, // يتخطى اللقطة المحلية (localStorage) ويجيب النسخة الحالية
+    // يتخطى اللقطة المحلية (localStorage) وكاش الجلسة، وbucket بالثانية عشان كاش HTTP/edge
+    // بتاع الـ5 دقايق ميحبسش نسخة قديمة — ده مسار كارت Supply الطازج عند فتح الهدية
+    jsonFresh: function (p) { return dataFetch(p, Math.floor(Date.now() / 1000)); },
+    // بذرة العرض الأصلي للمجموعة (0 لو مش من الستة) — app.js بيحسب بيها t0 الفعّال وقت العرض
+    supplySeed: function (g) { return supplySeedOf(g && (g.official || g.name)); },
     hist: function (g) { return dataGet('h/' + norm(g.official || g.name) + '.json'); },
     sales: function (g) { return dataGet('sales/' + norm(g.official || g.name) + '.json'); },
     // الفريمات زي المرجع: مدى زمني (1D…All) وكل مدى له حجم شمعة مناسب
@@ -863,7 +891,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf }
   };
   window.Gifts = G;
   window.Crypto = Crypto;
