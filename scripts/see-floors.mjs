@@ -1,20 +1,64 @@
 // see.tg /v1/floors → _out/see.json (المجموعات) و _out/see/m/<اسم>.json (النماذج)
-// MODE=cols (طلب واحد) | MODE=models (حتى 14 صفحة). بيوقف لما الطلبات المجانية تخلص (مفيش صرف فلوس).
+// MODE=cols (طلب مجموعات + 6 طلبات عدد كرافت مباشر /v1/gifts) | MODE=models (6 بفلتر صريح + حتى 14 صفحة).
+// بيوقف لما الطلبات المجانية تخلص (مفيش صرف فلوس).
 import fs from "node:fs";
 const T = process.env.SEE_TOKEN, OUT = process.env.OUT_DIR || "_out", MODE = process.env.MODE || "cols";
 if (!T) { console.log("SEE_TOKEN missing"); process.exit(0); }
 const norm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const r1 = n => n == null ? null : Math.round(n * 100) / 100;
-let free = 99;
+// مجموعات الكرافت الستة: عددها المباشر في cols، وتعداد نماذجها بفلتر صريح في models
+const CRAFT = ["Myth Mask", "Resistance Dog", "Hoarse Horse", "Creamy Bowl", "Desk Calendar", "Jingle Bells"];
+const slugOf = name => String(name).replace(/[^A-Za-z0-9]/g, "");
+let free = 99, reqs = 0; // reqs = عدد طلبات kartoshka في التشغيل ده (للحصة المجانية 100/يوم)
 async function get(q) {
   if (free <= 0) { console.log("free quota used up — stop"); return null; }
+  reqs++;
   const r = await fetch("https://kartoshka.free/v1/floors?" + q, { headers: { Authorization: "Bearer " + T } });
   const f = r.headers.get("x-free-remaining"); if (f != null) free = +f;
   console.log("GET", q, r.status, "free-left", f, "cost", r.headers.get("x-request-cost"));
   if (!r.ok) return null;
   const j = await r.json(); await sleep(1200);
   return j && j.ok ? j.result : null;
+}
+// شكل رد /v1/gifts مش متجرب حي: نقبل بس الأشكال الموثقة ({ok,result:{total|totalCount,items}} أو total على السطح)
+// وأي شكل تاني = فشل (القيمة القديمة تفضل)، وبنطبع مفاتيح الشكل بس — التوكن عمره ما بيطبع
+function giftsTotal(j) {
+  const keys = j && typeof j === "object" ? Object.keys(j) : [];
+  const res = j && typeof j === "object" && j.result && typeof j.result === "object" && !Array.isArray(j.result) ? j.result : null;
+  const allKeys = res ? keys.concat(Object.keys(res).map(k => "result." + k)) : keys;
+  if (!j || typeof j !== "object" || Array.isArray(j) || j.ok === false) return { ok: false, keys: allKeys };
+  const items = res && "items" in res ? res.items : ("items" in j ? j.items : null);
+  if (items != null && !Array.isArray(items)) return { ok: false, keys: allKeys };
+  const cands = [];
+  for (const src of [j, res]) {
+    if (!src) continue;
+    if ("total" in src) cands.push(src.total);
+    if ("totalCount" in src) cands.push(src.totalCount);
+  }
+  if (!cands.length) return { ok: false, keys: allKeys };
+  const vals = cands.map(v => typeof v === "string" && /^\d+$/.test(v.trim()) ? +v : v);
+  if (!vals.every(v => Number.isInteger(v) && v >= 0)) return { ok: false, keys: allKeys };
+  if (!vals.every(v => v === vals[0])) return { ok: false, keys: allKeys }; // إجماليات متعارضة = شكل مش مفهوم
+  return { ok: true, total: vals[0] };
+}
+async function getCrafted(name) {
+  if (free <= 0) { console.log("free quota used up — stop"); return null; }
+  const q = "collection=" + slugOf(name) + "&crafted=true&burned=false&limit=1";
+  reqs++;
+  let r;
+  try {
+    r = await fetch("https://kartoshka.free/v1/gifts?" + q, { headers: { Authorization: "Bearer " + T } });
+  } catch (e) { console.log("GET gifts", q, "fetch failed:", e && e.message); await sleep(1200); return null; }
+  const f = r.headers.get("x-free-remaining"); if (f != null) free = +f;
+  console.log("GET gifts", q, r.status, "free-left", f, "cost", r.headers.get("x-request-cost"));
+  if (!r.ok) { await sleep(1200); return null; }
+  let j = null;
+  try { j = await r.json(); } catch { console.log("gifts bad shape", name, "keys: (unparseable json)"); await sleep(1200); return null; }
+  await sleep(1200);
+  const parsed = giftsTotal(j);
+  if (!parsed.ok) { console.log("gifts bad shape", name, "keys:", parsed.keys.join(",") || "(none)"); return null; }
+  return parsed.total;
 }
 const mkOf = (x, price) => Object.fromEntries((x.markets || []).map(m => [m.market, price ? m.floorTon : [m.floorTon, m.listings]]));
 fs.mkdirSync(OUT + "/see/m", { recursive: true });
@@ -42,14 +86,57 @@ if (MODE === "cols") {
       await sleep(600);
     }
   }
+  // عدد الكرافت المباشر للستة (cr + وقت جلبه cru): فشل/شكل وحش/قيمة مرفوضة = القديم يفضل زي ما هو، عمره ما يتصفر
+  // التحقق cr <= t (مش <= i لأن i بتاع see.tg بيتأخر في الجديد وعدد الكرافت ممكن يعديه بصدق)
+  for (const name of CRAFT) {
+    const k = norm(name), c = cols[k], prev = prevCols[k] || {};
+    if (!c) { console.log("crafted: not in see.tg list:", name); continue; }
+    const total = await getCrafted(name);
+    if (total != null && Number.isInteger(total) && total >= 0 && typeof c.t === "number" && total <= c.t) {
+      c.cr = total; c.cru = Math.floor(Date.now() / 1000);
+      console.log("crafted", name, total);
+    } else {
+      if (total != null) console.log("crafted rejected", name, total, "t:", c.t);
+      if (Number.isInteger(prev.cr) && prev.cr >= 0 && Number.isInteger(prev.cru) && prev.cru > 0) {
+        c.cr = prev.cr; c.cru = prev.cru;
+        console.log("crafted carry-over", name, prev.cr, "cru", prev.cru);
+      }
+    }
+  }
   fs.writeFileSync(OUT + "/see.json", JSON.stringify({ u: Math.floor(Date.now() / 1000), cols }));
-  console.log("collections:", Object.keys(cols).length);
+  console.log("collections:", Object.keys(cols).length, "kartoshka requests:", reqs);
 } else {
-  const by = {}; let off = 0, total = 1, pages = 0, got = 0;
-  const ingest = items => { for (const x of items) {
-    (by[norm(x.title)] ||= {})[x.key] = { p: r1(x.floorTon), m: x.floorMarket, r: x.rarityPermille ?? null, t: ({ uncommon: "U", rare: "R", epic: "E", legendary: "L" })[String(x.rarityTier || "").toLowerCase()] || null, a: r1(x.actualPermille), c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x, true) };
+  const by = {}, craftBy = {}; let off = 0, total = 1, pages = 0, got = 0;
+  const ingest = (items, target = by) => { for (const x of items) {
+    (target[norm(x.title)] ||= {})[x.key] = { p: r1(x.floorTon), m: x.floorMarket, r: x.rarityPermille ?? null, t: ({ uncommon: "U", rare: "R", epic: "E", legendary: "L" })[String(x.rarityTier || "").toLowerCase()] || null, a: r1(x.actualPermille), c1: r1(x.change24h), c7: r1(x.change7d), c30: r1(x.change30d), mk: mkOf(x, true) };
     got++;
   } };
+  const sumA = m => Object.values(m || {}).reduce((s, x) => s + (typeof x.a === "number" ? x.a : 0), 0);
+  const complete = m => { const s = sumA(m); return Object.keys(m || {}).length > 0 && s >= 990 && s <= 1010; };
+  // الستة الكرافت بفلتر مجموعة صريح قبل الصفحات العامة: الصفحات مرتبة بالفلور وبتقف عند 14،
+  // فالغالية منهم بتتقطع جزئيًا أو بتغيب خالص ومسار الملء كان بيعدي اللي ملفها موجود
+  for (const name of CRAFT) {
+    const k = norm(name);
+    try {
+      for (const nm of [slugOf(name), name]) {
+        let o2 = 0, t2 = 1, pg = 0, answered = false;
+        while (o2 < t2 && pg < 3) {
+          const res = await get("by=model&collection=" + encodeURIComponent(nm) + "&limit=500&offset=" + o2);
+          if (!res) break;
+          answered = true;
+          t2 = res.totalCount || 0; pg++;
+          const its = (res.items || []).filter(x => norm(x.title) === k);
+          if (its.length) ingest(its, craftBy);
+          o2 += (res.items || []).length;
+          if (!(res.items || []).length) break;
+        }
+        // الاسم بمسافات احتياطي بس لو slug رد فاضي (مش لو الطلب فشل — مفيش طلبات زيادة على الفشل)
+        if (craftBy[k] || !answered) break;
+      }
+    } catch (e) { console.log("crafted models failed:", name, e && e.message); }
+    const m = craftBy[k] || {};
+    console.log("crafted models", name, Object.keys(m).length, "sum-a", Math.round(sumA(m) * 100) / 100, complete(m) ? "complete" : "incomplete");
+  }
   while (off < total && pages < 14) {
     const res = await get("by=model&limit=500&offset=" + off); if (!res) break;
     total = res.totalCount || 0; pages++;
@@ -59,7 +146,7 @@ if (MODE === "cols") {
   }
   // مجموعات ملهاش ملف نماذج (الصفحات الـ14 بتخلص قبل ما توصل لها — غالبًا الغالية): نجيبها بفلتر المجموعة، وبس لو ملفها مش موجود (فبعد أول نجاح مفيش طلبات زيادة)
   try {
-    const cols = JSON.parse(fs.readFileSync(OUT + "/see.json", "utf8")).cols || {}, seen = new Set(Object.keys(by));
+    const cols = JSON.parse(fs.readFileSync(OUT + "/see.json", "utf8")).cols || {}, seen = new Set([...Object.keys(by), ...Object.keys(craftBy), ...CRAFT.map(norm)]);
     const miss = Object.entries(cols).filter(([k]) => !seen.has(k) && !fs.existsSync(OUT + "/see/m/" + k + ".json")).slice(0, 12);
     for (const [k, c] of miss) {
       const names = [...new Set([String(c.n || "").replace(/[^A-Za-z0-9]/g, ""), c.n])].filter(Boolean); // من غير مسافات الأول (ده اللي بينجح مع see.tg)
@@ -76,10 +163,18 @@ if (MODE === "cols") {
     }
   } catch (e) { console.log("missing-collections pass failed:", e && e.message); }
   const u = Math.floor(Date.now() / 1000);
-  for (const [k, m] of Object.entries(by)) {
+  for (const k of new Set([...Object.keys(by), ...Object.keys(craftBy)])) {
     const file = OUT + "/see/m/" + k + ".json";
-    let old = {}; try { old = JSON.parse(fs.readFileSync(file, "utf8")).m || {}; } catch {}
-    fs.writeFileSync(file, JSON.stringify({ u, m: { ...old, ...m } }));
+    let old = {}, oldU = 0;
+    try { const prev = JSON.parse(fs.readFileSync(file, "utf8")); old = prev.m || {}; oldU = Number.isInteger(prev.u) ? prev.u : 0; } catch {}
+    // تعداد صريح كامل للكرافت بيستبدل الملف بدل الدمج الأعمى؛ غير كده الدمج القديم زي ما هو
+    const m = complete(craftBy[k]) ? craftBy[k] : { ...old, ...(by[k] || {}), ...(craftBy[k] || {}) };
+    const contributed = !!(by[k] && Object.keys(by[k]).length) || !!(craftBy[k] && Object.keys(craftBy[k]).length);
+    // u طازج بس لو تعداد الملف كامل (مجموع a حوالين 1000) والتشغيل ده جاب بيانات فعلًا؛
+    // الناقص يفضل بوقته القديم (أو 0 لو مفيش ملف) — مفيش «طازج وهو ناقص»
+    const stamp = contributed && complete(m) ? u : oldU;
+    if (stamp !== u) console.log("models incomplete, keep old u:", k, "sum-a", Math.round(sumA(m) * 100) / 100, "u", stamp);
+    fs.writeFileSync(file, JSON.stringify({ u: stamp, m }));
   }
-  console.log("models:", got, "of", total, "collections:", Object.keys(by).length);
+  console.log("models:", got, "of", total, "collections:", Object.keys(by).length, "kartoshka requests:", reqs);
 }
