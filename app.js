@@ -3863,10 +3863,12 @@ var A = {
     if (!v) return; var d = (el && el.dataset) || {}, mk = d.mk || '', col = d.col || '', model = d.model || '', bd = d.bdn || '', price = +d.price || 0, num = String(v).split('-').pop(), link = d.link || '';
     var hasNum = /^\d+$/.test(num) && String(v).indexOf('-') > 0, g = col && giftByName(col);
     var MB = { portals: 'https://t.me/portals/market', mrkt: 'https://t.me/mrkt/app' };
-    // MRKT بيفتح الهدية نفسها بـ startapp=<slug>-<number> (نفس slug الـNFT)؛
-    // من غيره الزرار بيودي لصفحة السوق العامة. slug سليم الشكل بس، وإلا fallback
+    // MRKT بيفتح الهدية نفسها بـ startapp=<collection-slug>-<number> بصيغة
+    // slug المجموعة الصغيرة بشرطات (Creamy Bowl -> creamy-bowl-3202)،
+    // مش slug الـNFT (CreamyBowl-3202 بيفتح السوق العام — تجربة مصطفى 27/12).
+    var mrktSlug = col ? col.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : '';
     var murl = /^https:\/\//.test(link) && link.indexOf('t.me/nft/') < 0 ? link :
-      (mk === 'mrkt' && /^[A-Za-z0-9]+-\d+$/.test(v) ? MB.mrkt + '?startapp=' + v : MB[mk] || ''),
+      (mk === 'mrkt' && hasNum && mrktSlug ? MB.mrkt + '?startapp=' + mrktSlug + '-' + num : MB[mk] || ''),
       nft = hasNum ? 'https://t.me/nft/' + v : '';
     S.gsAct = { v: v, col: col, model: model, bd: bd, price: price, murl: murl, nft: nft };
     modal('<h3>' + esc(col ? col + (hasNum ? ' #' + num : '') : v) + '</h3>' +
