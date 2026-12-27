@@ -1257,6 +1257,98 @@ function getGifts() {
   if (S.cache.gifts) return Promise.resolve(S.cache.gifts);
   return Gifts.list().then(function (l) { S.cache.gifts = l; return l; });
 }
+/* ---------- مصدر فلور حي واحد لكل الأسطح (v144) ----------
+   المشكلة: النظرة العامة كانت بتقرأ floors.json (لقطة Actions كل كام ساعة
+   + SWR لحد 24 ساعة) بينما البحث بيقرأ حي من /api/gs، فالرقمين اختلفوا.
+   الحل: نفس بحث الهدايا الحي هو المصدر الوحيد عند فتح الهدية/عروضها/
+   إحصائياتها/الهيرو المختار، والنتيجة بتتكتب في كائن الهدية نفسه
+   (g.floor/g.markets/g.best) فكل سطح يرث نفس الرقم. floors.json يفضل
+   احتياطي بس وموسوم بوقته صراحة، ومفيش قيمة كويسة بتتمسح بفشل جزئي. */
+var LF = {}; // id -> {at, p} دمج الطلبات المتزامنة + كاش 120 ثانية
+function floorSnapAt() {
+  var u = Gifts.mk && +Gifts.mk.updated;
+  if (!(u > 0)) return null;
+  return u > 1e12 ? u : u * 1000;
+}
+function floorTimeTxt(ms) {
+  if (!ms) return '';
+  var d = new Date(ms), p = function (n) { return ('0' + n).slice(-2); };
+  var today = new Date();
+  var sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return (sameDay ? '' : p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ') + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// نص مصدر الفلور المعروض: حي بوقته، أو لقطة floors.json بوقتها، أو جزئي
+function floorAsOfTxt(g) {
+  if (g && g.floorLive && g.floorAt) {
+    return t(g.floorPartial ? 'floor_partial_at' : 'floor_live_at').replace('{t}', floorTimeTxt(g.floorAt));
+  }
+  var u = floorSnapAt();
+  return u ? t('floor_snap_at').replace('{t}', floorTimeTxt(u)) : '';
+}
+// تطبيق رد بحث حي على كائن الهدية: فلور كل سوق = أقل سعر فعلي في صفه
+// (مش افتراض ترتيب السيرفر)، والسوق اللي فشل يحتفظ بقيمته القديمة موسومة
+function liveFloorApply(g, data, errs) {
+  if (!g || !data) return false;
+  var old = g.markets || {}, out = {}, best = null, partial = false, liveN = 0;
+  Object.keys(GS_MKN).forEach(function (k) {
+    var rows = data[k], mn = null, n = 0;
+    (rows || []).forEach(function (x) {
+      var p = x && +x[5];
+      if (p > 0) { n++; if (mn == null || p < mn) mn = p; }
+    });
+    if (mn != null) { out[k] = { p: mn, n: n }; liveN++; return; }
+    // سوق فشل صراحة: القديم يفضل موسوم قديم (getgems القديم = onchain الحي).
+    // سوق فاضي من غير خطأ = مفيش عروض فعلًا، فصفه بيتمسح مش بيتحوّل قديم.
+    if (errs && errs[k]) {
+      var prev = old[k] || (k === 'onchain' ? old.getgems : null);
+      if (prev && prev.p > 0) out[k] = { p: prev.p, n: prev.n, stale: 1 };
+      partial = true;
+    }
+  });
+  // فشل كلي (مفيش سوق حي واحد): مفيش لمس للقديم ولا لبس «حي»
+  if (!liveN) return false;
+  // الفلور/الأفضل من الأسواق الحية بس، القديم الموسوم ما يكسبش الصدارة
+  Object.keys(out).forEach(function (k) { if (!out[k].stale && (!best || out[k].p < out[best].p)) best = k; });
+  g.markets = out; g.best = best; g.floor = out[best].p;
+  g.floorAt = Date.now(); g.floorLive = 1; g.floorPartial = partial ? 1 : 0;
+  return true;
+}
+function liveFloor(g) {
+  if (!g || !apiOn() || Gifts.mode !== 'live') return Promise.resolve(false);
+  var c = LF[g.id];
+  if (c && Date.now() - c.at < 120000) return c.p;
+  var p = apiPost('/api/gs', { kind: 'search', collection: g.name, models: [], backdrops: [], symbols: [], number: '' })
+    .then(function (r) { return !!(r && r.ok && r.data && liveFloorApply(g, r.data, r.errs)); })
+    .catch(function () { return false; });
+  LF[g.id] = { at: Date.now(), p: p };
+  return p;
+}
+/* ---------- حجم/مبيعات كل المجموعات من مصدر واحد صحيح (v144) ----------
+   ملفات المبيعات المحلية بتسحب 200 عملية/تشغيل وبتحتفظ بـ800 بس، فهدية
+   بـ39 ألف عملية/يوم (Creamy) ظهرت 397 عملية وحجم 7 آلاف بدل 569 ألف
+   واختفت من صدارة الحجم. المصدر الصح: GiftSniper /collections عبر
+   السيرفر (وحدة واحدة، كاش ساعتين على السيرفر) من POST /api/colstats.
+   opps.json يفضل احتياطي بس لو السيرفر واقع، وموسوم إنه لقطة. */
+var CS = { at: 0, p: null, data: null };
+function loadColStats() {
+  if (!apiOn()) return Promise.resolve(null);
+  if (CS.data && Date.now() - CS.at < 1800000) return Promise.resolve(CS.data);
+  if (CS.p) return CS.p;
+  CS.p = apiPost('/api/colstats', {}).then(function (r) {
+    CS.p = null;
+    if (r && r.ok && r.cols && Object.keys(r.cols).length) { CS.data = r; CS.at = Date.now(); return r; }
+    return CS.data;
+  }).catch(function () { CS.p = null; return CS.data; });
+  return CS.p;
+}
+function colStatOf(g) {
+  var cols = CS.data && CS.data.cols;
+  if (!cols || !g) return null;
+  if (cols[g.name]) return cols[g.name];
+  var nk = String(g.name).toLowerCase().replace(/[^a-z0-9]/g, '');
+  var hit = Object.keys(cols).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '') === nk; });
+  return hit ? cols[hit] : null;
+}
 /* ---------- بحث الهدايا بالفلاتر (Gift Satellite عبر الباك إند) ---------- */
 var STAR_USD = 0.015, BDMAP = {}, BDP = null, BDN = {};
 var GS_MKN = { portals: 'Portals', mrkt: 'MRKT', onchain: 'On-chain', tg: 'Telegram' };
@@ -1477,9 +1569,10 @@ function paintGsRes() {
     }
     if (!s.res) { box.innerHTML = '<div class="empty">' + t('gs_hint') + '</div>'; return; }
     var ks = Object.keys(GS_MKN), floors = '';
-    ks.forEach(function (k) { var l = s.res[k]; if (l && l.length) floors += '<div class="gsfl"><small>' + mkTag(k, GS_MKN[k]) + '</small><b>' + GEM + nf(l[0][5], 2) + '</b></div>'; });
+    ks.forEach(function (k) { var l = s.res[k], mn = null; (l || []).forEach(function (x) { var p = x && +x[5]; if (p > 0 && (mn == null || p < mn)) mn = p; }); if (mn != null) floors += '<div class="gsfl"><small>' + mkTag(k, GS_MKN[k]) + '</small><b>' + GEM + nf(mn, 2) + '</b></div>'; });
     if (!floors) { box.innerHTML = '<div class="empty">' + t('gs_none') + '</div>'; return; }
-    h = '<div class="sum gsfls">' + floors + '</div>';
+    h = '<div class="sum gsfls">' + floors + '</div>' +
+      (s.at ? '<div class="note" style="text-align:center">' + t(Object.keys(s.errs || {}).length ? 'floor_partial_at' : 'floor_live_at').replace('{t}', floorTimeTxt(s.at)) + '</div>' : '');
     ks.forEach(function (k) { var l = s.res[k]; if (!l || !l.length) return; h += '<div class="gsmk"><span>' + mkTag(k, GS_MKN[k]) + '</span></div><div class="gsr">' + l.map(function (x) { return gsCard(x, k); }).join('') + '</div>'; });
   } else {
     if (!s.rows.length) { box.innerHTML = '<div class="empty">' + (s.page ? t('gs_none') : t('gs_hint')) + '</div>'; return; }
@@ -1530,7 +1623,8 @@ function gramLoad() {
    والصور lazy (gImg) عشان الموبايلات الضعيفة. */
 var GHERO = { sel: 0, id: null };
 function heroTop(ex) {
-  var cols = (ex && ex.opps && ex.opps.cols) || (ex && ex.top && ex.top.cols) || {};
+  // المصدر الصح الأول: colstats الحي من السيرفر؛ opps.json احتياطي بس
+  var cols = (CS.data && CS.data.cols) || (ex && ex.opps && ex.opps.cols) || (ex && ex.top && ex.top.cols) || {};
   var norm = {};
   Object.keys(cols).forEach(function (n) { norm[String(n).toLowerCase().replace(/[^a-z0-9]/g, '')] = cols[n]; });
   return (S.cache.gifts || []).map(function (g) {
@@ -1569,6 +1663,7 @@ function heroHtml(items) {
     '<div><small>' + t('floor') + '</small><b>' + gv(g.floor) + '</b></div>' +
     '<div><small>1D · ' + t('daily_change') + '</small><b>' + (g.floor == null || g.change == null ? '—' : pill(g.change)) + '</b></div>' +
     '<div><small>' + t('vol24') + '</small><b>' + gvBig(x.v1) + '</b></div></div>' +
+    ((floorAsOfTxt(g) || (CS.data && CS.data.at)) ? '<div class="gh-asof" style="font-size:11px;opacity:.75;margin-top:4px">' + [floorAsOfTxt(g), CS.data && CS.data.at ? t('vol_at').replace('{t}', floorTimeTxt(CS.data.at)) : ''].filter(Boolean).join(' · ') + '</div>' : '') +
     '<div class="gh-btns"><button class="gh-open" data-act="gopen" data-v="' + esc(g.id) + '">' + t('hero_open') + '</button>' +
     '<button class="gh-stat" data-act="gstats" data-v="' + esc(g.id) + '">📊 ' + t('hero_stats') + '</button></div>' +
     '<div class="gh-strip">' + strip + '</div></section>';
@@ -1579,10 +1674,17 @@ function paintHero() {
   // آخر أرقام معروفة بتترسم فورًا، وloadExtra دايمًا بيتنادى: هو نفسه
   // بيرجع الكاش لو لسه طازج (<5 دقايق) وبيحدّث لو قدم، فالهيرو عمره
   // ما يفضل بأرقام قديمة طول الجلسة. فشل التحديث بيخلّي المعروض زي ما هو.
-  box.innerHTML = ex ? heroHtml(heroTop(ex)) : heroSkeletonHtml();
-  loadExtra().then(function (x) {
+  box.innerHTML = ex || CS.data ? heroHtml(heroTop(ex)) : heroSkeletonHtml();
+  Promise.all([loadExtra(), loadColStats()]).then(function (z) { var x = z[0];
     if (!box.isConnected) return;
-    box.innerHTML = heroHtml(heroTop(x));
+    var items = heroTop(x);
+    box.innerHTML = heroHtml(items);
+    // فلور الهدية المختارة بس بييجي حي (طلب واحد مدمج/مكاش 120 ثانية)،
+    // وباقي الخمسة يفضلوا لقطة موسومة بوقتها لحد ما يتختاروا أو يتفتحوا
+    var sel = items.find(function (y) { return y.g.id === GHERO.id; }) || items[0];
+    if (sel) liveFloor(sel.g).then(function (ok) {
+      if (ok && box.isConnected && GHERO.id === sel.g.id) box.innerHTML = heroHtml(heroTop(x));
+    });
   }).catch(function () { if (box.isConnected && !ex) box.innerHTML = ''; });
 }
 /* ---------- Collection listings + stats (v143, من زرارين الهيرو) ----------
@@ -1612,7 +1714,8 @@ function glStrip(g, loaded) {
   var cell = function (lb, val) { return '<div><small>' + lb + '</small><b>' + val + '</b></div>'; };
   return '<div class="sum gl-strip">' + cell(t('floor'), gv(g.floor)) +
     cell('1D · ' + t('daily_change'), g.floor == null || g.change == null ? '—' : pill(g.change)) +
-    cell(t('gl_forsale'), glForSale(g, loaded)) + cell(t('gl_best_offer'), '—') + '</div>';
+    cell(t('gl_forsale'), glForSale(g, loaded)) + cell(t('gl_best_offer'), '—') + '</div>' +
+    (floorAsOfTxt(g) ? '<div class="note" style="text-align:center">' + floorAsOfTxt(g) + '</div>' : '');
 }
 function glRecent(x, nowMs) {
   for (var i = 7; i < x.length; i++) {
@@ -1697,6 +1800,7 @@ function glFetch(g) {
       if (!GL.items) GL.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err');
     } else {
       GL.items = glMerge(r.data); GL.at = Date.now();
+      liveFloorApply(g, r.data, r.errs); // نفس الرد الحي بيحدّث فلور كل الأسطح
       var st = $('#glstrip'); if (st) st.innerHTML = glStrip(g, GL.items.length);
     }
     paintGlistBody(g);
@@ -1773,17 +1877,20 @@ function gstGridHtml(g) {
   var r = cols[g.name];
   if (!r) { var nk = Object.keys(cols).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '') === String(g.name).toLowerCase().replace(/[^a-z0-9]/g, ''); }); r = nk ? cols[nk] : {}; }
   var v = GST.vol;
-  var vol24 = v && v.d1 && v.d1.n ? gvBig(v.d1.vol) : (r.v1 > 0 ? gvBig(r.v1) : '—');
-  var sales24 = v && v.d1 && v.d1.n ? nf(v.d1.n, 0) : (r.c1 != null ? nf(r.c1, 0) : '—');
+  // الحجم/المبيعات من colstats الصح الأول؛ ملفات المبيعات المحلية ناقصة
+  // للهدايا الساخنة (800 عملية كحد أقصى) فهي احتياطي بس
+  var cs = colStatOf(g);
+  var vol24 = cs && cs.v1 > 0 ? gvBig(cs.v1) : (v && v.d1 && v.d1.n ? gvBig(v.d1.vol) : (r.v1 > 0 ? gvBig(r.v1) : '—'));
+  var sales24 = cs && cs.c1 != null ? nf(cs.c1, 0) : (v && v.d1 && v.d1.n ? nf(v.d1.n, 0) : (r.c1 != null ? nf(r.c1, 0) : '—'));
   var cells = [
     [t('minted'), num(c ? c.t0 : g.t0)], [t('crafted'), crafted],
     [t('ab_up'), num(c ? c.up : g.issued)], [t('current_supply'), num(c ? c.t : g.total)],
     [t('burned'), num(c ? c.burned : null)], [t('not_upgraded'), num(c ? c.notUp : null)],
     [t('floor'), gv(g.floor)], [t('gl_best_offer'), '—'],
     ['1D · ' + t('daily_change'), g.floor == null || g.change == null ? '—' : pill(g.change)],
-    [t('gl_forsale'), glForSale(g, GL.id === g.id && GL.items ? GL.items.length : null)],
-    [t('vol24'), vol24], [t('gl_vol7'), v && v.d7 && v.d7.n ? gvBig(v.d7.vol) : '—'],
-    [t('sales24'), sales24], [t('owners'), '—']
+    [t('gl_forsale'), cs && cs.listed != null ? nf(cs.listed, 0) : glForSale(g, GL.id === g.id && GL.items ? GL.items.length : null)],
+    [t('vol24'), vol24], [t('gl_vol7'), cs && cs.v7 > 0 ? gvBig(cs.v7) : (v && v.d7 && v.d7.n ? gvBig(v.d7.vol) : '—')],
+    [t('sales24'), sales24], [t('owners'), cs && cs.owners != null ? nf(cs.owners, 0) : '—']
   ];
   return '<div class="vgrid gst-grid">' + cells.map(function (x) {
     return '<div class="vc"><small>' + x[0] + '</small><b>' + x[1] + '</b></div>';
@@ -1791,7 +1898,9 @@ function gstGridHtml(g) {
 }
 function paintGstatsBody(g) {
   var box = $('#gstbody'); if (!box) return;
-  box.innerHTML = gstGridHtml(g) + gstChartHtml(GST.rows);
+  box.innerHTML = gstGridHtml(g) +
+    (floorAsOfTxt(g) ? '<div class="note" style="text-align:center">' + floorAsOfTxt(g) + '</div>' : '') +
+    gstChartHtml(GST.rows);
 }
 function vGstats(tok) {
   $('#view').innerHTML = loadingBox();
@@ -1803,6 +1912,8 @@ function vGstats(tok) {
       supplyMountHtml(g) + '<div id="gstbody"></div>';
     supplyMount(g);
     paintGstatsBody(g);
+    liveFloor(g).then(function (ok) { if (ok && GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); });
+    loadColStats().then(function () { if (GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); });
     loadExtra().then(function () { if (GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); }).catch(function () {});
     // المبيعات بتتجدد عند إعادة الفتح بعد 5 دقايق، مش بتفضل مكاشة طول الجلسة
     if ((!GST.rows || Date.now() - GST.at > 300000) && !GST.busy) {
@@ -1834,10 +1945,10 @@ function paintGifts() {
   }
   var badge = Gifts.demo
     ? '<div class="demo">' + t('demo_note') + (Gifts.err ? ' — ' + esc(Gifts.err) : '') + ' <button data-act="gretry" style="color:var(--accent);font-weight:700">' + t('retry') + '</button></div>'
-    : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + t('live') + '</div>';
+    : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + (floorSnapAt() ? t('floor_snap_at').replace('{t}', floorTimeTxt(floorSnapAt())) : t('live')) + '</div>';
   var special = g.tab === 'deals' || g.tab === 'top' || g.tab === 'rank';
   $('#view').innerHTML =
-    badge + (special ? '' : '<div id="ghero">' + heroSkeletonHtml() + '</div>') + gramHtml() +
+    badge + gramHtml() + (special ? '' : '<div id="ghero">' + heroSkeletonHtml() + '</div>') +
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">' + TIC_OPP + ' ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
     '<button class="ib" data-act="mcap" style="width:auto;padding:0 12px;font-weight:800;font-size:12px;letter-spacing:.3px">MCAP</button>' + '<button class="ib ' + (S.gs.sort !== 'floor_d' || S.gs.min !== '' || S.gs.max !== '' ? 'act' : '') + '" data-act="gsort">' + ICON.sort + '</button>' +
@@ -3385,7 +3496,7 @@ function renderAboutTab(g) {
         var bp = g.markets[ks[0]].p;
         html += '<div class="vt" style="margin:12px 4px 6px">' + t('ab_buy') + '</div><div class="card">' + ks.map(function (k, i) {
           var m = g.markets[k];
-          return '<div class="kv"><span>' + mkTag(k, Gifts.marketLabel[k]) + (i === 0 ? ' ★' : '') + (m.n != null ? ' <small style="opacity:.6">' + nf(m.n, 0) + '</small>' : '') + '</span><span>' + gv(m.p) + (i && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + '</span></div>';
+          return '<div class="kv"><span>' + mkTag(k, GS_MKN[k] || Gifts.marketLabel[k]) + (i === 0 ? ' ★' : '') + (m.stale ? ' <small style="opacity:.6">(' + t('floor_stale') + ')</small>' : '') + (m.n != null ? ' <small style="opacity:.6">' + nf(m.n, 0) + '</small>' : '') + '</span><span>' + gv(m.p) + (i && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + '</span></div>';
         }).join('') + '</div>';
       } else if (g.floor == null) {
         html += '<div class="vt" style="margin:12px 4px 6px">' + t('ab_buy') + '</div><div class="card"><div class="kv"><span>' + t('by_market') + '</span><span>' + t('no_listings_yet') + '</span></div></div>';
@@ -3475,6 +3586,18 @@ function vGift(tok) {
     // فتح التفاصيل (مش لما تاب Overview يتفتح)، وsee/m للستة بس من بوابته،
     // والفشل بيخلّي آخر أرقام معروفة زي ما هي — الصفحة عمرها ما بتتعلّق عليه
     if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) { supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); supplyCraftedFresh(g, function (sm) { supplyApplyCrafted(g, sm); }); if (apiOn()) supplyLiveFresh(g, supSeed, function (r) { if (r) supplyApplyLive(g, supSeed, r); }); } }
+    // الفلور الحي من نفس مصدر البحث عند فتح الهدية: الصفحة بتترسم فورًا
+    // باللقطة الموسومة بوقتها، ولما الحي يوصل بتتعاد مرة واحدة بيه.
+    // كاش 120 ثانية بيمنع حلقة إعادة الرسم (الدخول التاني طازج فمفيش طلب).
+    if (!S.view.model && Gifts.mode === 'live' && !(g.floorLive && Date.now() - (g.floorAt || 0) < 120000)
+        && Date.now() - (g._lfPaintAt || 0) > 120000) {
+      liveFloor(g).then(function (ok) {
+        if (ok && tok === S.tok && S.view && S.view.id === g.id && !S.view.model) {
+          g._lfPaintAt = Date.now(); // إعادة رسم واحدة بس لكل جلب حي
+          vGift(S.tok);
+        }
+      });
+    }
     var mp = S.view.model ? Gifts.models(g.id) : Promise.resolve(null), fb = null;
     if (S.view.model) mp = mp.then(function (ms) { // موديل من غير فلور: نستخدم آخر عملية بيع بدل "—"
       var m0 = ms && ms.find(function (x) { return x.name === S.view.model; });
@@ -3487,16 +3610,17 @@ function vGift(tok) {
       if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.tier ? TIERN[m.tier] : m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; } } }
       var mkKeys = !isModel && g.markets && Gifts.mode === 'live' ? Object.keys(g.markets).filter(function (k) { var m = g.markets[k]; return m && typeof m === 'object' && m.p > 0; }) : [];
       var hasMk = mkKeys.length > 0 && g.best && mkKeys.indexOf(g.best) >= 0;
-      var ov = floor != null ? [[hasMk ? t('best_floor') + ' (' + (Gifts.marketLabel[g.best] || g.best) + ')' : t('floor') + (Gifts.mode === 'live' ? ' (' + t('market_src') + ')' : ''), gv(floor)]] : [[t('floor'), t('no_listings_yet')]];
+      var ov = floor != null ? [[hasMk ? t('best_floor') + ' (' + (GS_MKN[g.best] || Gifts.marketLabel[g.best] || g.best) + ')' : t('floor') + (Gifts.mode === 'live' ? ' (' + t('market_src') + ')' : ''), gv(floor)]] : [[t('floor'), t('no_listings_yet')]];
       if (hasMk) {
         mkKeys.sort(function (a, b) { return g.markets[a].p - g.markets[b].p; }).forEach(function (k) {
           var m = g.markets[k];
           var bp = g.markets[g.best] ? g.markets[g.best].p : m.p;
-          ov.push([mkTag(k, Gifts.marketLabel[k]) + (k === g.best ? ' ★' : ''), gv(m.p) + (k !== g.best && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + ' <small style="opacity:.6">· ' + (m.n >= 50 ? '50+' : m.n) + '</small>', true]);
+          ov.push([mkTag(k, GS_MKN[k] || Gifts.marketLabel[k]) + (k === g.best ? ' ★' : '') + (m.stale ? ' <small style="opacity:.6">(' + t('floor_stale') + ')</small>' : ''), gv(m.p) + (k !== g.best && bp > 0 ? ' <small class="up-t">+' + ((m.p - bp) / bp * 100).toFixed(1) + '%</small>' : '') + (m.n != null ? ' <small style="opacity:.6">· ' + (m.n >= 50 ? '50+' : m.n) + '</small>' : ''), true]);
         });
         var ps = mkKeys.map(function (k) { return g.markets[k].p; }).filter(function (p) { return p > 0; });
         if (ps.length > 1) ov.push([t('spread'), pill((Math.max.apply(null, ps) - Math.min.apply(null, ps)) / Math.min.apply(null, ps) * 100)]);
-        if (g.fragFloor != null) ov.push([t('fragment'), gv(g.fragFloor)]);
+        if (g.fragFloor != null) ov.push([t('mode_frag'), gv(g.fragFloor)]);
+        if (floorAsOfTxt(g)) ov.push([t('upd'), floorAsOfTxt(g)]);
       }
       if (floor != null && chg != null) ov.push([t(Gifts.hasSupply ? 'change24' : 'daily_change'), pill(chg)]);
       var mObj = isModel ? ms.find(function (x) { return x.name === S.view.model; }) : null;
@@ -4286,7 +4410,7 @@ var A = {
       var cnt = function (r) { var n = 0; if (r && r.ok && r.data) Object.keys(r.data).forEach(function (k) { n += (r.data[k] || []).length; }); return n; };
       var one = function (att) { return apiPost('/api/gs', { kind: 'search', collection: s.cols[0], models: s.m, backdrops: s.bd, symbols: s.sym, number: s.num }).then(function (r) { var part = r && r.ok && Object.keys(r.errs || {}).length; if (part && att < 3) return new Promise(function (y) { setTimeout(y, 600 * att); }).then(function () { return one(att + 1); }).then(function (r2) { return cnt(r2) >= cnt(r) ? r2 : r; }); return r; }); };
       one(1).then(function (r) {
-        s.busy = false; if (!r || !r.ok) { s.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err') + (r && r.error ? ' (' + r.error + ')' : '') + (/50\d|429/.test(String(r && r.error || '')) ? ' — ' + t('gs_src_down') : ''); s.res = null; } else { s.res = r.data; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')' + (/HTTP 5|net /.test(r.errs[ek[0]]) ? '\n' + t('gs_down') : ''); s.res = null; } } paintGsRes();
+        s.busy = false; if (!r || !r.ok) { s.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err') + (r && r.error ? ' (' + r.error + ')' : '') + (/50\d|429/.test(String(r && r.error || '')) ? ' — ' + t('gs_src_down') : ''); s.res = null; } else { s.res = r.data; s.at = Date.now(); s.errs = r.errs || {}; var ek = Object.keys(r.errs || {}); if (ek.length && ek.length === Object.keys(r.data).length) { s.err = t('gs_err') + ' (' + r.errs[ek[0]] + ')' + (/HTTP 5|net /.test(r.errs[ek[0]]) ? '\n' + t('gs_down') : ''); s.res = null; } else if (!s.m.length && !s.bd.length && !s.sym.length && !s.num) { var gg = giftByName(s.cols[0]); if (gg) liveFloorApply(gg, r.data, r.errs); } } paintGsRes();
       });
       return;
     }
