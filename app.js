@@ -5716,11 +5716,11 @@ function exportChart() {
   });
 }
 
-/* ---------- فيديو افتتاحي (v147): مرة واحدة بس في localStorage، زرار Skip
-   ظاهر من أول لحظة، وfallback سريع: لو ما بدأش تشغيل في 2.5 ثانية (نت
-   ضعيف/ملف واقع) بيقع وبيتسجل إنه اتشاف عشان ما يحجبش كل فتحة، وسقف
-   العرض 6.5 ثانية (الفيديو نفسه 5 ثواني). غطا index.html بيقع لوحده
-   بعد 4 ثواني لو app.js نفسه اتأخر. ---------- */
+/* ---------- فيديو افتتاحي (v148): مرة واحدة بس في localStorage، من غير
+   زرار تخطي (طلب مصطفى)، وfallback سريع: لو ما بدأش تشغيل في 2.5 ثانية
+   (نت ضعيف/ملف واقع) بيقع وبيتسجل إنه اتشاف عشان ما يحجبش كل فتحة،
+   وسقف العرض 6.5 ثانية (الفيديو نفسه 5 ثواني). غطا index.html بيقع
+   لوحده بعد 4 ثواني لو app.js نفسه اتأخر. ---------- */
 function introCover() { var c = document.getElementById('intro0'); if (c) { c.style.opacity = '0'; setTimeout(function () { c.remove(); }, 400); } }
 function introSeen() {
   if (store.get('intro_seen', 0)) return true;
@@ -5730,13 +5730,11 @@ function introSeen() {
 function intro() {
   var src = CONFIG.INTRO; if (!src || introSeen()) { introCover(); return; }
   var box = document.createElement('div'); box.id = 'intro';
-  box.innerHTML = '<video muted playsinline webkit-playsinline autoplay preload="auto"></video>' +
-    '<button id="introskip" type="button">' + esc(t('skip')) + '</button>';
+  box.innerHTML = '<video muted playsinline webkit-playsinline autoplay preload="auto"></video>';
   var v = box.querySelector('video'), done = false;
   function mark() { store.set('intro_seen', 1); try { sessionStorage.setItem('intro_seen', '1'); } catch (e) {} }
   function drop() { if (done) return; done = true; mark(); try { v.pause(); } catch (e) {} box.remove(); introCover(); }
   function close() { if (done) return; done = true; mark(); box.classList.add('out'); introCover(); setTimeout(function () { box.remove(); }, 350); }
-  box.querySelector('#introskip').addEventListener('click', close);
   v.addEventListener('error', drop);
   v.addEventListener('ended', close);
   v.addEventListener('playing', function () { box.classList.add('on'); setTimeout(function () { var c = document.getElementById('intro0'); if (c) c.remove(); }, 450); });
