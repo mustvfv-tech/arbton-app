@@ -861,7 +861,11 @@
         });
       }
       // see.tg: أسعار النماذج الكاملة (أرخص عرض لكل نموذج من كل الأسواق) + الندرة + تغير 24س/7أيام
-      const sm = g ? await dataGet('see/m/' + norm(g.official || g.name) + '.json') : null;
+      // see/m طازج دايمًا (مش لقطة localStorage): فلور النماذج منه،
+      // واللقطة القديمة كانت بتطلّع «—» أو أرقام غلط (2026-12-28)
+      const smPath = g ? 'see/m/' + norm(g.official || g.name) + '.json' : null;
+      const smKey = smPath + '|fresh5m|' + Math.floor(Date.now() / 300000);
+      const sm = g ? await (dataCache[smKey] || (dataCache[smKey] = dataFetch(smPath, Math.floor(Date.now() / 1000)))) : null;
       if (sm && sm.m) {
         const idx = {}; arr.forEach(function (m) { idx[m.name] = m; });
         Object.keys(sm.m).forEach(function (n) {
@@ -869,7 +873,9 @@
           if (!m) { m = { name: n, rarity: null, floor: null, change: null, listings: null }; arr.push(m); idx[n] = m; }
           if (x.t) { m.tier = x.t; m.rarity = null; } else if (m.rarity == null && x.r != null) m.rarity = x.r;
           m.c7 = x.c7; m.c30 = x.c30; m.actual = x.a;
-          if (!(m.floor > 0) && x.p > 0) { m.floor = x.p; m.best = x.m; m.mk = x.mk; m.live = true; m.src = 'see'; }
+          // see كامل وأحدث من floors.json الناقص/القديم: بيكسب دايمًا،
+          // وmfl احتياطي بس لو see معندوش سعر للنموذج ده
+          if (x.p > 0) { m.floor = x.p; m.best = x.m; m.mk = x.mk; m.live = true; m.src = 'see'; m.srcAt = sm.u || null; }
           if (m.change == null && x.c1 != null) m.change = x.c1;
         });
       }

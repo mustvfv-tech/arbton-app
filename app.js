@@ -1356,6 +1356,34 @@ function liveFloor(g) {
   LF[g.id] = { at: Date.now(), p: p };
   return p;
 }
+/* فلور النموذج الحي عند فتح صفحة النموذج (2026-12-28): كان بيقرأ
+   floors.json القديم الناقص أو see بس، فطلع غلط أو «—». بحث حي
+   بنفس عقد liveFloor، صفوف متتحققة باسم النموذج، كاش 60 ثانية. */
+var LMF = {};
+function liveModelFloor(g, model) {
+  if (!g || !model || !apiOn() || Gifts.mode !== 'live') return Promise.resolve(false);
+  var key = g.id + '|' + model, c = LMF[key];
+  if (c && Date.now() - c.at < 60000) return c.p;
+  var p = apiPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [], symbols: [], number: '' })
+    .then(function (r) {
+      if (!r || !r.ok || !r.data) return false;
+      var mk = {}, best = null;
+      Object.keys(GS_MKN).forEach(function (k) {
+        var mn = null;
+        (r.data[k] || []).forEach(function (x) {
+          var pr = x && +x[5];
+          if (pr > 0 && String(x[2] || '').toLowerCase() === String(model).toLowerCase() && (mn == null || pr < mn)) mn = pr;
+        });
+        if (mn != null) { mk[k] = mn; if (!best || mn < mk[best]) best = k; }
+      });
+      if (!best) return false;
+      g._lmf = g._lmf || {};
+      g._lmf[model] = { floor: mk[best], mk: mk, best: best, at: Date.now() };
+      return true;
+    }).catch(function () { return false; });
+  LMF[key] = { at: Date.now(), p: p };
+  return p;
+}
 /* ---------- حجم/مبيعات كل المجموعات من مصدر واحد صحيح (v144) ----------
    ملفات المبيعات المحلية بتسحب 200 عملية/تشغيل وبتحتفظ بـ800 بس، فهدية
    بـ39 ألف عملية/يوم (Creamy) ظهرت 397 عملية وحجم 7 آلاف بدل 569 ألف
@@ -3247,6 +3275,10 @@ function rerenderForData(path, d) {
         var g1 = (c.gifts || []).find(function (x) { return x.id === GST.id; });
         if (g1) paintGstatsBody(g1);
       }
+      if (S.view.type === 'models' && (path === 'floors.json' || path === 'see.json' || path === 'gifts' || String(path).indexOf('see/m/') === 0)) {
+        var g3 = (c.gifts || []).find(function (x) { return x.id === S.view.id; });
+        if (g3) Gifts.models(g3.id).then(function (ms) { if (S.view && S.view.type === 'models' && S.view.id === g3.id) { S.ms = ms; paintModels(g3); } }).catch(function () {});
+      }
       if (S.view.type === 'glist' && (path === 'floors.json' || path === 'see.json' || path === 'gifts')) {
         var g2 = (c.gifts || []).find(function (x) { return x.id === GL.id; });
         var st = $('#glstrip');
@@ -4137,6 +4169,14 @@ function vGift(tok) {
         }
       });
     }
+    if (S.view.model && Gifts.mode === 'live' && Date.now() - (g._lmfPaintAt || 0) > 60000) {
+      liveModelFloor(g, S.view.model).then(function (ok) {
+        if (ok && tok === S.tok && S.view && S.view.id === g.id && S.view.model) {
+          g._lmfPaintAt = Date.now();
+          vGift(S.tok);
+        }
+      });
+    }
     var mp = S.view.model ? Gifts.models(g.id) : Promise.resolve(null), fb = null;
     if (S.view.model) mp = mp.then(function (ms) { // موديل من غير فلور: نستخدم آخر عملية بيع بدل "—"
       var m0 = ms && ms.find(function (x) { return x.name === S.view.model; });
@@ -4146,7 +4186,10 @@ function vGift(tok) {
     return mp.then(function (ms) {
       if (tok !== S.tok) return;
       var name = g.name, floor = g.floor, chg = g.change, rar = null, lst = null, isModel = false;
-      if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.tier ? TIERN[m.tier] : m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; } } }
+      if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.tier ? TIERN[m.tier] : m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; }
+        var lm = g._lmf && g._lmf[m.name];
+        if (lm && Date.now() - lm.at < 120000) { floor = lm.floor; m.floor = lm.floor; m.mk = lm.mk; m.best = lm.best; m.live = true; m.src = 'live'; }
+      } }
       var mkKeys = !isModel && g.markets && Gifts.mode === 'live' ? Object.keys(g.markets).filter(function (k) { var m = g.markets[k]; return m && typeof m === 'object' && m.p > 0; }) : [];
       var hasMk = mkKeys.length > 0 && g.best && mkKeys.indexOf(g.best) >= 0;
       var ov = floor != null ? [[hasMk ? t('best_floor') + ' (' + (GS_MKN[g.best] || Gifts.marketLabel[g.best] || g.best) + ')' : t('floor') + (Gifts.mode === 'live' ? ' (' + t('market_src') + ')' : ''), gv(floor)]] : [[t('floor'), t('no_listings_yet')]];
