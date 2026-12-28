@@ -39,7 +39,9 @@ var langGuess = ['ar', 'ru'].indexOf(U.language_code) >= 0 ? U.language_code : '
 
 var S = {
   tab: 'crypto', view: null, hist: [], tok: 0, ctok: 0, chart: null, ro: null,
-  lang: store.get('lang', langGuess),
+  // لغة محفوظة صالحة بس؛ أي قيمة غريبة/تالفة ترجع لتخمين تيليجرام
+  // ومنتقي أول مرة (langPick تحت) هو اللي بيطلب الاختيار الصريح
+  lang: (function () { var v = store.get('lang', null); return ['ar', 'en', 'ru'].indexOf(v) >= 0 ? v : langGuess; })(),
   theme: store.get('theme', (tg && tg.colorScheme) || 'dark'),
   cur: store.get('cur', 'gem'),
   gs: store.get('gs', { sort: 'floor_d', min: '', max: '' }), // فرز/فلترة الهدايا
@@ -5198,7 +5200,7 @@ var A = {
   ppulse: function () { go({ type: 'portfolio' }); },
   // settings
   theme: function (v) { S.theme = v; store.set('theme', v); applyTheme(); vSettings(); },
-  lang: function (v) { S.lang = v; store.set('lang', v); applyTheme(); renderNav(); vSettings(); },
+  lang: function (v) { if (['ar', 'en', 'ru'].indexOf(v) < 0) return; S.lang = v; store.set('lang', v); applyTheme(); renderNav(); vSettings(); },
   cur: function (v) { S.cur = v; store.set('cur', v); vSettings(); },
   mcur: function (v) { S.mcur = v; store.set('mcur', v); if (S.tab === 'crypto') paintCryptoList(); else paintGiftList(); },
   csToggle: function () { S.csOpen = !S.csOpen; vSettings(); },
@@ -5716,6 +5718,52 @@ function exportChart() {
   });
 }
 
+/* ---------- اختيار اللغة أول مرة (v149، طلب مصطفى): عربي/English قبل
+   الانترو. بيظهر بس لو مفيش اختيار صريح محفوظ في arbton_lang (التخمين
+   من لغة تيليجرام مش اختيار)، والانترو بيستنى لحد ما يختار. الاختيار
+   بيتحفظ بنفس مفتاح الإعدادات وبيتطبق فورًا (اتجاه + ناف + الشاشة
+   الحالية)، والتغيير بعد كده من الإعدادات زي ما هو. لو localStorage
+   واقع خالص منعدّي من غير ما نحجب التطبيق. ---------- */
+function langChosen() {
+  var v;
+  try { v = localStorage.getItem('arbton_lang'); } catch (e) { return true; }
+  if (!v) return false;
+  try { return ['ar', 'en', 'ru'].indexOf(JSON.parse(v)) >= 0; } catch (e) { return false; }
+}
+function langPick(done) {
+  if (langChosen()) { done(); return; }
+  var box = document.createElement('div');
+  box.id = 'langpick';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', 'Choose your language / اختر لغتك');
+  box.innerHTML =
+    '<div class="lp-card">' +
+    '<div class="lp-brand">ARBTON</div>' +
+    '<div class="lp-t" lang="ar" dir="rtl">اختر لغتك</div>' +
+    '<div class="lp-t2" lang="en" dir="ltr">Choose your language</div>' +
+    '<button type="button" class="lp-btn" data-lp="ar" lang="ar" dir="rtl">العربية</button>' +
+    '<button type="button" class="lp-btn" data-lp="en" lang="en" dir="ltr">English</button>' +
+    '</div>';
+  var picked = false;
+  box.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-lp]') : null;
+    if (!b || picked) return;
+    var v = b.dataset.lp;
+    if (v !== 'ar' && v !== 'en') return;
+    picked = true;
+    S.lang = v;
+    store.set('lang', v);
+    applyTheme();
+    renderNav();
+    render();
+    box.classList.add('out');
+    setTimeout(function () { box.remove(); }, 300);
+    done();
+  });
+  document.body.appendChild(box);
+}
+
 /* ---------- فيديو افتتاحي (v148): مرة واحدة بس في localStorage، من غير
    زرار تخطي (طلب مصطفى)، وfallback سريع: لو ما بدأش تشغيل في 2.5 ثانية
    (نت ضعيف/ملف واقع) بيقع وبيتسجل إنه اتشاف عشان ما يحجبش كل فتحة،
@@ -5748,7 +5796,7 @@ function intro() {
 applyTheme();
 try { if (tg) { tg.ready(); tg.expand(); tg.BackButton.onClick(back); } } catch (e) {}
 render();
-intro();
+langPick(intro);
 // رابط من إشعار الجروب: startapp=g_<اسم الهدية>
 try {
   var sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
