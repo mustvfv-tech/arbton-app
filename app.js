@@ -607,9 +607,23 @@ function apiOn() { return !!(CONFIG.API_URL && window.Telegram && Telegram.WebAp
 var GSB = { fail: 0, until: 0 };
 function gsBusyMsg(e) { return e === 'busy' ? t('gs_busy') : ''; }
 function apiPost(path, body, bulk, opts) {
-  // opts اختياري (v136 لمسار رسم Supply الحي بس): {timeoutMs, noRetry}، والافتراضي
-  // من غير opts هو سلوك v135 بالحرف: مهلة 40 ثانية + إعادة واحدة على الأخطاء المؤقتة
-  var timeoutMs = (opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) ? opts.timeoutMs : 40000;
+  // opts اختياري: {timeoutMs, noRetry} لمسارات الرسم (supply/tape).
+  // v147: الطلبات التفاعلية الخفيفة (تنبيهات/اشتراكات/تتبّع/إعدادات/ping)
+  // مهلتها 12 ثانية بدل 40 عشان المستخدم ما يفضلش مستني، مع إعادة واحدة
+  // على الفشل المؤقت لو العملية آمنة للإعادة (قراءة أو ضبط نفس القيمة أو
+  // حذف). الإضافة والتأكيد والسؤال والتحليل والصورة مش بتتعاد تلقائيًا على
+  // timeout عشان ما تتكررش لو السيرفر نفّذها والرد ضاع. البحث الثقيل
+  // (/api/gs) وcolstats/rank/mcap/liq/giftinfo بيضلوا 40 ثانية زي ما هم.
+  var act = body && body.action;
+  var interactive = !bulk && (
+    path === '/api/ping' ||
+    ((path === '/api/alerts' || path === '/api/subs' || path === '/api/track' ||
+      path === '/api/blackalerts' || path === '/api/pumpalerts') && act !== undefined) ||
+    (path === '/api/hush' && act !== 'ask'));
+  var retrySafe = interactive && (
+    path === '/api/ping' ||
+    ['get', 'list', 'status', 'history', 'set', 'edit', 'del', 'clear', 'cancel', 'memory_clear'].indexOf(act) >= 0);
+  var timeoutMs = (opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) ? opts.timeoutMs : (interactive ? 12000 : 40000);
   var noRetry = !!(opts && opts.noRetry);
   var gsP = path === '/api/gs' && body.kind !== 'collections';
   if (bulk && gsP && Date.now() < GSB.until) return Promise.resolve({ ok: false, error: 'paused' });
@@ -624,24 +638,29 @@ function apiPost(path, body, bulk, opts) {
       }).catch(function () { return { j: { ok: false }, st: 0, ra: 0 }; });
     // WebView قديم من غير AbortSignal.timeout: سباق مهلة بيحسم النتيجة في وقتها
     // (الطلب نفسه ممكن يكمل في الخلفية، بس المستدعي مش هيتعلّق عليه)
-    if (!hasSignal && opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) {
+    if (!hasSignal) {
       return Promise.race([p, new Promise(function (res) {
         setTimeout(function () { res({ j: { ok: false, error: 'timeout' }, st: 0, ra: 0 }); }, timeoutMs);
       })]);
     }
     return p;
   }
-  // حد الطلبات (rate_limited / 429) أو خطأ مؤقت (502/503): نستنى Retry-After ونعيد مرة واحدة، ومش بنحسبه فشل في القاطع
+  // حد الطلبات (rate_limited / 429) أو خطأ مؤقت (502/503/504): نستنى
+  // Retry-After ونعيد مرة واحدة، ومش بنحسبه فشل في القاطع. v147: العملية
+  // التفاعلية الآمنة للإعادة بتتعاد كمان على انقطاع الشبكة/timeout (st=0)
+  // بعد 0.8 ثانية، وانتظار Retry-After التفاعلي سقفه 3 ثواني مش 8.
   return once().then(function (x) {
-    var soft = x.st === 429 || x.st === 502 || x.st === 503 || (x.j && x.j.error === 'rate_limited');
-    if (!soft) return x;
+    var soft = x.st === 429 || x.st === 502 || x.st === 503 || x.st === 504 || (x.j && x.j.error === 'rate_limited');
+    var transient = soft || (retrySafe && x.st === 0);
+    if (!transient) return x;
     if (noRetry) { // مسار رسم: مفيش إعادة، و429 من غير جسم مميز بيبان rate_limited للمستدعي
-      x.soft = true;
+      if (soft) x.soft = true;
       if (x.st === 429 && !(x.j && x.j.ok === false && x.j.error)) x.j = { ok: false, error: 'rate_limited' };
       return x;
     }
-    return new Promise(function (ok) { setTimeout(ok, Math.min(Math.max(x.ra, 1), 8) * 1000); }).then(once).then(function (y) {
-      var again = y.st === 429 || y.st === 502 || y.st === 503 || (y.j && y.j.error === 'rate_limited');
+    var waitMs = x.st === 0 ? 800 : Math.min(Math.max(x.ra, 1), interactive ? 3 : 8) * 1000;
+    return new Promise(function (ok) { setTimeout(ok, waitMs); }).then(once).then(function (y) {
+      var again = y.st === 429 || y.st === 502 || y.st === 503 || y.st === 504 || (y.j && y.j.error === 'rate_limited');
       if (again) y.soft = true;
       return y;
     });
@@ -661,6 +680,14 @@ function softToast(msg) {
   d.textContent = msg; d.style.display = 'block'; clearTimeout(d._t); d._t = setTimeout(function () { d.style.display = 'none'; }, 5000);
 }
 function toast(msg) { try { Telegram.WebApp.showAlert(msg); } catch (e) { alert(msg); } }
+/* شريط ترحيب أول مرة بس (v147): بيظهر أعلى الكريبتو والهدايا لحد ما
+   المستخدم يقفله، وبيتسجل في localStorage فمش بيرجع تاني */
+function welcomeHtml() {
+  if (store.get('welcome_seen', 0)) return '';
+  return '<div class="welcome" id="welcome"><div class="welcome-t">👋 ' + t('welcome_t') + '</div>' +
+    '<div class="welcome-d">' + t('welcome_d') + '</div>' +
+    '<button class="welcome-x" data-act="welcome_x" aria-label="' + esc(t('welcome_x')) + '">×</button></div>';
+}
 function modal(html) { var m = $('#modal'); m.innerHTML = '<div class="sheet">' + html + '</div>'; m.classList.remove('hidden'); }
 function closeModal() { var m = $('#modal'); m.classList.add('hidden'); m.innerHTML = ''; }
 var SHEET_FN = [];
@@ -1010,7 +1037,7 @@ function paintCrypto() {
   }
   var stock = S.c.kind === 'stock';
   if (stock) sum = '';
-  $('#view').innerHTML =
+  $('#view').innerHTML = welcomeHtml() +
     '<div class="mrow">' + ckSeg(stock ? 'stock' : 'coin') + '</div>' + (stock ? '' : '<div id="fng"></div>') +
     '<div class="tabs">' + tabs.map(function (x) { return '<button class="' + (c.tab === x[0] ? 'on' : '') + '" data-act="ctab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(c.q) + '" placeholder="' + t(stock ? 'search_stocks' : 'search_coins') + '"></label>' +
@@ -1968,10 +1995,27 @@ function gstGridHtml(g) {
     return '<div class="vc"><small>' + x[0] + '</small><b>' + x[1] + '</b></div>';
   }).join('') + '</div>';
 }
+/* وسم وقت كل رقم في الإحصائيات (v147): الفلور حي/لقطة بوقته، الحجم من
+   colstats بوقت مصدره أو لقطة opps بوقتها، والمبيعات المسجلة بأحدث عملية
+   فيها — مفيش رقم من غير وقته ومفيش لقطة لابسة لبس الحي */
+function gstAsOfTxt(g) {
+  var parts = [];
+  var fl = floorAsOfTxt(g); if (fl) parts.push(fl);
+  if (CS.data && CS.data.at) parts.push(t('vol_at').replace('{t}', floorTimeTxt(CS.data.at)));
+  else {
+    var ex = S.cache.extraData, at = payloadAtMs2(ex && (ex.opps || ex.top));
+    if (at) parts.push(t('vol_snap_at').replace('{t}', floorTimeTxt(at)) + (volStaleAt(at) ? ' · ' + t('snap_old') : ''));
+  }
+  var latest = 0;
+  (GST.rows || []).forEach(function (x) { var ms = tsMs(x && x[0]); if (ms && ms > latest && ms <= Date.now() + 300000) latest = ms; });
+  if (latest) parts.push(t('tape_snap_at').replace('{t}', floorTimeTxt(latest)));
+  return parts.join(' · ');
+}
 function paintGstatsBody(g) {
   var box = $('#gstbody'); if (!box) return;
+  var asOf = gstAsOfTxt(g);
   box.innerHTML = gstGridHtml(g) +
-    (floorAsOfTxt(g) ? '<div class="note" style="text-align:center">' + floorAsOfTxt(g) + '</div>' : '') +
+    (asOf ? '<div class="note" style="text-align:center">' + asOf + '</div>' : '') +
     gstChartHtml(GST.rows);
 }
 function vGstats(tok) {
@@ -2019,7 +2063,7 @@ function paintGifts() {
     ? '<div class="demo">' + t('demo_note') + (Gifts.err ? ' — ' + esc(Gifts.err) : '') + ' <button data-act="gretry" style="color:var(--accent);font-weight:700">' + t('retry') + '</button></div>'
     : '<div class="demo" id="gfbadge" style="color:var(--up);border-color:#22c55e55">● ' + (floorSnapAt() ? t('floor_snap_at').replace('{t}', floorTimeTxt(floorSnapAt())) : t('live')) + '</div>';
   var special = g.tab === 'deals' || g.tab === 'top' || g.tab === 'rank';
-  $('#view').innerHTML =
+  $('#view').innerHTML = welcomeHtml() +
     badge + gramHtml() + (special ? '' : '<div id="ghero">' + heroSkeletonHtml() + '</div>') +
     '<div class="tabs"><button data-act="gsrch" data-v="' + (g.tab === 'top' ? 'sales' : 'list') + '" style="color:var(--accent)">' + ICON.search + t('adv_search') + '</button><button data-act="arb" style="color:var(--accent)">📡 ' + t('arb_title') + '</button><button data-act="gems" style="color:var(--accent)">' + TIC_OPP + ' ' + t('gm_title') + '</button><button data-act="apr" style="color:var(--accent)">🧮 ' + t('ap_title') + '</button>' + tabs.map(function (x) { return '<button class="' + (g.tab === x[0] ? 'on' : '') + '" data-act="gtab" data-v="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>' +
     (special ? '' : '<div class="bar"><label class="search">' + ICON.search + '<input id="q" value="' + esc(g.q) + '" placeholder="' + t('search_gifts') + '"></label>' +
@@ -4586,6 +4630,7 @@ function vSettings() {
 function openTg(url) { try { if (tg && tg.openTelegramLink) return tg.openTelegramLink(url); } catch (e) {} window.open(url, '_blank'); }
 var A = {
   noop: function () {},
+  welcome_x: function () { store.set('welcome_seen', 1); var w = $('#welcome'); if (w) w.remove(); },
   tab: function (v) { setTab(v); },
   ptbuy: function (v) { ptOpenTrade(v, 'spot'); },
   ptpos: function (v) { ptPosModal(+v); },
@@ -5671,21 +5716,32 @@ function exportChart() {
   });
 }
 
-/* ---------- فيديو افتتاحي (اختياري): ضع الملف intro.mp4 في الريبو. لو مش موجود مش بيظهر حاجة ---------- */
+/* ---------- فيديو افتتاحي (v147): مرة واحدة بس في localStorage، زرار Skip
+   ظاهر من أول لحظة، وfallback سريع: لو ما بدأش تشغيل في 2.5 ثانية (نت
+   ضعيف/ملف واقع) بيقع وبيتسجل إنه اتشاف عشان ما يحجبش كل فتحة، وسقف
+   العرض 6.5 ثانية (الفيديو نفسه 5 ثواني). غطا index.html بيقع لوحده
+   بعد 4 ثواني لو app.js نفسه اتأخر. ---------- */
 function introCover() { var c = document.getElementById('intro0'); if (c) { c.style.opacity = '0'; setTimeout(function () { c.remove(); }, 400); } }
+function introSeen() {
+  if (store.get('intro_seen', 0)) return true;
+  try { if (sessionStorage.getItem('intro_seen')) { store.set('intro_seen', 1); return true; } } catch (e) {}
+  return false;
+}
 function intro() {
-  var src = CONFIG.INTRO; if (!src) { introCover(); return; }
-  try { if (sessionStorage.getItem('intro_seen')) { introCover(); return; } } catch (e) {}
+  var src = CONFIG.INTRO; if (!src || introSeen()) { introCover(); return; }
   var box = document.createElement('div'); box.id = 'intro';
-  box.innerHTML = '<video muted playsinline webkit-playsinline autoplay preload="auto"></video>';
+  box.innerHTML = '<video muted playsinline webkit-playsinline autoplay preload="auto"></video>' +
+    '<button id="introskip" type="button">' + esc(t('skip')) + '</button>';
   var v = box.querySelector('video'), done = false;
-  function drop() { done = true; box.remove(); introCover(); }
-  function close() { if (done) return; done = true; try { sessionStorage.setItem('intro_seen', '1'); } catch (e) {} box.classList.add('out'); introCover(); setTimeout(function () { box.remove(); }, 350); }
+  function mark() { store.set('intro_seen', 1); try { sessionStorage.setItem('intro_seen', '1'); } catch (e) {} }
+  function drop() { if (done) return; done = true; mark(); try { v.pause(); } catch (e) {} box.remove(); introCover(); }
+  function close() { if (done) return; done = true; mark(); box.classList.add('out'); introCover(); setTimeout(function () { box.remove(); }, 350); }
+  box.querySelector('#introskip').addEventListener('click', close);
   v.addEventListener('error', drop);
   v.addEventListener('ended', close);
   v.addEventListener('playing', function () { box.classList.add('on'); setTimeout(function () { var c = document.getElementById('intro0'); if (c) c.remove(); }, 450); });
-  setTimeout(function () { if (!box.classList.contains('on')) drop(); }, 5000); // ما بدأش: نتجاهله
-  setTimeout(close, 9000);
+  setTimeout(function () { if (!box.classList.contains('on')) drop(); }, 2500); // ما بدأش: نتجاهله
+  setTimeout(close, 6500);
   v.src = src; document.body.appendChild(box);
   var p = v.play(); if (p && p.catch) p.catch(drop);
 }
