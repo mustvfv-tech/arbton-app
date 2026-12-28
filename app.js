@@ -1319,7 +1319,8 @@ function liveFloorApply(g, data, errs) {
 function liveFloor(g) {
   if (!g || !apiOn() || Gifts.mode !== 'live') return Promise.resolve(false);
   var c = LF[g.id];
-  if (c && Date.now() - c.at < 120000) return c.p;
+  // v146: كاش 60 ثانية بدل 120 — الفلور الحي ما يعيشش أكتر من دقيقة
+  if (c && Date.now() - c.at < 60000) return c.p;
   var p = apiPost('/api/gs', { kind: 'search', collection: g.name, models: [], backdrops: [], symbols: [], number: '' })
     .then(function (r) { return !!(r && r.ok && r.data && liveFloorApply(g, r.data, r.errs)); })
     .catch(function () { return false; });
@@ -1330,25 +1331,40 @@ function liveFloor(g) {
    ملفات المبيعات المحلية بتسحب 200 عملية/تشغيل وبتحتفظ بـ800 بس، فهدية
    بـ39 ألف عملية/يوم (Creamy) ظهرت 397 عملية وحجم 7 آلاف بدل 569 ألف
    واختفت من صدارة الحجم. المصدر الصح: GiftSniper /collections عبر
-   السيرفر (وحدة واحدة، كاش ساعتين على السيرفر) من POST /api/colstats.
+   السيرفر (وحدة واحدة، تجديد 90 دقيقة في الخلفية على السيرفر) من POST /api/colstats.
    opps.json يفضل احتياطي بس لو السيرفر واقع، وموسوم إنه لقطة. */
 var CS = { at: 0, p: null, data: null };
 function tsMs(v) { v = +v || 0; return v > 0 ? (v > 1e12 ? v : v * 1000) : null; }
 function payloadAtMs2(o) { return o ? tsMs(o.u || o.updated || o.at) : null; }
 // لقطة متحركة أقدم من 15 دقيقة ما تتعرضش كحالية (v145)
 function volStaleAt(atMs, nowMs) { return !atMs || (nowMs || Date.now()) - atMs > 15 * 60 * 1000; }
+/* انتهاء colstats من وقت المصدر نفسه (data.at) مش من وقت الجلب
+   (v146): السيرفر بيجدّد كل 90 دقيقة في الخلفية، فالنسخة اللي
+   عندنا تنتهي عند data.at + 90د + دقيقة سماح — لو فتحنا والبيانات
+   عمرها 89 دقيقة، إعادة الجلب بعد دقيقتين مش بعد نص ساعة من
+   الفتح. CS.at بقى وقت آخر محاولة بس، وبيعمل throttle 60 ثانية
+   لإعادة المحاولة لما البيانات منتهية والسيرفر لسه ما جدّدش
+   (أو واقع)، عشان إعادة الرسم ما تضربش الطلب كل مرة. */
+var CS_REFRESH_MS = 90 * 60 * 1000, CS_GRACE_MS = 60000, CS_RETRY_MS = 60000;
+function colstatsExpired(data, nowMs) {
+  if (!data) return true;
+  var at = tsMs(data.at);
+  if (!at) return true;
+  return (nowMs || Date.now()) >= at + CS_REFRESH_MS + CS_GRACE_MS;
+}
 function loadColStats() {
   if (!apiOn()) return Promise.resolve(null);
-  if (CS.data && Date.now() - CS.at < 1800000) return Promise.resolve(CS.data);
+  if (CS.data && !colstatsExpired(CS.data)) return Promise.resolve(CS.data);
   if (CS.p) return CS.p;
+  if (CS.data && Date.now() - CS.at < CS_RETRY_MS) return Promise.resolve(CS.data);
   CS.p = apiPost('/api/colstats', {}).then(function (r) {
-    CS.p = null;
+    CS.p = null; CS.at = Date.now(); // وقت المحاولة (throttle) — الانتهاء من data.at
     if (r && r.ok && r.cols && Object.keys(r.cols).length) {
-      r.at = tsMs(r.at) || Date.now(); // وقت المصدر بالملي ثانية دايمًا للعرض
-      CS.data = r; CS.at = Date.now(); return r;
+      r.at = Math.min(tsMs(r.at) || Date.now(), Date.now()); // وقت المصدر بالملي ثانية، ومش من المستقبل
+      CS.data = r; return r;
     }
     return CS.data;
-  }).catch(function () { CS.p = null; return CS.data; });
+  }).catch(function () { CS.p = null; CS.at = Date.now(); return CS.data; });
   return CS.p;
 }
 /* إجماليات 24س/7أيام من colstats وحده (v145): totals جاهزة من السيرفر لو
@@ -2769,6 +2785,11 @@ function tapePartialTxt(data, nowMs) {
   if (backoffUntil && backoffUntil > now) partial = true;
   if (dg.loading) partial = true;
   if (typeof dg.rateFactor === 'number' && dg.rateFactor > 0 && dg.rateFactor < 1) partial = true;
+  // see WS واقع/صامت: المبيعات لسه بتيجي من GS بس أبطأ، ومبيعات
+  // Portals أصلًا مش في WS — الوسم الجزئي يقول كده بدل «حي» كامل
+  var ws = dg.seeWs;
+  if (ws && ws.enabled && (!ws.connected || (ws.lastEventAgeSec != null && ws.lastEventAgeSec > 180)
+      || (ws.disabledKinds && ws.disabledKinds.indexOf('sale') >= 0))) partial = true;
   if (TAPE.err && TAPE.data === data) partial = true;
   if (!partial) return '';
   if (+sc.total > 0) detail.push((+sc.polled || 0) + '/' + (+sc.total));
@@ -2897,7 +2918,7 @@ function tapeViewVisible(st) {
 function loadTape(force) {
   if (!apiOn()) return Promise.resolve(null);
   if (TAPE.p) return TAPE.p;
-  if (!force && TAPE.data && Date.now() - TAPE.at < 25000) return Promise.resolve(TAPE.data);
+  if (!force && TAPE.data && Date.now() - TAPE.at < 12000) return Promise.resolve(TAPE.data);
   if (!force && Date.now() < TAPE.nextAt) return Promise.resolve(TAPE.data);
   TAPE.p = apiPost('/api/tape', { limit: 100 }, false, { timeoutMs: 8000, noRetry: true }).then(function (r) {
     TAPE.p = null;
@@ -2924,9 +2945,10 @@ function ensureTapePoll() {
   loadTape(false);
   if (TAPE.timer) return;
   // مؤقت واحد خفيف: الشبكة بس والشريط/الأعلى ظاهر والصفحة مش مخفية
-  TAPE.timer = setInterval(function () { if (tapeViewVisible()) loadTape(false); }, 30000);
+  // v146: بول كل 15 ثانية (كان 30) — مبيعات WS بتوصل السيرفر في ثواني
+  TAPE.timer = setInterval(function () { if (tapeViewVisible()) loadTape(false); }, 15000);
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && tapeViewVisible() && Date.now() - TAPE.at >= 30000) loadTape(false);
+    if (!document.hidden && tapeViewVisible() && Date.now() - TAPE.at >= 15000) loadTape(false);
   });
 }
 function hubMoney(v) { return S.cur === 'gem' ? GEM + nf(v, 0) : '$' + nf(v * Gifts.tonUsd, 0); }
@@ -4059,9 +4081,9 @@ function vGift(tok) {
     if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) { supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); supplyCraftedFresh(g, function (sm) { supplyApplyCrafted(g, sm); }); if (apiOn()) supplyLiveFresh(g, supSeed, function (r) { if (r) supplyApplyLive(g, supSeed, r); }); } }
     // الفلور الحي من نفس مصدر البحث عند فتح الهدية: الصفحة بتترسم فورًا
     // باللقطة الموسومة بوقتها، ولما الحي يوصل بتتعاد مرة واحدة بيه.
-    // كاش 120 ثانية بيمنع حلقة إعادة الرسم (الدخول التاني طازج فمفيش طلب).
-    if (!S.view.model && Gifts.mode === 'live' && !(g.floorLive && Date.now() - (g.floorAt || 0) < 120000)
-        && Date.now() - (g._lfPaintAt || 0) > 120000) {
+    // كاش 60 ثانية بيمنع حلقة إعادة الرسم (الدخول التاني طازج فمفيش طلب).
+    if (!S.view.model && Gifts.mode === 'live' && !(g.floorLive && Date.now() - (g.floorAt || 0) < 60000)
+        && Date.now() - (g._lfPaintAt || 0) > 60000) {
       liveFloor(g).then(function (ok) {
         if (ok && tok === S.tok && S.view && S.view.id === g.id && !S.view.model) {
           g._lfPaintAt = Date.now(); // إعادة رسم واحدة بس لكل جلب حي
@@ -5715,5 +5737,5 @@ setInterval(function () {
     }).catch(function () { liveFails++; }).then(function () { liveBusy = false; });
 }, 5000);
 // خطافات تحقق v145 (نفس فكرة Gifts._t): دوال نقية للهارنس من غير أسرار/حالة مستخدم
-window.ARBTON_LIVE_TAPE = { mergeTapeSales: mergeTapeSales, colstatsTotalsFrom: colstatsTotalsFrom, colstatsCovTxt: colstatsCovTxt, tapePollShouldRun: tapeViewVisible, applyTapeFloorsTo: applyTapeFloorsTo, tapeFloorEntries: tapeFloorEntries, tapeOffersNorm: tapeOffersNorm, tapeLastUpdate: tapeLastUpdate, tapePartialTxt: tapePartialTxt, tapeOldestPollAt: tapeOldestPollAt, tapeFreshEnough: tapeFreshEnough, floorsLabelTxt: floorsLabelTxt, liveFloorApply: liveFloorApply, volStaleAt: volStaleAt, rerenderForData: rerenderForData };
+window.ARBTON_LIVE_TAPE = { mergeTapeSales: mergeTapeSales, colstatsTotalsFrom: colstatsTotalsFrom, colstatsExpired: colstatsExpired, colstatsCovTxt: colstatsCovTxt, tapePollShouldRun: tapeViewVisible, applyTapeFloorsTo: applyTapeFloorsTo, tapeFloorEntries: tapeFloorEntries, tapeOffersNorm: tapeOffersNorm, tapeLastUpdate: tapeLastUpdate, tapePartialTxt: tapePartialTxt, tapeOldestPollAt: tapeOldestPollAt, tapeFreshEnough: tapeFreshEnough, floorsLabelTxt: floorsLabelTxt, liveFloorApply: liveFloorApply, volStaleAt: volStaleAt, rerenderForData: rerenderForData };
 })();
