@@ -110,6 +110,35 @@
   const DS_PREFIX = 'arbton_ds_v1:';
   const DS_MAX_AGE = 24 * 3600 * 1000; // لقطة أقدم من 24 ساعة = كأنها مش موجودة
   const DS_MAX_SIZE = 1500000;         // منخزّنش داتا حجمها أكبر من ~1.5MB
+  /* v145: المبيعات/الملخصات المتحركة (hub/top/opps) لقطتها لو أقدم من 15 دقيقة
+     ما تتعرضش كأنها حالية: بنستنى الطازج بمهلة قصيرة (سكيليتون في نفس المكان
+     عند المستدعي)، ولو المهلة خلصت بترجع اللقطة موسومة قديمة بوقتها الحقيقي،
+     والتحديث اللي يوصل بعدها بيبلّغ الواجهة فترسم من جديد من غير قفزة سكرول.
+     الكتالوج الثابت وباقي الملفات على الكاش الدائم زي ما هو (فتح فوري). */
+  const DS_VOLATILE = { 'hub.json': 1, 'top.json': 1, 'opps.json': 1 };
+  const DS_FRESH_MS = 15 * 60 * 1000;
+  const DS_WAIT_MS = 3500; // مهلة انتظار الطازج قبل الرجوع للقطة الموسومة
+  const dataListeners = [];
+  const dataMetaMap = {}; // path -> {snapAt, payloadAt, fetchedAt, stale}
+  function payloadAtMs(d) {
+    if (!d || typeof d !== 'object') return null;
+    var v = +d.u || +d.updated || +d.at || 0;
+    if (!(v > 0)) return null;
+    return v > 1e12 ? v : v * 1000;
+  }
+  // قرار اللقطة: 'static' فتح فوري دائم، 'fresh' فوري+خلفي، 'await' استنى الطازج
+  function snapDecision(path, snapT, payloadT, nowMs) {
+    if (!DS_VOLATILE[path]) return 'static';
+    var eff = Math.min(snapT || 0, payloadT || snapT || 0);
+    return (nowMs || Date.now()) - eff <= DS_FRESH_MS ? 'fresh' : 'await';
+  }
+  function onData(fn) { if (typeof fn === 'function') dataListeners.push(fn); }
+  function emitData(path, d, meta) {
+    // تطبيق داخلي قبل تبليغ الواجهة: فلور/see الطازجين بيندمجوا في قائمة
+    // الهدايا المعروضة نفسها، فإعادة الرسم تلاقي الرقم الجديد جاهز
+    try { applyFreshData(path, d); } catch (e) {}
+    dataListeners.slice().forEach(function (fn) { try { fn(path, d, meta || dataMetaMap[path] || null); } catch (e) {} });
+  }
   function dsRead(path) {
     try {
       const raw = localStorage.getItem(DS_PREFIX + path);
@@ -132,7 +161,15 @@
       var url = ((px && n++ === 0) ? px : dataBase()) + path + '?t=' + bucket;
       return fetch(url)
         .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-        .then(function (d) { if (d != null) dsWrite(path, d); return d; });
+        .then(function (d) {
+          if (d != null) {
+            dsWrite(path, d);
+            var pa = payloadAtMs(d);
+            dataMetaMap[path] = { snapAt: Date.now(), payloadAt: pa, fetchedAt: Date.now(), stale: !!(DS_VOLATILE[path] && pa && Date.now() - pa > DS_FRESH_MS) };
+            emitData(path, d, dataMetaMap[path]);
+          }
+          return d;
+        });
     };
     // محاولة تانية واحدة بعد ~700ms لو الأولى وقعت (هزّة شبكة عابرة)، وبعدها نستسلم بـ null
     return attempt().catch(function () {
@@ -147,9 +184,21 @@
     if (dataCache[k]) return dataCache[k];
     const snap = dsRead(path);
     if (snap) {
-      // فيه لقطة: بنرجّعها فورًا، والتحديث بيحصل في الخلفية وبيحدّث الكاش واللقطة
+      var pa = payloadAtMs(snap.d);
+      var dec = snapDecision(path, snap.t, pa, Date.now());
+      dataMetaMap[path] = { snapAt: snap.t, payloadAt: pa, fetchedAt: null, stale: dec === 'await' };
+      var bg = dataFetch(path, bucket).then(function (d) { if (d != null) dataCache[k] = Promise.resolve(d); return d; });
+      if (dec === 'await') {
+        // لقطة متحركة قديمة: المستدعي بيعرض سكيليتون لحد ما الطازج يوصل أو
+        // المهلة تخلص، وساعتها اللقطة بترجع موسومة (meta.stale + وقتها)
+        dataCache[k] = Promise.race([
+          bg.then(function (d) { return d != null ? d : snap.d; }),
+          new Promise(function (resolve) { setTimeout(function () { resolve(snap.d); }, DS_WAIT_MS); })
+        ]);
+        return dataCache[k];
+      }
+      // لقطة طازجة/ثابتة: فتح فوري، والتحديث الخلفي بيبلّغ الواجهة (emitData)
       dataCache[k] = Promise.resolve(snap.d);
-      dataFetch(path, bucket).then(function (d) { if (d != null) dataCache[k] = Promise.resolve(d); });
       return dataCache[k];
     }
     dataCache[k] = dataFetch(path, bucket);
@@ -431,8 +480,11 @@
       const e = idx[norm(g.official)] || idx[norm(g.name)] || idx[norm(g.id)];
       if (!e || !(e.floor > 0)) return;
       hit++;
+      // v145: فلور حي أحدث من لقطة floors.json ما يتمسحش بتحديث خلفي للقطة
+      if (g.floorLive && g.floorAt && g.floorAt > (payloadAtMs(fl) || 0)) { g.mfl = cleanPriceMap(e.models) || g.mfl || {}; return; }
       g.fragFloor = g.floor;           // فلور Fragment من TG Gifts (للمقارنة)
       g.floor = e.floor; g.best = e.market; g.markets = cleanPriceMap(e.markets); g.mfl = cleanPriceMap(e.models) || {};
+      g.floorLive = 0; g.floorPartial = 0;
       // تغيّر 24 ساعة من لقطاتنا نحن (نفس مصدر السعر) لو متاح، وإلا بنسيب تغيّر TG Gifts اليومي
       if (e.p24 > 0) { g.change = Math.round((g.floor - e.p24) / e.p24 * 10000) / 100; g.chg24 = true; }
     });
@@ -608,9 +660,8 @@
       if (s.length < 1500000) localStorage.setItem(GSNAP_KEY, s);
     } catch (e) {}
   }
-  async function gApplySee(L) {
+  function applySeeData(L, sj) {
     try { // see.tg: المعروض/الإجمالي + تغير 7/30 يوم لكل مجموعة (ملف صغير بيتحدث كل 3 ساعات)
-      const sj = await dataGet('see.json');
       if (!sj || !isObj(sj.cols) || !Array.isArray(L.gifts)) return;
       L.gifts.forEach(function (g) {
         const c = sj.cols[norm(g.official || g.name)]; if (!isObj(c)) return;
@@ -639,6 +690,22 @@
       });
     } catch (e) {}
   }
+  async function gApplySee(L) {
+    const sj = await dataGet('see.json').catch(function () { return null; });
+    applySeeData(L, sj);
+  }
+  /* v145: تحديث خلفي وصل (floors/see) والقائمة معروضة أصلًا: ادمجه في نفس
+     الكائنات المعروضة قبل تبليغ الواجهة، بدل ما يفضل في الكاش بس. */
+  function applyFreshData(path, d) {
+    if (!d || typeof G === 'undefined' || !Array.isArray(G._list) || !G._list.length) return;
+    if (path === 'floors.json') {
+      const mk = applyMarkets(G._list, d);
+      mergeOwn(G._list, d, {});
+      if (mk) G.mk = mk;
+    } else if (path === 'see.json') {
+      applySeeData({ gifts: G._list }, d);
+    }
+  }
   async function gFresh() {
     const L = await loadLive();
     G._live = L; G.mode = 'live'; G.demo = false; G.err = null; G.source = L.source; G.hasSupply = false;
@@ -647,6 +714,8 @@
     G._list = L.gifts;
     await gApplySee(L);
     gSnapWrite(L);
+    // v145: القائمة الطازجة بتبلّغ الواجهة (كانت بتحدّث التخزين بس والشاشة تفضل قديمة)
+    emitData('gifts', G._list, { fetchedAt: Date.now(), payloadAt: payloadAtMs(L.mk), stale: false });
     return G._list;
   }
   function gFromSnap(s) {
@@ -857,6 +926,9 @@
     },
     // ---- شارت الهدايا الحقيقي: مبيعات فعلية + فلور الأسواق (لقطات كل 30 دقيقة) ----
     json: function (p) { return dataGet(p); },
+    // v145: اشتراك في التحديثات الخلفية + ميتا اللقطة (وقتها/قديمة ولا لأ)
+    onData: onData,
+    dataMeta: function (p) { return dataMetaMap[p] || null; },
     // يتخطى اللقطة المحلية (localStorage) وكاش الجلسة، وbucket بالثانية عشان كاش HTTP/edge
     // بتاع الـ5 دقايق ميحبسش نسخة قديمة — ده مسار كارت Supply الطازج عند فتح الهدية
     jsonFresh: function (p) { return dataFetch(p, Math.floor(Date.now() / 1000)); },
@@ -891,7 +963,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS }
   };
   window.Gifts = G;
   window.Crypto = Crypto;

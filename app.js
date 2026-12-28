@@ -1289,28 +1289,31 @@ function floorAsOfTxt(g) {
 // (مش افتراض ترتيب السيرفر)، والسوق اللي فشل يحتفظ بقيمته القديمة موسومة
 function liveFloorApply(g, data, errs) {
   if (!g || !data) return false;
-  var old = g.markets || {}, out = {}, best = null, partial = false, liveN = 0;
+  var old = g.markets || {}, out = {}, best = null, partial = false, liveN = 0, at = Date.now();
   Object.keys(GS_MKN).forEach(function (k) {
     var rows = data[k], mn = null, n = 0;
     (rows || []).forEach(function (x) {
       var p = x && +x[5];
       if (p > 0) { n++; if (mn == null || p < mn) mn = p; }
     });
-    if (mn != null) { out[k] = { p: mn, n: n }; liveN++; return; }
+    // live + at صراحة: دمج tape بعد كده لازم يفرّق السوق الحي من لقطة
+    // floors.json، والأفضل بيتحسب من الحي/tape بس (P1-3)
+    if (mn != null) { out[k] = { p: mn, n: n, live: 1, at: at }; liveN++; return; }
     // سوق فشل صراحة: القديم يفضل موسوم قديم (getgems القديم = onchain الحي).
     // سوق فاضي من غير خطأ = مفيش عروض فعلًا، فصفه بيتمسح مش بيتحوّل قديم.
     if (errs && errs[k]) {
       var prev = old[k] || (k === 'onchain' ? old.getgems : null);
-      if (prev && prev.p > 0) out[k] = { p: prev.p, n: prev.n, stale: 1 };
+      if (prev && prev.p > 0) out[k] = { p: prev.p, n: prev.n, stale: 1, at: prev.at || null };
       partial = true;
     }
   });
   // فشل كلي (مفيش سوق حي واحد): مفيش لمس للقديم ولا لبس «حي»
   if (!liveN) return false;
   // الفلور/الأفضل من الأسواق الحية بس، القديم الموسوم ما يكسبش الصدارة
-  Object.keys(out).forEach(function (k) { if (!out[k].stale && (!best || out[k].p < out[best].p)) best = k; });
+  Object.keys(out).forEach(function (k) { if (out[k].live && !out[k].stale && (!best || out[k].p < out[best].p)) best = k; });
   g.markets = out; g.best = best; g.floor = out[best].p;
-  g.floorAt = Date.now(); g.floorLive = 1; g.floorPartial = partial ? 1 : 0;
+  g.floorNone = {}; g.floorSatMk = {};
+  g.floorAt = at; g.floorLive = 1; g.floorPartial = partial ? 1 : 0; g.floorSrc = 'live';
   return true;
 }
 function liveFloor(g) {
@@ -1330,16 +1333,59 @@ function liveFloor(g) {
    السيرفر (وحدة واحدة، كاش ساعتين على السيرفر) من POST /api/colstats.
    opps.json يفضل احتياطي بس لو السيرفر واقع، وموسوم إنه لقطة. */
 var CS = { at: 0, p: null, data: null };
+function tsMs(v) { v = +v || 0; return v > 0 ? (v > 1e12 ? v : v * 1000) : null; }
+function payloadAtMs2(o) { return o ? tsMs(o.u || o.updated || o.at) : null; }
+// لقطة متحركة أقدم من 15 دقيقة ما تتعرضش كحالية (v145)
+function volStaleAt(atMs, nowMs) { return !atMs || (nowMs || Date.now()) - atMs > 15 * 60 * 1000; }
 function loadColStats() {
   if (!apiOn()) return Promise.resolve(null);
   if (CS.data && Date.now() - CS.at < 1800000) return Promise.resolve(CS.data);
   if (CS.p) return CS.p;
   CS.p = apiPost('/api/colstats', {}).then(function (r) {
     CS.p = null;
-    if (r && r.ok && r.cols && Object.keys(r.cols).length) { CS.data = r; CS.at = Date.now(); return r; }
+    if (r && r.ok && r.cols && Object.keys(r.cols).length) {
+      r.at = tsMs(r.at) || Date.now(); // وقت المصدر بالملي ثانية دايمًا للعرض
+      CS.data = r; CS.at = Date.now(); return r;
+    }
     return CS.data;
   }).catch(function () { CS.p = null; return CS.data; });
   return CS.p;
+}
+/* إجماليات 24س/7أيام من colstats وحده (v145): totals جاهزة من السيرفر لو
+   موجودة، وإلا جمع cols مرة واحدة لكل مجموعة (مفتاح مطبّع، من غير صف
+   إجمالي ومن غير ما نضيف hub فوقها — مفيش عدّ مزدوج). */
+function colstatsTotalsFrom(data) {
+  if (!data) return null;
+  var cols = data.cols, seen = {}, any = false;
+  // تغطية صريحة: مجموعة فيها null في نافذة ما بتتحسبش مغطاة في النافذة دي،
+  // فالإجمالي الناقص يتوسم جزئي بعدد المغطى/الكل بدل ما يبان كامل (P2)
+  var cov = { total: 0, n1: 0, n7: 0 };
+  var out = { v1: 0, c1: 0, v7: 0, c7: 0, at: tsMs(data.at), cov: cov };
+  if (cols) Object.keys(cols).forEach(function (n) {
+    var nk = String(n).toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!nk || nk === 'total' || nk === 'all' || seen[nk]) return;
+    seen[nk] = 1;
+    var r = cols[n] || {};
+    cov.total++;
+    if (r.v1 != null && r.c1 != null) cov.n1++;
+    if (r.v7 != null && r.c7 != null) cov.n7++;
+    out.v1 += +r.v1 || 0; out.c1 += +r.c1 || 0; out.v7 += +r.v7 || 0; out.c7 += +r.c7 || 0;
+    if (r.v1 > 0 || r.c1 > 0 || r.v7 > 0 || r.c7 > 0) any = true;
+  });
+  var tot = data.totals || data.total;
+  if (tot && (+tot.v1 > 0 || +tot.c1 > 0 || +tot.v7 > 0 || +tot.c7 > 0)) {
+    return { v1: +tot.v1 || 0, c1: +tot.c1 || 0, v7: +tot.v7 || 0, c7: +tot.c7 || 0, at: tsMs(data.at), cov: cov.total ? cov : null };
+  }
+  if (!cols) return null;
+  return any ? out : null;
+}
+function colstatsTotals() { return colstatsTotalsFrom(CS.data); }
+// وسم تغطية colstats لنافذة بعينها — بس لو فيه null فعلي فيها
+function colstatsCovTxt(tot, win) {
+  var cov = tot && tot.cov;
+  if (!cov || !(cov.total > 0)) return '';
+  var n = win === 'd7' ? cov.n7 : cov.n1;
+  return n < cov.total ? t('tape_partial') + ' ' + n + '/' + cov.total : '';
 }
 function colStatOf(g) {
   var cols = CS.data && CS.data.cols;
@@ -1621,7 +1667,7 @@ function gramLoad() {
    والفلور/تغيّر اليوم من S.cache.gifts الحي. بيظهر في التابات العادية بس
    (مش deals/top/rank). السكيليتون في نفس المكان والمقاسات لحد ما الداتا تيجي،
    والصور lazy (gImg) عشان الموبايلات الضعيفة. */
-var GHERO = { sel: 0, id: null };
+var GHERO = { sel: 0, id: null, waitedFor: null };
 function heroTop(ex) {
   // المصدر الصح الأول: colstats الحي من السيرفر؛ opps.json احتياطي بس
   var cols = (CS.data && CS.data.cols) || (ex && ex.opps && ex.opps.cols) || (ex && ex.top && ex.top.cols) || {};
@@ -1663,20 +1709,29 @@ function heroHtml(items) {
     '<div><small>' + t('floor') + '</small><b>' + gv(g.floor) + '</b></div>' +
     '<div><small>1D · ' + t('daily_change') + '</small><b>' + (g.floor == null || g.change == null ? '—' : pill(g.change)) + '</b></div>' +
     '<div><small>' + t('vol24') + '</small><b>' + gvBig(x.v1) + '</b></div></div>' +
-    ((floorAsOfTxt(g) || (CS.data && CS.data.at)) ? '<div class="gh-asof" style="font-size:11px;opacity:.75;margin-top:4px">' + [floorAsOfTxt(g), CS.data && CS.data.at ? t('vol_at').replace('{t}', floorTimeTxt(CS.data.at)) : ''].filter(Boolean).join(' · ') + '</div>' : '') +
+    ((floorAsOfTxt(g) || (CS.data && CS.data.at) || heroVolSnapAt()) ? '<div class="gh-asof" style="font-size:11px;opacity:.75;margin-top:4px">' + [floorAsOfTxt(g), CS.data && CS.data.at ? t('vol_at').replace('{t}', floorTimeTxt(CS.data.at)) : (heroVolSnapAt() ? t('vol_snap_at').replace('{t}', floorTimeTxt(heroVolSnapAt())) + (volStaleAt(heroVolSnapAt()) ? ' · ' + t('snap_old') : '') : '')].filter(Boolean).join(' · ') + '</div>' : '') +
     '<div class="gh-btns"><button class="gh-open" data-act="gopen" data-v="' + esc(g.id) + '">' + t('hero_open') + '</button>' +
     '<button class="gh-stat" data-act="gstats" data-v="' + esc(g.id) + '">📊 ' + t('hero_stats') + '</button></div>' +
     '<div class="gh-strip">' + strip + '</div></section>';
 }
+function heroVolSnapAt() {
+  if (CS.data) return null;
+  var ex = S.cache.extraData;
+  return payloadAtMs2(ex && (ex.opps || ex.top));
+}
 function paintHero() {
   var box = $('#ghero'); if (!box) return;
   var ex = S.cache.extraData;
-  // آخر أرقام معروفة بتترسم فورًا، وloadExtra دايمًا بيتنادى: هو نفسه
-  // بيرجع الكاش لو لسه طازج (<5 دقايق) وبيحدّث لو قدم، فالهيرو عمره
-  // ما يفضل بأرقام قديمة طول الجلسة. فشل التحديث بيخلّي المعروض زي ما هو.
-  box.innerHTML = ex || CS.data ? heroHtml(heroTop(ex)) : heroSkeletonHtml();
+  /* v145: أرقام حجم لقطة أقدم من 15 دقيقة (ومن غير colstats) ما تترسمش
+     كحالية: سكيليتون في نفس المكان لحد ما الطازج/المهلة يخلصوا، وبعدها
+     اللقطة بتترسم موسومة بوقتها. GHERO.waitedFor بيمنع وميض سكيليتون
+     متكرر لنفس اللقطة القديمة بعد ما استنينا عليها مرة. */
+  var snapAt = heroVolSnapAt();
+  var staleOnly = !CS.data && ex && volStaleAt(snapAt) && GHERO.waitedFor !== snapAt;
+  box.innerHTML = (ex || CS.data) && !staleOnly ? heroHtml(heroTop(ex)) : heroSkeletonHtml();
   Promise.all([loadExtra(), loadColStats()]).then(function (z) { var x = z[0];
     if (!box.isConnected) return;
+    GHERO.waitedFor = heroVolSnapAt();
     var items = heroTop(x);
     box.innerHTML = heroHtml(items);
     // فلور الهدية المختارة بس بييجي حي (طلب واحد مدمج/مكاش 120 ثانية)،
@@ -1800,6 +1855,7 @@ function glFetch(g) {
       if (!GL.items) GL.err = (r && r.error === 'busy') ? t('gs_busy') : t('gs_err');
     } else {
       GL.items = glMerge(r.data); GL.at = Date.now();
+      mergeTapeOffersIntoGlist(g); // عروض tape بنفس الشكل بس بتندمج فوق الحي، مش بداله
       liveFloorApply(g, r.data, r.errs); // نفس الرد الحي بيحدّث فلور كل الأسطح
       var st = $('#glstrip'); if (st) st.innerHTML = glStrip(g, GL.items.length);
     }
@@ -1945,7 +2001,7 @@ function paintGifts() {
   }
   var badge = Gifts.demo
     ? '<div class="demo">' + t('demo_note') + (Gifts.err ? ' — ' + esc(Gifts.err) : '') + ' <button data-act="gretry" style="color:var(--accent);font-weight:700">' + t('retry') + '</button></div>'
-    : '<div class="demo" style="color:var(--up);border-color:#22c55e55">● ' + (floorSnapAt() ? t('floor_snap_at').replace('{t}', floorTimeTxt(floorSnapAt())) : t('live')) + '</div>';
+    : '<div class="demo" id="gfbadge" style="color:var(--up);border-color:#22c55e55">● ' + (floorSnapAt() ? t('floor_snap_at').replace('{t}', floorTimeTxt(floorSnapAt())) : t('live')) + '</div>';
   var special = g.tab === 'deals' || g.tab === 'top' || g.tab === 'rank';
   $('#view').innerHTML =
     badge + gramHtml() + (special ? '' : '<div id="ghero">' + heroSkeletonHtml() + '</div>') +
@@ -2567,7 +2623,11 @@ function vStat(tok) {
 /* ---------- بيانات الملخصات (top.json / opps.json) ---------- */
 function loadExtra() {
   var c = S.cache;
-  if (c.extra && Date.now() - c.extraT < 300000) return c.extra;
+  /* v145: كاش 5 دقايق للطازج بس؛ لقطة top/opps أقدم من 15 دقيقة بتتحاول
+     تاني بعد 60 ثانية من آخر محاولة (dataGet نفسه بيستنى الطازج بمهلة
+     وبيبلّغ الواجهة لما يوصل، فمفيش وعد قديم بيحبس الشاشة). */
+  var at = c.extraData && payloadAtMs2(c.extraData.opps || c.extraData.top);
+  if (c.extra && Date.now() - c.extraT < 300000 && (!volStaleAt(at) || Date.now() - c.extraT < 60000)) return c.extra;
   c.extraT = Date.now();
   return c.extra = Promise.all([Gifts.json('top.json'), Gifts.json('opps.json')]).then(function (r) { c.extraData = { top: r[0], opps: r[1] }; return c.extraData; });
 }
@@ -2578,11 +2638,24 @@ function giftRowHtml(g, model, mid, right, act) {
   return '<div class="row" data-act="' + act + '" data-v="' + esc(g ? g.id : '') + '" data-m="' + esc(model || '') + '">' + (g ? '<span class="lgb">' + gImg(g, model || null, 'lg sq') + '</span>' : '') + mid + right + '</div>';
 }
 function paintMStat(box) { // ملخص السوق (24 ساعة)
-  loadExtra().then(function (x) {
-    var s = x.top && x.top.stats; if (!s || !box.isConnected) return;
+  if (!box) return;
+  // سكيليتون في نفس مكان الملخص لحد ما رقم حالي يوصل (مش فراغ)
+  if (!colstatsTotals() && !S.cache.extraData) box.innerHTML = '<span class="gh-skel" style="height:54px;margin:6px 0"></span>';
+  Promise.all([loadExtra(), loadColStats()]).then(function (z) {
+    var x = z[0]; if (!box.isConnected) return;
+    var tot = colstatsTotals();
+    if (tot) { // إجمالي colstats وحده، بوقته — من غير خلط بلقطة top
+      var mCov = colstatsCovTxt(tot, 'd1');
+      box.innerHTML = '<div class="sum"><div><small>' + t('vol24') + '</small><b>' + gvBig(tot.v1) + '</b></div><div><small>' + t('sales24') + '</small><b>' + nf(tot.c1, 0) + '</b></div></div>' +
+        (tot.at || mCov ? '<div class="note" style="text-align:center">' + [tot.at ? t('vol_at').replace('{t}', floorTimeTxt(tot.at)) : '', mCov].filter(Boolean).join(' · ') + '</div>' : '');
+      return;
+    }
+    var s = x.top && x.top.stats; if (!s) { box.innerHTML = ''; return; }
     var d = s.d1, p = s.prev, chg = p && p.v > 0 ? (d.v - p.v) / p.v * 100 : null;
-    box.innerHTML = '<div class="sum"><div><small>' + t('vol24') + '</small><b>' + gvBig(d.v) + '</b>' + (chg != null ? pill(chg) : '') + '</div><div><small>' + t('sales24') + '</small><b>' + nf(d.n, 0) + '</b></div></div>';
-  });
+    var at = payloadAtMs2(x.top);
+    box.innerHTML = '<div class="sum"><div><small>' + t('vol24') + '</small><b>' + gvBig(d.v) + '</b>' + (chg != null ? pill(chg) : '') + '</div><div><small>' + t('sales24') + '</small><b>' + nf(d.n, 0) + '</b></div></div>' +
+      (at ? '<div class="note" style="text-align:center">' + t('vol_snap_at').replace('{t}', floorTimeTxt(at)) + (volStaleAt(at) ? ' · ' + t('snap_old') : '') + '</div>' : '');
+  }).catch(function () { if (box.isConnected && !colstatsTotals()) box.innerHTML = ''; });
 }
 function usdBig(v) { return v >= 1e9 ? '$' + nf(v / 1e9, 2) + 'B' : v >= 1e6 ? '$' + nf(v / 1e6, 1) + 'M' : v >= 1e3 ? '$' + nf(v / 1e3, 1) + 'K' : '$' + nf(v, 0); }
 /* الترتيب العالمي بالقيمة السوقية — من gramnews.org/numbers فقط (الباك إند بيقرا الصفحة ويحفظها 30 دقيقة) */
@@ -2603,13 +2676,258 @@ function paintRank(box) {
   });
 }
 /* ---------- Sales hub: Tape / Floors / Top / Research ---------- */
-var HUB = { tab: 'tape', win: 'd1', rank: 'vol', mk: 'all', pr: 'any', col: '', below: false, n: 40, fs: 'floor' };
+var HUB = { tab: 'tape', win: 'd1', rank: 'vol', mk: 'all', pr: 'any', col: '', below: false, n: 40, fs: 'floor', waitedFor: null };
 var HUB_P = { any: [0, 1e12], p1: [0, 10], p2: [10, 100], p3: [100, 1000], p4: [1000, 1e12] };
 function loadHub() {
   var c = S.cache;
-  if (c.hubP && Date.now() - c.hubT < 300000) return c.hubP;
+  // زي loadExtra: لقطة hub قديمة ما تحبسش الوعد 5 دقايق، محاولة كل 60 ثانية
+  var at = c.hubD && payloadAtMs2(c.hubD);
+  if (c.hubP && Date.now() - c.hubT < 300000 && (!volStaleAt(at) || Date.now() - c.hubT < 60000)) return c.hubP;
   c.hubT = Date.now();
   return c.hubP = Gifts.json('hub.json').then(function (j) { if (!j || !j.w) { c.hubP = null; return null; } c.hubD = j; return j; }).catch(function () { c.hubP = null; return null; });
+}
+/* ---------- شريط مبيعات حي POST /api/tape (v145) ----------
+   عقد السيرفر الفعلي: {ok,at,serverNow,cursor,coverage:{sales:{polled,
+   total,oldestPollAt,saturatedCols,tiers},floors:{polled,total,oldestAt}},
+   sales:[{id,slug,col,num,model,backdrop,symbol,price,market,soldAt,
+   seenAt}],floors:{col:{at,mk:{m:{price,slug,link,saturated,state,at}}}},
+   offers:[{slug,col,num,model,backdrop,symbol,price,market,link,seenAt}],
+   degraded:{historyBackoffUntil,rateFactor,loading}} عبر apiPost نفسه
+   (initData، limit:100). at/serverNow/cursor وقت رد السيرفر بس — عمرهم
+   ما بيبقوا «آخر تحديث»؛ آخر تحديث = أحدث seenAt فعلي. بيندمج مع لقطة
+   hub من غير تكرار، وبيتحدث كل 30 ثانية بس والشريط/الأعلى ظاهر فعلًا.
+   فشل/غياب السيرفر = لقطة hub موسومة بوقت أحدث عملية فيها. */
+var TAPE = { data: null, at: 0, p: null, timer: null, err: '', backoff: 0, nextAt: 0 };
+function normKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function mkKey2(k) {
+  k = String(k || '').toLowerCase();
+  if (k === 'telegram') return 'tg';
+  if (k === 'getgems' || k === 'on-chain' || k === 'onchain') return 'onchain';
+  return k;
+}
+function hubSaleNorm(r) {
+  if (!r) return null;
+  return { id: null, slug: typeof r[8] === 'string' ? r[8] : null, ts: +r[0] || 0, col: r[1] || '', model: r[2] || '', backdrop: r[3] || '', symbol: typeof r[4] === 'string' ? r[4] : '', num: r[5], price: +r[6] || 0, market: mkKey2(r[7]), floor: +r[9] || null, seenAt: null, src: 'hub' };
+}
+function tapeSaleNorm(x) {
+  if (!x || !(+x.price > 0)) return null;
+  var sold = tsMs(x.soldAt || x.ts || x.t), seen = tsMs(x.seenAt);
+  var num = x.num;
+  if (num == null && x.slug) { var tail = String(x.slug).split('-').pop(); if (/^\d+$/.test(tail)) num = +tail; }
+  return { id: x.id != null ? String(x.id) : null, slug: x.slug || null, ts: sold ? Math.floor(sold / 1000) : 0, col: x.col || x.collection || '', model: x.model || '', backdrop: x.backdrop || '', symbol: x.symbol || '', num: num, price: +x.price, market: mkKey2(x.market), floor: +x.floor || null, seenAt: seen, src: 'tape' };
+}
+function saleKeys(s) {
+  // السعر متقرب 3 خانات عشرية في مفتاح التكرار: hub وtape ممكن يختلفوا
+  // في كسور أصغر من كده لنفس العملية فما تتعدش مرتين (P2)
+  var pk = (Math.round(s.price * 1000) / 1000).toFixed(3), ks = [];
+  if (s.id) ks.push('id|' + s.id);
+  if (s.slug) ks.push('slug|' + normKey(s.slug) + '|' + s.ts + '|' + pk + '|' + s.market);
+  if (s.col && s.num != null) ks.push('cn|' + normKey(s.col) + '|' + s.num + '|' + s.ts + '|' + pk + '|' + s.market);
+  if (!ks.length) ks.push('x|' + normKey(s.col) + '|' + s.ts + '|' + pk + '|' + s.market);
+  return ks;
+}
+// دمج hub + tape: الحي الأول (بيكسب عند التكرار)، ترتيب الأحدث، من غير عدّ مزدوج
+function mergeTapeSales(hubRows, tapeSales) {
+  var seen = {}, out = [];
+  var add = function (s) {
+    if (!s || !(s.price > 0) || !s.col) return;
+    var ks = saleKeys(s);
+    for (var i = 0; i < ks.length; i++) if (seen[ks[i]]) return;
+    ks.forEach(function (k) { seen[k] = 1; });
+    out.push(s);
+  };
+  (tapeSales || []).forEach(function (x) { add(tapeSaleNorm(x)); });
+  (hubRows || []).forEach(function (r) { add(hubSaleNorm(r)); });
+  out.sort(function (a, b) { return b.ts - a.ts || (b.seenAt || 0) - (a.seenAt || 0); });
+  return out;
+}
+// آخر تحديث فعلي = أحدث seenAt في المبيعات بس. at/serverNow/cursor وقت
+// توليد الرد، فلو أحدث عملية اتشافت من ساعتين الوسم يقول ساعتين (P1-2)
+function tapeLastUpdate(data) {
+  if (!data) return null;
+  var last = 0;
+  (data.sales || []).forEach(function (x) { var s = tsMs(x && x.seenAt); if (s && s > last) last = s; });
+  return last || null;
+}
+function tapeOldestPollAt(data) {
+  var cov = data && data.coverage && data.coverage.sales;
+  return cov ? tsMs(cov.oldestPollAt) : null;
+}
+/* وسم جزئي بس عند نقص فعلي (P1-1): تغطية مبيعات/فلور ناقصة، backoff
+   شغال، loading، أو مجموعات saturated. degraded السليم
+   {historyBackoffUntil:null,rateFactor:1,loading:false} مع تغطية كاملة
+   = مفيش وسم. التفاصيل دايمًا polled/total للمبيعات (والفلور لو ناقص). */
+function tapePartialTxt(data, nowMs) {
+  if (!data) return '';
+  var now = nowMs || Date.now(), partial = false, detail = [];
+  var cov = data.coverage || {}, sc = cov.sales || {}, fc = cov.floors || {};
+  if (+sc.total > 0 && +sc.polled < +sc.total) partial = true;
+  if (+fc.total > 0 && +fc.polled < +fc.total) partial = true;
+  if (+sc.saturatedCols > 0) partial = true;
+  var dg = data.degraded || {};
+  var backoffUntil = tsMs(dg.historyBackoffUntil);
+  if (backoffUntil && backoffUntil > now) partial = true;
+  if (dg.loading) partial = true;
+  if (typeof dg.rateFactor === 'number' && dg.rateFactor > 0 && dg.rateFactor < 1) partial = true;
+  if (TAPE.err && TAPE.data === data) partial = true;
+  if (!partial) return '';
+  if (+sc.total > 0) detail.push((+sc.polled || 0) + '/' + (+sc.total));
+  if (+fc.total > 0 && +fc.polled < +fc.total) detail.push(t('hub_floors') + ' ' + (+fc.polled || 0) + '/' + (+fc.total));
+  if (+sc.saturatedCols > 0) detail.push(t('tape_saturated') + ' ' + (+sc.saturatedCols));
+  return t('tape_partial') + (detail.length ? ' · ' + detail.join(' · ') : '');
+}
+/* فلور tape بشكل السيرفر الفعلي بس (P0-1):
+   floors:{col:{at,mk:{m:{price,slug,link,saturated,state,at}}}}.
+   أسواق whitelist صريحة portals/mrkt/onchain/tg — مفاتيح at/mk نفسها أو
+   أي سوق غريب عمرها ما تبقى سوق. state ok بسعر >0، وnone/saturated-none
+   بسعر null صراحة. وقت كل سوق من at بتاعه هو بس،
+   ووقت رد tape عمره ما بيبقى وقت فلور. */
+var TAPE_MK = { portals: 1, mrkt: 1, onchain: 1, tg: 1 };
+function tapeFloorEntries(floors) {
+  var out = [];
+  if (!floors || typeof floors !== 'object' || Array.isArray(floors)) return out;
+  Object.keys(floors).forEach(function (col) {
+    var v = floors[col];
+    if (!v || typeof v !== 'object' || !v.mk || typeof v.mk !== 'object') return;
+    Object.keys(v.mk).forEach(function (mk) {
+      if (!TAPE_MK[mk]) return;
+      var e = v.mk[mk];
+      if (!e || typeof e !== 'object') return;
+      var at = tsMs(e.at); // وقت السوق نفسه بس، ما نستلفش at المجموعة
+      if (!at) return;
+      if (e.state === 'ok' && +e.price > 0) {
+        out.push({ col: col, market: mk, price: +e.price, slug: e.slug || null, link: e.link || null, saturated: !!e.saturated, state: 'ok', at: at });
+      } else if ((e.state === 'none' || e.state === 'saturated-none') && e.price == null) {
+        out.push({ col: col, market: mk, price: null, slug: null, link: null, saturated: e.state === 'saturated-none' || !!e.saturated, state: e.state, at: at });
+      }
+      // refused/حالة غريبة/سعر متناقض: تجاهل — المعروف يفضل بوقته
+    });
+  });
+  return out;
+}
+/* دمج فلور tape لكل مجموعة/سوق بس لو أحدث من لقطة floors.json ومن
+   المعروض لنفس السوق. الأفضل/الفلور من أسواق tape/حي بس — سوق لقطة
+   أرخص عمره ما يكسب ويتلبس حي (P1-3). none بيمسح السوق من markets
+   (tombstone في floorNone عشان يتحسب مغطى وما يرجعش من لقطة).
+   floorAt = أقدم وقت سوق حي/tape مساهم، مش أحدثهم. */
+function applyTapeFloorsTo(gifts, floors, snapAt) {
+  var byNorm = {};
+  (gifts || []).forEach(function (g) { byNorm[normKey(g.official || g.name)] = g; byNorm[normKey(g.name)] = g; });
+  var changed = 0;
+  tapeFloorEntries(floors).forEach(function (e) {
+    var g = byNorm[normKey(e.col)]; if (!g) return;
+    if (snapAt && e.at <= snapAt) return;                    // مش أحدث من floors.json
+    g.markets = g.markets || {};
+    g.floorNone = g.floorNone || {};
+    g.floorSatMk = g.floorSatMk || {};
+    var prev = g.markets[e.market];
+    // أحدث معروض لنفس السوق (بحث حي أو tape) ما يتمسحش بأقدم منه
+    if (prev && prev.at && prev.at >= e.at) return;
+    if (g.floorNone[e.market] && g.floorNone[e.market] >= e.at) return;
+    if (prev && (prev.live || prev.tape) && !prev.at && g.floorAt && g.floorAt > e.at) return;
+    if (e.state === 'ok') {
+      g.markets[e.market] = { p: e.price, n: prev && prev.n, tape: 1, at: e.at, slug: e.slug, link: e.link, saturated: e.saturated ? 1 : 0 };
+      delete g.floorNone[e.market];
+    } else {
+      delete g.markets[e.market];                            // none: السوق يتمسح فعلًا
+      g.floorNone[e.market] = e.at;
+    }
+    if (e.saturated) g.floorSatMk[e.market] = e.at; else delete g.floorSatMk[e.market];
+    var best = null, partial = false, accounted = 0, oldestLive = null;
+    Object.keys(TAPE_MK).forEach(function (k) {
+      var m = g.markets[k];
+      if (m && m.p > 0 && (m.tape || m.live) && !m.stale) {
+        accounted++;
+        if (m.at && (oldestLive == null || m.at < oldestLive)) oldestLive = m.at;
+        if (!best || m.p < g.markets[best].p) best = k;
+      } else if (g.floorNone[k]) {
+        accounted++;
+        if (oldestLive == null || g.floorNone[k] < oldestLive) oldestLive = g.floorNone[k];
+      } else if (m && m.p > 0) {
+        partial = true;                                      // سوق لقطة/قديم لسه معروض
+      }
+    });
+    if (accounted < 4) partial = true;                       // سوق لسه ما اتغطاش حي
+    if (Object.keys(g.floorSatMk).length) partial = true;    // saturated = غير مؤكد كامل
+    g.best = best;
+    g.floor = best ? g.markets[best].p : null;               // مفيش حي مسعّر = مفيش فلور حي
+    g.floorAt = oldestLive || e.at;
+    g.floorLive = 1; g.floorPartial = partial ? 1 : 0; g.floorSrc = 'tape';
+    changed++;
+  });
+  return changed;
+}
+/* عروض tape بشكل السيرفر الفعلي (array): بتتطبع لشكل عروض Open
+   collection الحي نفسه [slug,col,model,backdrop,symbol,price,link] بس
+   لو الشكل سليم والسوق whitelist وseenAt جوه TTL 30 دقيقة (P1-4) —
+   عرض أقدم من كده أو من غير seenAt ما يتعرضش كأنه متاح دلوقتي.
+   بتندمج فوق الحي من غير ما تستبدله ولا تكرر slug/سوق. */
+var TAPE_OFFER_TTL_MS = 30 * 60 * 1000;
+function tapeOffersNorm(offers, colName, nowMs) {
+  var out = [], want = normKey(colName), now = nowMs || Date.now();
+  if (!Array.isArray(offers)) return out;
+  offers.forEach(function (x) {
+    if (!x || typeof x !== 'object') return;
+    var slug = x.slug, price = +x.price || 0, mk = x.market;
+    var seenAt = tsMs(x.seenAt);
+    if (!slug || typeof slug !== 'string' || !(price > 0) || !TAPE_MK[mk]) return;
+    if (!seenAt || now - seenAt > TAPE_OFFER_TTL_MS || seenAt - now > 60000) return;
+    if (want && normKey(x.col || '') !== want) return;
+    out.push({ x: [slug, x.col || colName, x.model || '', x.backdrop || '', x.symbol || '', price, x.link || ''], mk: mk, num: x.num != null ? String(x.num) : String(slug).split('-').pop(), price: price, tape: 1, seenAt: seenAt });
+  });
+  return out;
+}
+function mergeTapeOffersIntoGlist(g) {
+  if (!g || !TAPE.data || !GL.items || GL.id !== g.id) return 0;
+  var now = Date.now(), seen = {}, added = 0;
+  // عروض tape من بول سابق عدّت الـTTL بتتشال، الحي ما يتمسش
+  GL.items = GL.items.filter(function (it) { return !it.tape || (it.seenAt && now - it.seenAt <= TAPE_OFFER_TTL_MS); });
+  GL.items.forEach(function (it) { seen[it.mk + '|' + it.x[0]] = 1; });
+  tapeOffersNorm(TAPE.data.offers, g.name, now).forEach(function (it) {
+    var k = it.mk + '|' + it.x[0];
+    if (seen[k]) return;
+    seen[k] = 1; GL.items.push(it); added++;
+  });
+  return added;
+}
+function tapeViewVisible(st) {
+  st = st || { tab: S.tab, view: S.view, gtab: S.g.tab, hubtab: HUB.tab, hidden: typeof document !== 'undefined' && document.hidden };
+  return !st.hidden && st.tab === 'gifts' && !st.view && st.gtab === 'top' && (st.hubtab === 'tape' || st.hubtab === 'top' || st.hubtab === 'floors');
+}
+function loadTape(force) {
+  if (!apiOn()) return Promise.resolve(null);
+  if (TAPE.p) return TAPE.p;
+  if (!force && TAPE.data && Date.now() - TAPE.at < 25000) return Promise.resolve(TAPE.data);
+  if (!force && Date.now() < TAPE.nextAt) return Promise.resolve(TAPE.data);
+  TAPE.p = apiPost('/api/tape', { limit: 100 }, false, { timeoutMs: 8000, noRetry: true }).then(function (r) {
+    TAPE.p = null;
+    if (r && r.ok) {
+      TAPE.data = r; TAPE.at = Date.now(); TAPE.err = ''; TAPE.backoff = 0; TAPE.nextAt = 0;
+      applyTapeFloorsTo(S.cache.gifts || [], r.floors, floorSnapAt());
+      if (S.view && S.view.type === 'glist') {
+        var g = (S.cache.gifts || []).find(function (x) { return x.id === GL.id; });
+        if (g && mergeTapeOffersIntoGlist(g)) { paintGlistBody(g); var st = $('#glstrip'); if (st) st.innerHTML = glStrip(g, GL.items.length); }
+      }
+      if (tapeViewVisible()) hubRefresh();
+      return r;
+    }
+    // فشل: القديم يفضل موسوم، والبولينج بيهدى (30→60→120 ثانية) بدل الضغط
+    TAPE.err = (r && r.error) || 'tape_down';
+    TAPE.backoff = Math.min(TAPE.backoff ? TAPE.backoff * 2 : 30000, 120000);
+    TAPE.nextAt = Date.now() + TAPE.backoff;
+    if (tapeViewVisible() && TAPE.data) hubRefresh();
+    return TAPE.data;
+  }).catch(function () { TAPE.p = null; TAPE.err = 'tape_down'; TAPE.backoff = Math.min(TAPE.backoff ? TAPE.backoff * 2 : 30000, 120000); TAPE.nextAt = Date.now() + TAPE.backoff; return TAPE.data; });
+  return TAPE.p;
+}
+function ensureTapePoll() {
+  loadTape(false);
+  if (TAPE.timer) return;
+  // مؤقت واحد خفيف: الشبكة بس والشريط/الأعلى ظاهر والصفحة مش مخفية
+  TAPE.timer = setInterval(function () { if (tapeViewVisible()) loadTape(false); }, 30000);
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && tapeViewVisible() && Date.now() - TAPE.at >= 30000) loadTape(false);
+  });
 }
 function hubMoney(v) { return S.cur === 'gem' ? GEM + nf(v, 0) : '$' + nf(v * Gifts.tonUsd, 0); }
 function hubMarkets(h) { var m = {}; Object.keys(h.cols || {}).forEach(function (n) { Object.keys(h.cols[n]).forEach(function (k) { m[k] = 1; }); }); return Object.keys(m).filter(function (k) { return k !== '?'; }).sort(); }
@@ -2622,24 +2940,76 @@ function hubAgg(h, win, mk) {
   });
   return out;
 }
-function hubRefresh() { var box = $('#glist'); if (box && S.g.tab === 'top' && S.cache.hubD) hubRender(box); }
+function withScrollKept(fn) {
+  var y = window.scrollY || 0;
+  fn();
+  if (Math.abs((window.scrollY || 0) - y) > 2) window.scrollTo(0, y);
+}
+function hubRefresh() {
+  var box = $('#glist');
+  if (!box || S.g.tab !== 'top' || !S.cache.hubD) return;
+  var ae = document.activeElement;
+  if (ae && ae.id === 'hubcol') return; // اختيار مجموعة مفتوح: التحديث يستنى التيك الجاي
+  withScrollKept(function () { hubRender(box); });
+}
+function hubSkeletonHtml() {
+  var rows = '';
+  for (var i = 0; i < 6; i++) rows += '<span class="gh-skel" style="height:54px;margin:8px 0"></span>';
+  return '<div aria-busy="true"><span class="gh-skel" style="height:118px;margin:6px 0 10px;border-radius:18px"></span>' +
+    '<span class="gh-skel" style="height:38px;margin:0 0 10px;border-radius:12px"></span>' + rows + '</div>';
+}
+// كفاية الطزاجة: hub طازج أو أحدث seenAt فعلي طازج أو استنينا خلاص.
+// وقت رد tape (at/cursor) مش داخل في الحساب أصلًا (P1-2)
+function tapeFreshEnough(data, hubAt, waitedFor, nowMs) {
+  var tapeAt = tapeLastUpdate(data);
+  return !!((hubAt && !volStaleAt(hubAt, nowMs)) || (tapeAt && !volStaleAt(tapeAt, nowMs)) || (hubAt && waitedFor === hubAt));
+}
 function paintTop(box) {
-  box.innerHTML = loadingBox();
-  loadHub().then(function (h) {
-    if (!box.isConnected || S.g.tab !== 'top') return;
-    if (!h) { box.innerHTML = '<div class="empty">' + t('no_data_yet') + '</div>'; return; }
+  ensureTapePoll();
+  var h = S.cache.hubD, hubAt = h && payloadAtMs2(h);
+  var freshEnough = h && tapeFreshEnough(TAPE.data, hubAt, HUB.waitedFor);
+  if (h && freshEnough) {
     hubRender(box);
-  });
+    // تحديث خلفي دايمًا: وصوله بيبلّغ/يرسم من جديد من غير قفزة سكرول
+    Promise.all([loadHub(), loadColStats()]).then(function () { if (box.isConnected && S.g.tab === 'top') hubRefresh(); }).catch(function () {});
+    return;
+  }
+  // مفيش حالي أو اللقطة أقدم من 15 دقيقة: سكيليتون في نفس المكان لحد
+  // الطازج/المهلة، وبعدها اللقطة موسومة قديمة بوقتها الحقيقي
+  box.innerHTML = hubSkeletonHtml();
+  Promise.all([loadHub(), loadTape(false), loadColStats()]).then(function (z) {
+    if (!box.isConnected || S.g.tab !== 'top') return;
+    HUB.waitedFor = payloadAtMs2(S.cache.hubD);
+    if (!z[0] && !S.cache.hubD) { box.innerHTML = '<div class="empty">' + t('no_data_yet') + '</div>'; return; }
+    hubRender(box);
+  }).catch(function () { if (box.isConnected && S.g.tab === 'top' && S.cache.hubD) hubRender(box); });
 }
 function hubChips(arr, cur, act) { return '<div class="chips">' + arr.map(function (c) { return '<button class="chip2 ' + (String(cur) === String(c[0]) ? 'on' : '') + '" data-act="' + act + '" data-v="' + esc(c[0]) + '">' + c[1] + '</button>'; }).join('') + '</div>'; }
-function hubMkChips(h, cur) { return hubChips([['all', t('hub_all')]].concat(hubMarkets(h).map(function (k) { return [k, mkTag(k, mkName(k))]; })), cur, 'hubmk'); }
+function hubMkChips(h, cur) {
+  var m = {};
+  hubMarkets(h).forEach(function (k) { m[mkKey2(k)] = 1; });
+  ((TAPE.data && TAPE.data.sales) || []).forEach(function (x) { if (x && x.market) m[mkKey2(x.market)] = 1; });
+  return hubChips([['all', t('hub_all')]].concat(Object.keys(m).filter(function (k) { return k && k !== '?'; }).sort().map(function (k) { return [k, mkTag(k, mkName(k))]; })), cur, 'hubmk');
+}
 function hubRender(box) {
   var h = S.cache.hubD, H = HUB, w = h.w[H.win] || { n: 0, v: 0 };
+  /* 24س/7أيام من colstats وحده بوقته؛ 30يوم/الكل (أو غياب colstats)
+     من لقطة hub موسومة بوقتها — المصدرين عمرهم ما يتجمعوا على بعض */
+  var tot = (H.win === 'd1' || H.win === 'd7') ? colstatsTotals() : null;
+  var srcTxt = '';
+  if (tot) {
+    w = H.win === 'd1' ? { v: tot.v1, n: tot.c1 } : { v: tot.v7, n: tot.c7 };
+    var covTxt = colstatsCovTxt(tot, H.win);
+    srcTxt = (tot.at ? ' · ' + t('vol_at').replace('{t}', floorTimeTxt(tot.at)) : '') + (covTxt ? ' · ' + covTxt : '');
+  } else {
+    var hubAt = payloadAtMs2(h);
+    srcTxt = hubAt ? ' · ' + t('snap_at').replace('{t}', floorTimeTxt(hubAt)) + (volStaleAt(hubAt) ? ' · ' + t('snap_old') : '') : '';
+  }
   var wins = [['d1', t('w24')], ['d7', t('w7')], ['d30', t('w30')], ['all', t('w_all')]];
   var tabs = [['tape', t('hub_tape')], ['floors', t('hub_floors')], ['top', t('hub_top')], ['research', t('hub_research')]];
   var html = '<div class="hubh"><div class="hubt"><small>' + t('hub_rec') + '</small><div class="seg"><button class="' + (S.cur === 'gem' ? 'on' : '') + '" data-act="hubcur" data-v="gem">' + GEM + '</button><button class="' + (S.cur !== 'gem' ? 'on' : '') + '" data-act="hubcur" data-v="usd">USD</button></div></div>' +
     '<div class="hubv">' + hubMoney(w.v) + '</div>' +
-    '<div class="hubs">' + nf(w.n, 0) + ' ' + t('sales_count') + ' · ≈ $' + fmtBig(w.v * Gifts.tonUsd) + (H.win === 'all' && h.since ? ' · ' + t('hub_since') + ' ' + fmtDate(h.since).split(',')[0] : '') + '</div>' +
+    '<div class="hubs">' + nf(w.n, 0) + ' ' + t('sales_count') + ' · ≈ $' + fmtBig(w.v * Gifts.tonUsd) + (H.win === 'all' && h.since ? ' · ' + t('hub_since') + ' ' + fmtDate(h.since).split(',')[0] : '') + srcTxt + '</div>' +
     hubChips(wins, H.win, 'hubwin') + '</div>' +
     '<div class="seg hubtabs">' + tabs.map(function (x) { return '<button class="' + (H.tab === x[0] ? 'on' : '') + '" data-act="hubtab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
   html += H.tab === 'tape' ? hubTape(h) : H.tab === 'floors' ? hubFloors() : H.tab === 'top' ? hubTopV(h) : '<div id="hubres">' + hubResearch(h) + '</div>';
@@ -2648,45 +3018,100 @@ function hubRender(box) {
 }
 function hubTape(h) {
   var H = HUB, pr = HUB_P[H.pr] || HUB_P.any, cols = {};
-  (h.tape || []).forEach(function (r) { cols[r[1]] = 1; });
-  var L = (h.tape || []).filter(function (r) {
-    var p = r[6]; if (p < pr[0] || p >= pr[1]) return false;
-    if (H.mk !== 'all' && r[7] !== H.mk) return false;
-    if (H.col && r[1] !== H.col) return false;
-    if (H.below && !(r[9] > 0 && p < r[9])) return false;
+  // حي tape + لقطة hub مدموجين من غير تكرار، الأحدث الأول، نفس الفلاتر
+  var all = mergeTapeSales(h.tape || [], TAPE.data && TAPE.data.sales);
+  all.forEach(function (s) {
+    cols[s.col] = 1;
+    if (!(s.floor > 0)) { var g0 = giftByName(s.col); if (g0 && g0.floor > 0) s.floor = g0.floor; }
+  });
+  var L = all.filter(function (s) {
+    if (s.price < pr[0] || s.price >= pr[1]) return false;
+    if (H.mk !== 'all' && s.market !== mkKey2(H.mk)) return false;
+    if (H.col && s.col !== H.col) return false;
+    if (H.below && !(s.floor > 0 && s.price < s.floor)) return false;
     return true;
   });
   var opts = '<option value="">' + esc(t('hub_all_cols')) + '</option>' + Object.keys(cols).sort().map(function (n) { return '<option' + (H.col === n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('');
+  var tapeAt = tapeLastUpdate(TAPE.data), partial = tapePartialTxt(TAPE.data);
+  var oldestPoll = tapeOldestPollAt(TAPE.data);
+  var note;
+  if (tapeAt) {
+    // أقدم بول مجموعة تفصيلة صريحة: أحدث عملية طازجة ما تخبيش إن
+    // مجموعة في الذيل آخر بول ليها من زمان (P1-2)
+    note = t('tape_live_at').replace('{t}', agoTxt(tapeAt) + ' · ' + floorTimeTxt(tapeAt))
+      + (oldestPoll ? ' · ' + t('tape_oldest_poll').replace('{t}', floorTimeTxt(oldestPoll)) : '')
+      + (partial ? ' · ' + partial : '');
+  } else {
+    // احتياطي اللقطة: وقت أحدث عملية فعليًا، مش وقت توليد hub.u المضلّل
+    var newest = all.length ? all[0].ts * 1000 : payloadAtMs2(h);
+    note = t('tape_snap_at').replace('{t}', newest ? agoTxt(newest) + ' · ' + floorTimeTxt(newest) : '—') + (newest && volStaleAt(newest) ? ' · ' + t('snap_old') : '');
+  }
   var out = '<div class="hubf"><select id="hubcol" class="sel">' + opts + '</select><button class="chip2 ' + (H.below ? 'on' : '') + '" data-act="hubbelow">▼ ' + t('hub_below') + '</button></div>' +
     hubChips([['any', t('hub_any')], ['p1', '< 10'], ['p2', '10–100'], ['p3', '100–1K'], ['p4', '> 1K']], H.pr, 'hubpr') + hubMkChips(h, H.mk) +
-    '<div class="note">' + t('hub_note').replace('{t}', agoTxt(h.u * 1000)) + '</div>';
+    '<div class="note">' + esc(note) + '</div>';
   if (!L.length) return out + '<div class="empty">' + t('no_sales') + '</div>';
-  out += L.slice(0, H.n).map(function (r) {
-    var g = giftByName(r[1]), d = r[9] > 0 ? (r[6] - r[9]) / r[9] * 100 : null, sub = [r[2], r[3]].filter(Boolean).join(' · ');
-    return giftRowHtml(g, r[2] || null, '<div class="nm">' + esc(r[1]) + '<small class="sub">' + esc(sub) + '</small><small class="sub">' + mkIc(r[7]) + esc(mkName(r[7])) + (r[5] != null ? ' · #' + esc(r[5]) : '') + ' · ' + esc(agoTxt(r[0] * 1000)) + '</small></div>',
-      '<div class="pr">' + gv(r[6]) + (d != null ? '<small class="sub">' + pill(d) + ' ' + t('hub_floor') + '</small>' : '') + '</div>', r[2] ? 'model' : 'gift');
+  out += L.slice(0, H.n).map(function (s) {
+    var g = giftByName(s.col), d = s.floor > 0 ? (s.price - s.floor) / s.floor * 100 : null, sub = [s.model, s.backdrop].filter(Boolean).join(' · ');
+    return giftRowHtml(g, s.model || null, '<div class="nm">' + esc(s.col) + '<small class="sub">' + esc(sub) + '</small><small class="sub">' + mkIc(s.market) + esc(mkName(s.market)) + (s.num != null ? ' · #' + esc(s.num) : '') + ' · ' + esc(agoTxt(s.ts * 1000)) + '</small></div>',
+      '<div class="pr">' + gv(s.price) + (d != null ? '<small class="sub">' + pill(d) + ' ' + t('hub_floor') + '</small>' : '') + '</div>', s.model ? 'model' : 'gift');
   }).join('');
   if (L.length > H.n) out += '<button class="btn ghost" data-act="hubmore" style="width:100%;margin:10px 0">' + t('gs_more') + '</button>';
   return out;
 }
+/* وسم قايمة الفلور (P1-3): أقدم وقت حي في القايمة + عدد الحي/الكل —
+   مجموعة واحدة طازجة عمرها ما تخلي القايمة كلها تبان حية دلوقتي.
+   مفيش حي خالص = لقطة بوقتها. */
+function floorsLabelTxt(L) {
+  var liveN = 0, oldestLive = null, anyPartial = false;
+  (L || []).forEach(function (g) {
+    if (g.floorLive && g.floorAt) {
+      liveN++;
+      if (oldestLive == null || g.floorAt < oldestLive) oldestLive = g.floorAt;
+      if (g.floorPartial) anyPartial = true;
+    }
+  });
+  if (!liveN) return floorSnapAt() ? t('floor_snap_at').replace('{t}', floorTimeTxt(floorSnapAt())) : '';
+  // عدد الحي/الكل بيقول النقص بنفسه؛ وسم «أسواق قديمة» بس لو مجموعة
+  // حية فعلًا جزئية، مش لمجرد إن باقي القايمة لقطة
+  return t(anyPartial ? 'floor_partial_at' : 'floor_live_at').replace('{t}', floorTimeTxt(oldestLive)) + ' · ' + liveN + '/' + L.length;
+}
 function hubFloors() {
   var H = HUB, L = (S.cache.gifts || []).filter(function (g) { return g.floor > 0; }).slice();
   L.sort(H.fs === 'chg_d' ? function (a, b) { return b.change - a.change; } : H.fs === 'chg_a' ? function (a, b) { return a.change - b.change; } : function (a, b) { return b.floor - a.floor; });
+  var src = floorsLabelTxt(L);
   return hubChips([['floor', t('s_floor_d')], ['chg_d', t('s_chg_d')], ['chg_a', t('s_chg_a')]], H.fs, 'hubfs') +
+    (src ? '<div class="note">' + esc(src) + '</div>' : '') +
     L.slice(0, 120).map(function (g, i) {
       return giftRowHtml(g, null, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(g.name) + '<small class="sub">' + (g.issued ? nf(g.issued, 0) + (g.total ? ' / ' + nf(g.total, 0) : '') + ' ' + t('hub_pcs') : '') + (g.c7 != null ? ' · 7d ' + (g.c7 > 0 ? '+' : '') + (+g.c7).toFixed(1) + '%' : '') + '</small></div>', '<div class="pr">' + gv(g.floor) + '<small class="sub">' + pillN(g.change) + '</small></div>', 'gift');
     }).join('');
 }
 function hubTopV(h) {
-  var H = HUB, items = [];
-  if (H.rank === 'vol') { var a = hubAgg(h, H.win, H.mk); Object.keys(a).forEach(function (n) { items.push({ n: n, val: a[n].v, main: gvBig(a[n].v), sub: nf(a[n].n, 0) + ' ' + t('sales_count') }); }); }
+  var H = HUB, items = [], srcNote = '';
+  if (H.rank === 'vol' && H.mk === 'all' && (H.win === 'd1' || H.win === 'd7') && CS.data && CS.data.cols) {
+    // ترتيب الحجم 24س/7أيام من colstats وحده (مفيش تفصيل سوق فيه، ففلتر سوق = لقطة hub)
+    var vk = H.win === 'd1' ? 'v1' : 'v7', ck = H.win === 'd1' ? 'c1' : 'c7', seenN = {};
+    Object.keys(CS.data.cols).forEach(function (n) {
+      var nk = normKey(n); if (!nk || nk === 'total' || nk === 'all' || seenN[nk]) return; seenN[nk] = 1;
+      var r = CS.data.cols[n] || {};
+      if (+r[vk] > 0) items.push({ n: n, val: +r[vk], main: gvBig(+r[vk]), sub: nf(+r[ck] || 0, 0) + ' ' + t('sales_count') });
+    });
+    if (CS.data.at) srcNote = t('vol_at').replace('{t}', floorTimeTxt(CS.data.at));
+    var topCov = colstatsCovTxt(colstatsTotals(), H.win);
+    if (topCov) srcNote += (srcNote ? ' · ' : '') + topCov;
+  }
+  else if (H.rank === 'vol') {
+    var a = hubAgg(h, H.win, H.mk); Object.keys(a).forEach(function (n) { items.push({ n: n, val: a[n].v, main: gvBig(a[n].v), sub: nf(a[n].n, 0) + ' ' + t('sales_count') }); });
+    var hubAt = payloadAtMs2(h);
+    if (hubAt) srcNote = t('snap_at').replace('{t}', floorTimeTxt(hubAt)) + (volStaleAt(hubAt) ? ' · ' + t('snap_old') : '');
+  }
   else (S.cache.gifts || []).forEach(function (g) {
     if (!(g.issued > 0)) return;
     if (H.rank === 'sup') items.push({ n: g.name, val: g.issued, main: fmtBig(g.issued), sub: g.total ? t('hub_of') + ' ' + fmtBig(g.total) : '' });
     else if (g.floor > 0) items.push({ n: g.name, val: g.issued * g.floor, main: gvBig(g.issued * g.floor), sub: nf(g.issued, 0) + ' ' + t('hub_pcs') + ' × ' + gv(g.floor) });
   });
   items.sort(function (x, y) { return y.val - x.val; }); items = items.slice(0, 40);
-  var out = hubChips([['sup', t('hub_supply')], ['cap', t('market_cap')], ['vol', t('hub_vol')]], H.rank, 'hubrank') + (H.rank === 'vol' ? hubMkChips(h, H.mk) : '');
+  var out = hubChips([['sup', t('hub_supply')], ['cap', t('market_cap')], ['vol', t('hub_vol')]], H.rank, 'hubrank') + (H.rank === 'vol' ? hubMkChips(h, H.mk) : '') +
+    (srcNote ? '<div class="note">' + esc(srcNote) + '</div>' : '');
   if (!items.length) return out + '<div class="empty">' + t('no_data_yet') + '</div>';
   var pod = [1, 0, 2].filter(function (i) { return items[i]; }).map(function (i) {
     var x = items[i], g = giftByName(x.n);
@@ -2699,7 +3124,10 @@ function hubTopV(h) {
 }
 function hubResearch(h) {
   var H = HUB, ms = hubMarkets(h), tot = 0, by = ms.map(function (k) { var a = hubAgg(h, H.win, k), n = 0, v = 0; Object.keys(a).forEach(function (x) { n += a[x].n; v += a[x].v; }); tot += v; return { k: k, n: n, v: v }; }).sort(function (x, y) { return y.v - x.v; });
-  var out = '<div class="lbl">' + t('hub_share') + '</div><div class="card">' + by.map(function (m) {
+  var hubAt = payloadAtMs2(h);
+  var out = '<div class="lbl">' + t('hub_share') + '</div>' +
+    (hubAt ? '<div class="note">' + esc(t('snap_at').replace('{t}', floorTimeTxt(hubAt)) + (volStaleAt(hubAt) ? ' · ' + t('snap_old') : '')) + '</div>' : '') +
+    '<div class="card">' + by.map(function (m) {
     var pc = tot ? m.v / tot * 100 : 0;
     return '<div class="bar2"><span>' + mkTag(m.k, mkName(m.k)) + '</span><i style="width:' + Math.max(3, pc).toFixed(0) + '%"></i><b>' + gvBig(m.v) + ' <small>· ' + m.n + ' · ' + pc.toFixed(0) + '%</small></b></div>';
   }).join('') + '</div>';
@@ -2716,7 +3144,8 @@ function hubResExtra() {
   });
 }
 function paintDeals(box) {
-  box.innerHTML = loadingBox();
+  // تحديث خلفي فوق معروض: من غير وميض تحميل، القديم يفضل لحد الجديد
+  if (!(S.cache.extraData && S.cache.extraData.opps)) box.innerHTML = loadingBox();
   loadExtra().then(function (x) {
     if (!box.isConnected || S.g.tab !== 'deals') return;
     var o = x.opps; if (!o || !o.items || !o.items.length) return box.innerHTML = '<div class="empty">' + t('no_data_yet') + '</div>';
@@ -2727,9 +3156,51 @@ function paintDeals(box) {
       return giftRowHtml(g, i.m, '<div class="nm">' + esc(i.n) + (i.m ? ' · ' + esc(i.m) : '') + '<small class="sub">' + t('avg7') + ' ' + gv(i.avg) + ' · ' + t('last') + ' ' + (i.last != null ? gv(i.last) : '—') + ' · ' + (+i.c7 || 0) + ' ' + t('sales7') + '</small></div>',
         '<div class="pr">' + gv(i.f) + '<small class="sub">' + mkTag(i.mk, mkName(i.mk)) + '</small></div><span class="pill up">-' + i.d.toFixed(1) + '%</span>', i.m ? 'model' : 'gift');
     }).join('') : '<div class="empty">' + t('no_data_yet') + '</div>') +
-      '<div class="note" style="text-align:center">' + t('updated_at') + ': ' + fmtDate(o.u) + '</div>';
+      '<div class="note" style="text-align:center">' + t('updated_at') + ': ' + fmtDate(o.u) + (volStaleAt(payloadAtMs2(o)) ? ' · ' + t('snap_old') : '') + '</div>';
   });
 }
+/* v145: تحديث خلفي وصل — حدّث الكاشات وارسم السطح المتأثر الحالي بس،
+   من غير قفزة سكرول ومن غير ما نكسر بحث/اختيار شغال. */
+function rerenderForData(path, d) {
+  var c = S.cache;
+  if (path === 'hub.json' && d && d.w) { c.hubD = d; c.hubT = Date.now(); c.hubP = Promise.resolve(d); HUB.waitedFor = payloadAtMs2(d); }
+  if (path === 'top.json' || path === 'opps.json') {
+    c.extraData = c.extraData || { top: null, opps: null };
+    c.extraData[path === 'top.json' ? 'top' : 'opps'] = d;
+    c.extraT = Date.now(); c.extra = Promise.resolve(c.extraData);
+  }
+  if (path === 'gifts' && Array.isArray(d) && d.length) c.gifts = d;
+  if (S.tab !== 'gifts') return;
+  var ae = document.activeElement;
+  var typing = ae && (ae.id === 'q' || ae.id === 'gl_q' || ae.id === 'hubcol');
+  withScrollKept(function () {
+    if (S.view) {
+      if (S.view.type === 'gstats' && (path === 'floors.json' || path === 'see.json' || path === 'gifts' || path === 'top.json' || path === 'opps.json')) {
+        var g1 = (c.gifts || []).find(function (x) { return x.id === GST.id; });
+        if (g1) paintGstatsBody(g1);
+      }
+      if (S.view.type === 'glist' && (path === 'floors.json' || path === 'see.json' || path === 'gifts')) {
+        var g2 = (c.gifts || []).find(function (x) { return x.id === GL.id; });
+        var st = $('#glstrip');
+        if (g2 && st) st.innerHTML = glStrip(g2, GL.items ? GL.items.length : null);
+      }
+      return;
+    }
+    if (path === 'hub.json' || path === 'top.json' || path === 'opps.json') {
+      if (S.g.tab === 'top') hubRefresh();
+      else if (S.g.tab === 'deals') { var b = $('#glist'); if (b && !typing) paintDeals(b); }
+      else { paintHero(); var ms = $('#mstat'); if (ms) paintMStat(ms); if (!typing) paintGiftList(); }
+      return;
+    }
+    if (path === 'floors.json' || path === 'see.json' || path === 'gifts') {
+      var badge = $('#gfbadge');
+      if (badge && floorSnapAt()) badge.innerHTML = '● ' + esc(t('floor_snap_at').replace('{t}', floorTimeTxt(floorSnapAt())));
+      if (S.g.tab === 'top') hubRefresh();
+      else if (S.g.tab !== 'deals' && S.g.tab !== 'rank') { paintHero(); if (!typing) paintGiftList(); }
+    }
+  });
+}
+if (Gifts.onData) Gifts.onData(rerenderForData);
 function giftFiltered() {
   var g = S.g, L = S.cache.gifts.slice();
   if (g.q) L = L.filter(function (x) { return x.name.toLowerCase().indexOf(g.q.toLowerCase()) >= 0; });
@@ -4378,7 +4849,7 @@ var A = {
     });
   },
   gretry: function () { Gifts.reset(); S.cache.gifts = null; render(); },
-  hubtab: function (v) { HUB.tab = v; HUB.n = 40; hubRefresh(); },
+  hubtab: function (v) { HUB.tab = v; HUB.n = 40; hubRefresh(); if (tapeViewVisible()) ensureTapePoll(); },
   hubwin: function (v) { HUB.win = v; hubRefresh(); },
   hubmk: function (v) { HUB.mk = v; HUB.n = 40; hubRefresh(); },
   hubrank: function (v) { HUB.rank = v; hubRefresh(); },
@@ -5243,4 +5714,6 @@ setInterval(function () {
       } else if (!S.c.map) paintLivePrices();
     }).catch(function () { liveFails++; }).then(function () { liveBusy = false; });
 }, 5000);
+// خطافات تحقق v145 (نفس فكرة Gifts._t): دوال نقية للهارنس من غير أسرار/حالة مستخدم
+window.ARBTON_LIVE_TAPE = { mergeTapeSales: mergeTapeSales, colstatsTotalsFrom: colstatsTotalsFrom, colstatsCovTxt: colstatsCovTxt, tapePollShouldRun: tapeViewVisible, applyTapeFloorsTo: applyTapeFloorsTo, tapeFloorEntries: tapeFloorEntries, tapeOffersNorm: tapeOffersNorm, tapeLastUpdate: tapeLastUpdate, tapePartialTxt: tapePartialTxt, tapeOldestPollAt: tapeOldestPollAt, tapeFreshEnough: tapeFreshEnough, floorsLabelTxt: floorsLabelTxt, liveFloorApply: liveFloorApply, volStaleAt: volStaleAt, rerenderForData: rerenderForData };
 })();
