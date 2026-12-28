@@ -4951,7 +4951,7 @@ var A = {
     modal('<h3>' + t('diagnostics') + '</h3><div id="dg" class="loading">' + t('loading') + '</div>');
     Promise.all([Gifts.diagnose(), apiOn() ? apiPost('/api/gs', { kind: 'diag' }).catch(function () { return null; }) : Promise.resolve(null)]).then(function (z) {
       var rows = z[0], gd = z[1] && z[1].ok && z[1].data, el = $('#dg'); if (!el) return;
-      if (gd) { var gl = { gs_collections: 'Gift Satellite (collections)', gs_search: 'Gift Satellite (search)', thermos: 'Thermos (fallback)' }; Object.keys(gl).forEach(function (k) { if (gd[k]) rows = rows.concat([[gl[k], gd[k].ok, 'HTTP ' + gd[k].s + (gd[k].b ? ' · ' + gd[k].b : '')]]); }); }
+      if (gd) { var gl = { gs_collections: 'Gift Satellite (collections)', gs_search: 'Gift Satellite (search)', thermos: '≈' }; Object.keys(gl).forEach(function (k) { if (gd[k]) rows = rows.concat([[gl[k], gd[k].ok, 'HTTP ' + gd[k].s + (gd[k].b ? ' · ' + gd[k].b : '')]]); }); }
       var sc = document.querySelector('script[src^="app.js"]'), idata = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
       rows = rows.concat([['Backend URL (config.js)', !!CONFIG.API_URL, CONFIG.API_URL ? 'set' : 'empty'], ['Telegram initData', idata, idata ? 'ok' : 'missing — open from the bot menu button'], ['Files', true, sc ? sc.getAttribute('src') : '?']]);
       el.className = '';
