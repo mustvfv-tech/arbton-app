@@ -110,6 +110,35 @@
   const DS_PREFIX = 'arbton_ds_v1:';
   const DS_MAX_AGE = 24 * 3600 * 1000; // لقطة أقدم من 24 ساعة = كأنها مش موجودة
   const DS_MAX_SIZE = 1500000;         // منخزّنش داتا حجمها أكبر من ~1.5MB
+  /* v145: المبيعات/الملخصات المتحركة (hub/top/opps) لقطتها لو أقدم من 15 دقيقة
+     ما تتعرضش كأنها حالية: بنستنى الطازج بمهلة قصيرة (سكيليتون في نفس المكان
+     عند المستدعي)، ولو المهلة خلصت بترجع اللقطة موسومة قديمة بوقتها الحقيقي،
+     والتحديث اللي يوصل بعدها بيبلّغ الواجهة فترسم من جديد من غير قفزة سكرول.
+     الكتالوج الثابت وباقي الملفات على الكاش الدائم زي ما هو (فتح فوري). */
+  const DS_VOLATILE = { 'hub.json': 1, 'top.json': 1, 'opps.json': 1 };
+  const DS_FRESH_MS = 15 * 60 * 1000;
+  const DS_WAIT_MS = 3500; // مهلة انتظار الطازج قبل الرجوع للقطة الموسومة
+  const dataListeners = [];
+  const dataMetaMap = {}; // path -> {snapAt, payloadAt, fetchedAt, stale}
+  function payloadAtMs(d) {
+    if (!d || typeof d !== 'object') return null;
+    var v = +d.u || +d.updated || +d.at || 0;
+    if (!(v > 0)) return null;
+    return v > 1e12 ? v : v * 1000;
+  }
+  // قرار اللقطة: 'static' فتح فوري دائم، 'fresh' فوري+خلفي، 'await' استنى الطازج
+  function snapDecision(path, snapT, payloadT, nowMs) {
+    if (!DS_VOLATILE[path]) return 'static';
+    var eff = Math.min(snapT || 0, payloadT || snapT || 0);
+    return (nowMs || Date.now()) - eff <= DS_FRESH_MS ? 'fresh' : 'await';
+  }
+  function onData(fn) { if (typeof fn === 'function') dataListeners.push(fn); }
+  function emitData(path, d, meta) {
+    // تطبيق داخلي قبل تبليغ الواجهة: فلور/see الطازجين بيندمجوا في قائمة
+    // الهدايا المعروضة نفسها، فإعادة الرسم تلاقي الرقم الجديد جاهز
+    try { applyFreshData(path, d); } catch (e) {}
+    dataListeners.slice().forEach(function (fn) { try { fn(path, d, meta || dataMetaMap[path] || null); } catch (e) {} });
+  }
   function dsRead(path) {
     try {
       const raw = localStorage.getItem(DS_PREFIX + path);
@@ -132,7 +161,15 @@
       var url = ((px && n++ === 0) ? px : dataBase()) + path + '?t=' + bucket;
       return fetch(url)
         .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-        .then(function (d) { if (d != null) dsWrite(path, d); return d; });
+        .then(function (d) {
+          if (d != null) {
+            dsWrite(path, d);
+            var pa = payloadAtMs(d);
+            dataMetaMap[path] = { snapAt: Date.now(), payloadAt: pa, fetchedAt: Date.now(), stale: !!(DS_VOLATILE[path] && pa && Date.now() - pa > DS_FRESH_MS) };
+            emitData(path, d, dataMetaMap[path]);
+          }
+          return d;
+        });
     };
     // محاولة تانية واحدة بعد ~700ms لو الأولى وقعت (هزّة شبكة عابرة)، وبعدها نستسلم بـ null
     return attempt().catch(function () {
@@ -147,9 +184,21 @@
     if (dataCache[k]) return dataCache[k];
     const snap = dsRead(path);
     if (snap) {
-      // فيه لقطة: بنرجّعها فورًا، والتحديث بيحصل في الخلفية وبيحدّث الكاش واللقطة
+      var pa = payloadAtMs(snap.d);
+      var dec = snapDecision(path, snap.t, pa, Date.now());
+      dataMetaMap[path] = { snapAt: snap.t, payloadAt: pa, fetchedAt: null, stale: dec === 'await' };
+      var bg = dataFetch(path, bucket).then(function (d) { if (d != null) dataCache[k] = Promise.resolve(d); return d; });
+      if (dec === 'await') {
+        // لقطة متحركة قديمة: المستدعي بيعرض سكيليتون لحد ما الطازج يوصل أو
+        // المهلة تخلص، وساعتها اللقطة بترجع موسومة (meta.stale + وقتها)
+        dataCache[k] = Promise.race([
+          bg.then(function (d) { return d != null ? d : snap.d; }),
+          new Promise(function (resolve) { setTimeout(function () { resolve(snap.d); }, DS_WAIT_MS); })
+        ]);
+        return dataCache[k];
+      }
+      // لقطة طازجة/ثابتة: فتح فوري، والتحديث الخلفي بيبلّغ الواجهة (emitData)
       dataCache[k] = Promise.resolve(snap.d);
-      dataFetch(path, bucket).then(function (d) { if (d != null) dataCache[k] = Promise.resolve(d); });
       return dataCache[k];
     }
     dataCache[k] = dataFetch(path, bucket);
@@ -161,13 +210,30 @@
   const NAME_URLS = ['https://api.changes.tg/names', 'https://cdn.changes.tg/gifts/id-to-name.json'];
   // الأسماء الرسمية (أسماء مجلدات cdn.changes.tg/gifts/models/) — نسخة ثابتة عشان مفيش اعتماد على طلب شبكة
   /* ندرة نماذج الهدايا الكرافت (من Gift Charts): حرف = فئة، رقم = ‰ */
-  const CRAFT = {"Myth Mask":{"Bitcoinicle":"L","Fatality":"L","Frontman":"E","Golden Ram":"E","Golden Taurus":"E","Mystic Kitsune":"E","The Seeker":"E","Apollo":"R","Black Knight":"R","Cyber Wolf":"R","Fire Demon":"R","Gold Golem":"R","Golden Ra":"R","Holy Crusader":"R","Pharaoh":"R","Red Phoenix":"R","Sun God":"R","Venus":"R","Wise Goddess":"R","Ancient Rune":"U","Crystal Crown":"U","Dark Masquerade":"U","Frostbite":"U","Helios":"U","Mayan Mask":"U","Midas Bear":"U","Panther":"U","Sacred Glass":"U","Shadow Rome":"U","Star Seeker":"U","Steel Wisdom":"U","Stone Warrior":"U","Temptress":"U","Billy Puppet":1,"Hellspawn":1,"Anubis":2,"Death Blossom":2,"Enderman":2,"First Dog":2,"Hannibal":2,"Iron Maiden":2,"Kinkster":2,"Kitsune":2,"Mystic Hound":2,"Night Howler":2,"Plague Doctor":2,"Predator":2,"Pumpkin Jack":2,"The Donald":2,"Wrong Number":2,"Baldwin":3,"Dark Knight":3,"Monkey Heist":3,"Techno Panda":3,"Alien Visitor":4,"Azure Oracle":5,"Bella Ciao":5},"Resistance Dog":{"Aura":"L","Designer Dog":"L","Guard Dog":"L","Ice Walker":"L","Satoshi":"L","Yin Yang":"L","Anubis":"E","Black Diamond":"E","Chrome":"E","Electric Purple":"E","Graffiti":"E","Grim Reaper":"E","Short Circuit":"E","Amethyst":"R","Angelic":"R","Crystal":"R","Emerald":"R","Inferno":"R","Justice":"R","Monument":"R","Outline":"R","Pink Cloud":"R","Rebel":"R","Ruby":"R","Shadow Step":"R","The King":"R","Titanium":"R","Velour":"R","Violent Pink":"R","Volcano":"R","Resisted":"U","Chosen One":2,"Imposter":2,"Aviator":3,"Chinese Dragon":3},"Hoarse Horse":{"Amber Sunstone":"L","Dark Steed":"L","Death":"L","Night Mare":"L","Qilin":"L","Arabian":"E","Areion":"E","Borealis":"E","Cream Wing":"E","Diamond":"E","Great Khan":"E","Hyrule Gold":"E","Prismatic":"E","Prisoner":"E","Silverglow":"E","Tziminchac":"E","Urban Rebel":"E","Yin-Yang":"E","Buzzy Forest":"R","Cog Steed":"R","Crusader":"R","Dark Cyborg":"R","Doom Knight":"R","Draco Flame":"R","Gaussian Splat":"R","Golden Dream":"R","Golden Sky":"R","Goldstrike":"R","Horse Patrol":"R","Lamassu":"R","Lich King":"R","Lightning Star":"R","Maharaja":"R","Metallic Soul":"R","Nightbreaker":"R","Plague Doctor":"R","Red Pearl":"R","Romany Rose":"R","Royal Topaz":"R","Samurai":"R","Secret Order":"R","Sparkle Horse":"R","Stained Glass":"R","Steppe Master":"R","Templar":"R","Vice City":"R","Violet Guard":"R","Voidborn Steed":"R","Elden Mount":"U","Heavy Metal":"U","Prairie Wind":"U","Roach":"U","Sheriff":"U","Timber Troy":"U","Gym Legend":4,"Void":4,"Dynamics":6,"Apocalypse":8,"Crystal":8,"Deadline":8,"Bloodstone":10,"Dymkovo":10,"Emerald":10,"Mahogany":10,"Midas Stripes":10,"Minehorse":12,"Red Longma":12,"Hellfire":13,"Automaton":15,"Gold Rush":15,"Kintsugi":15,"Meme Legend":15,"Origami":15,"Scandi":15,"Shou":15,"Protein":18,"Amethyst":20,"Antique":20,"Champagne":20,"Chromium":20,"Dynasty":20,"Porcelain":20,"Sweet Treasure":20,"Twinkle Pony":20,"Cavalry":24,"Ceramic":25,"Holly Jolly":25,"Terrazzo":25,"Akhal-Teke":29,"Brick Steed":30,"Carnival":30,"Carousel":30,"Eco":30,"Expressionism":30,"Gzhel":30,"Metal Hoof":30,"My Pony":30,"Rawhide":30,"Troy":31,"Incitatus":35,"Totem":35,"Charger":40,"Detective":40}};
+  const CRAFT = {"Myth Mask":{"Bitcoinicle":"L","Fatality":"L","Frontman":"E","Golden Ram":"E","Golden Taurus":"E","Mystic Kitsune":"E","The Seeker":"E","Apollo":"R","Black Knight":"R","Cyber Wolf":"R","Fire Demon":"R","Gold Golem":"R","Golden Ra":"R","Holy Crusader":"R","Pharaoh":"R","Red Phoenix":"R","Sun God":"R","Venus":"R","Wise Goddess":"R","Ancient Rune":"U","Crystal Crown":"U","Dark Masquerade":"U","Frostbite":"U","Helios":"U","Mayan Mask":"U","Midas Bear":"U","Panther":"U","Sacred Glass":"U","Shadow Rome":"U","Star Seeker":"U","Steel Wisdom":"U","Stone Warrior":"U","Temptress":"U","Billy Puppet":1,"Hellspawn":1,"Anubis":2,"Death Blossom":2,"Enderman":2,"First Dog":2,"Hannibal":2,"Iron Maiden":2,"Kinkster":2,"Kitsune":2,"Mystic Hound":2,"Night Howler":2,"Plague Doctor":2,"Predator":2,"Pumpkin Jack":2,"The Donald":2,"Wrong Number":2,"Baldwin":3,"Dark Knight":3,"Monkey Heist":3,"Techno Panda":3,"Alien Visitor":4,"Azure Oracle":5,"Bella Ciao":5},"Resistance Dog":{"Aura":"L","Designer Dog":"L","Guard Dog":"L","Ice Walker":"L","Satoshi":"L","Yin Yang":"L","Anubis":"E","Black Diamond":"E","Chrome":"E","Electric Purple":"E","Graffiti":"E","Grim Reaper":"E","Short Circuit":"E","Amethyst":"R","Angelic":"R","Crystal":"R","Emerald":"R","Inferno":"R","Justice":"R","Monument":"R","Outline":"R","Pink Cloud":"R","Rebel":"R","Ruby":"R","Shadow Step":"R","The King":"R","Titanium":"R","Velour":"R","Violent Pink":"R","Volcano":"R","Resisted":"U","Chosen One":2,"Imposter":2,"Aviator":3,"Chinese Dragon":3},"Hoarse Horse":{"Amber Sunstone":"L","Dark Steed":"L","Death":"L","Night Mare":"L","Qilin":"L","Arabian":"E","Areion":"E","Borealis":"E","Cream Wing":"E","Diamond":"E","Great Khan":"E","Hyrule Gold":"E","Prismatic":"E","Prisoner":"E","Silverglow":"E","Tziminchac":"E","Urban Rebel":"E","Yin-Yang":"E","Buzzy Forest":"R","Cog Steed":"R","Crusader":"R","Dark Cyborg":"R","Doom Knight":"R","Draco Flame":"R","Gaussian Splat":"R","Golden Dream":"R","Golden Sky":"R","Goldstrike":"R","Horse Patrol":"R","Lamassu":"R","Lich King":"R","Lightning Star":"R","Maharaja":"R","Metallic Soul":"R","Nightbreaker":"R","Plague Doctor":"R","Red Pearl":"R","Romany Rose":"R","Royal Topaz":"R","Samurai":"R","Secret Order":"R","Sparkle Horse":"R","Stained Glass":"R","Steppe Master":"R","Templar":"R","Vice City":"R","Violet Guard":"R","Voidborn Steed":"R","Elden Mount":"U","Heavy Metal":"U","Prairie Wind":"U","Roach":"U","Sheriff":"U","Timber Troy":"U","Gym Legend":4,"Void":4,"Dynamics":6,"Apocalypse":8,"Crystal":8,"Deadline":8,"Bloodstone":10,"Dymkovo":10,"Emerald":10,"Mahogany":10,"Midas Stripes":10,"Minehorse":12,"Red Longma":12,"Hellfire":13,"Automaton":15,"Gold Rush":15,"Kintsugi":15,"Meme Legend":15,"Origami":15,"Scandi":15,"Shou":15,"Protein":18,"Amethyst":20,"Antique":20,"Champagne":20,"Chromium":20,"Dynasty":20,"Porcelain":20,"Sweet Treasure":20,"Twinkle Pony":20,"Cavalry":24,"Ceramic":25,"Holly Jolly":25,"Terrazzo":25,"Akhal-Teke":29,"Brick Steed":30,"Carnival":30,"Carousel":30,"Eco":30,"Expressionism":30,"Gzhel":30,"Metal Hoof":30,"My Pony":30,"Rawhide":30,"Troy":31,"Incitatus":35,"Totem":35,"Charger":40,"Detective":40},"Creamy Bowl":{"Black Caviar":"L","Candy Dish":"L","Lost Souls":"L","Royal Peacock":"L","Soot Sprites":"L","Sweet Elegance":"L","Black Swan":"E","Christmas Eve":"E","Dragon Soul":"E","Forest Spirits":"E","Fresh Oysters":"E","Lava Lamp":"E","Mayan Relic":"E","Raspberry Luxe":"E","Ruby Delight":"E","Token Treasure":"E","White Wolf":"E","Clockwork":"R","Cyber Phantom":"R","Dominatrix":"R","Dragon Wealth":"R","Faberge":"R","Funeral Feast":"R","Golden Onyx":"R","Haute Couture":"R","High Voltage":"R","Jade Oracle":"R","Necromancy":"R","Prehistoric":"R","Stained Glass":"R","Amber":"U","Combat Zone":"U","Crystal Skull":"U","Event Horizon":"U","Firebird":"U","Galactic Core":"U","Infinity Ice":"U","Jelly Hearts":"U","Jurassic Ice":"U","King Koi":"U","Lava Scoops":"U","Peach Melba":"U","Precious Gzhel":"U","Raven Clutch":"U","Sacred Regalia":"U","Serpent Nest":"U","Space":"U","Void":"U","Wormhole":"U","Xeno Eggs":"U","Champagne":2,"Champion":2,"Corsair":2,"Silver Spoon":2,"Cold Luxury":5,"Roman Marble":5,"Bloody Treat":10,"Hellfire":10,"Huge Luck":10,"Imperial Favor":10,"Kitsune":10,"Psychedelic":10,"Sticker Scoop":10,"Twilight Tree":10,"Martian Milk":12,"Comedian":15,"Elvish Delight":15,"Isotopes":15,"Khohloma":15,"Maple Bliss":15,"Spring Sakura":15,"Vampire Bite":15,"Dionysus Feast":20,"Gorgon Gift":20,"King’s Favor":20,"Lucky Paws":20,"Ogre Parfait":20,"Phantom Stone":20,"Poseidon Boon":20,"Royal Sundae":20,"Sacred Oak":20,"Ski Pass":20,"Surf Sundae":20,"All In":25,"Fugu Bite":30,"Great Pyramid":30,"Heavenly":30,"La Ofrenda":30,"Mango Treasure":30,"Nightfall":30,"Snow Cone":30,"Sweet Bloom":30,"Titan Treat":30,"Arcane Magic":35,"Coney Island":35,"Opal Shell":35,"Unicorn":35,"Saint Patrick":40,"Arabian Night":45,"Honey Hive":45}};
   /* أسعار احتياطية (لقطة من MRKT) لنماذج الكرافت: بتتستخدم بس لو مفيش سعر حي */
   const SNAP = {"Myth Mask":{"Predator":14.39,"Pumpkin Jack":14.21,"The Donald":19.87,"Wrong Number":27.02,"Baldwin":36.72,"Dark Knight":62,"Monkey Heist":23.24,"Techno Panda":30.6,"Alien Visitor":11.22,"Azure Oracle":10.41,"Bella Ciao":10.41,"Anubis":14.26,"Death Blossom":13.88,"Enderman":27.44,"First Dog":47.53,"Hannibal":38.37,"Iron Maiden":15.3,"Kinkster":36.71,"Kitsune":31.49,"Mystic Hound":14.28,"Night Howler":34.48,"Plague Doctor":18.87,"Sacred Glass":10.7,"Shadow Rome":16.32,"Star Seeker":13.96,"Steel Wisdom":10.32,"Stone Warrior":13.92,"Sun God":15.29,"Temptress":11.22,"The Seeker":37.58,"Venus":18.99,"Wise Goddess":33.66,"Billy Puppet":27.74,"Hellspawn":36.72,"Golden Ra":14.47,"Golden Ram":42.56,"Golden Taurus":55.08,"Gold Golem":16.99,"Helios":11.69,"Holy Crusader":17.22,"Mayan Mask":10.71,"Midas Bear":12.99,"Mystic Kitsune":75.48,"Panther":11.22,"Pharaoh":15,"Red Phoenix":14.94,"Ancient Rune":10.69,"Apollo":26.1,"Bitcoinicle":228.99,"Black Knight":15.98,"Crystal Crown":10.97,"Cyber Wolf":28.05,"Dark Masquerade":10.71,"Fatality":96.9,"Fire Demon":15.96,"Frontman":48.85,"Frostbite":11.45},"Resistance Dog":{"Shadow Step":790.5,"Short Circuit":15300,"The King":1020,"Titanium":816,"Velour":1224,"Violent Pink":706.86,"Volcano":752.76,"Yin Yang":9996,"Chosen One":1836,"Imposter":4590,"Aviator":594.66,"Chinese Dragon":1200,"Grim Reaper":2242.98,"Guard Dog":5100,"Ice Walker":2550,"Justice":702.7,"Monument":846.6,"Outline":790.5,"Pink Cloud":816,"Rebel":22440,"Resisted":586.5,"Ruby":907.8,"Satoshi":13000,"Amethyst":1428,"Angelic":795.6,"Anubis":1950.24,"Black Diamond":1224,"Chrome":1897.2,"Crystal":969,"Designer Dog":4284,"Electric Purple":1224,"Emerald":918,"Graffiti":1530}};
-  const OFFICIAL = ("Hoarse Horse|Algorithm Cup|Artisan Brick|Astral Shard|B-Day Candle|Berry Box|Big Year|Bling Binky|Bonded Ring|Bow Tie|Bunny Muffin|Candy Cane|Chill Flame|Clover Pin|Cookie Heart|Crystal Ball|Cupid Charm|Desk Calendar|Diamond Ring|Durov's Cap|Durov's Glasses|Easter Egg|Electric Skull|Eternal Candle|Eternal Rose|Evil Eye|Faith Amulet|Fine Pen|Flying Broom|Fresh Socks|Gem Signet|Genie Lamp|Ginger Cookie|Hanging Star|Happy Brownie|Heart Locket|Heroic Helmet|Hex Pot|Holiday Drink|Homemade Cake|Hypno Lollipop|Ice Cream|Input Key|Instant Ramen|Intelligence Cup|Ion Gem|Ionic Dryer|Jack-in-the-Box|Jelly Bunny|Jester Hat|Jingle Bells|Jolly Chimp|Joyful Bundle|Khabib's Papakha|Kissed Frog|Liberty Figure|Light Sword|Lol Pop|Loot Bag|Love Candle|Love Potion|Low Rider|Lucky Locket|Lunar Snake|Lush Bouquet|Mad Pumpkin|Magic Potion|Mighty Arm|Mini Oscar|Mirage Lamp|Money Pot|Mood Pack|Moon Pendant|Mousse Cake|Myth Mask|Nail Bracelet|Neko Helmet|Party Sparkler|Perfume Bottle|Pet Snake|Plush Pepe|Pool Float|Precious Peach|Pretty Posy|Rare Bird|Record Player|Resistance Dog|Restless Jar|Sakura Flower|Santa Hat|Scared Cat|Sharp Tongue|Signet Ring|Skull Flower|Sky Stilettos|Sleigh Bell|Snake Box|Snoop Cigar|Snoop Dogg|Snow Globe|Snow Mittens|Spiced Wine|Spring Basket|Spy Agaric|Star Notepad|Stellar Rocket|Surge Board|Swag Bag|Swiss Watch|Tama Gadget|Timeless Book|Top Hat|Toy Bear|Trapped Heart|UFC Strike|Valentine Box|Vice Cream|Victory Medal|Vintage Cigar|Voodoo Doll|Westside Sign|Whip Cupcake|Winter Wreath|Witch Hat|Xmas Stocking").split('|');
+  const OFFICIAL = ("Hoarse Horse|Algorithm Cup|Artisan Brick|Astral Shard|B-Day Candle|Berry Box|Big Year|Bling Binky|Bonded Ring|Bow Tie|Bunny Muffin|Candy Cane|Chill Flame|Clover Pin|Cookie Heart|Creamy Bowl|Crystal Ball|Cupid Charm|Desk Calendar|Diamond Ring|Durov's Cap|Durov's Glasses|Easter Egg|Electric Skull|Eternal Candle|Eternal Rose|Evil Eye|Faith Amulet|Fine Pen|Flying Broom|Fresh Socks|Gem Signet|Genie Lamp|Ginger Cookie|Hanging Star|Happy Brownie|Heart Locket|Heroic Helmet|Hex Pot|Holiday Drink|Homemade Cake|Hypno Lollipop|Ice Cream|Input Key|Instant Ramen|Intelligence Cup|Ion Gem|Ionic Dryer|Jack-in-the-Box|Jelly Bunny|Jester Hat|Jingle Bells|Jolly Chimp|Joyful Bundle|Khabib's Papakha|Kissed Frog|Liberty Figure|Light Sword|Lol Pop|Loot Bag|Love Candle|Love Potion|Low Rider|Lucky Locket|Lunar Snake|Lush Bouquet|Mad Pumpkin|Magic Potion|Mighty Arm|Mini Oscar|Mirage Lamp|Money Pot|Mood Pack|Moon Pendant|Mousse Cake|Myth Mask|Nail Bracelet|Neko Helmet|Party Sparkler|Perfume Bottle|Pet Snake|Plush Pepe|Pool Float|Precious Peach|Pretty Posy|Rare Bird|Record Player|Resistance Dog|Restless Jar|Sakura Flower|Santa Hat|Scared Cat|Sharp Tongue|Signet Ring|Skull Flower|Sky Stilettos|Sleigh Bell|Snake Box|Snoop Cigar|Snoop Dogg|Snow Globe|Snow Mittens|Spiced Wine|Spring Basket|Spy Agaric|Star Notepad|Stellar Rocket|Surge Board|Swag Bag|Swiss Watch|Tama Gadget|Timeless Book|Top Hat|Toy Bear|Trapped Heart|UFC Strike|Valentine Box|Vice Cream|Victory Medal|Vintage Cigar|Voodoo Doll|Westside Sign|Whip Cupcake|Winter Wreath|Witch Hat|Xmas Stocking").split('|');
   const API = 'https://api.changes.tg';
   const CDN_MODELS = 'https://cdn.changes.tg/gifts/models/';
   const norm = function (s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); };
+  /* بذرة العرض الأصلي (initial supply) لمجموعات الـcraft/الحرق الست — كارت Supply (v134).
+     see.tg بيسجّل t0 = الحالي وقت أول ظهور للمجموعة، فالمجموعة اللي اتحرق منها قبل ما
+     تدخل المصدر بيطلع محروقها صفر غلط (Creamy Bowl: t0 في see = 247,502 وهو الحالي،
+     والأصلي الحقيقي 250,000 من مصطفى 2026-12-27). الخمسة الباقيين مرآة extra-supply.json
+     على main (نفس القيم اللي سكربت التوليد بيستخدمها). القاعدة: t0 الفعّال = max(t0 المصدر،
+     البذرة) — أول ما المصدر يتصلّح ويعدّي البذرة، رقمه هو اللي يمشي لوحده من غير تعديل كود.
+     معيار حذف بذرة: see.json يثبت t0 >= البذرة للمجموعة في تشغيلين متتاليين، وساعتها
+     تتشال من هنا ومن extra-supply.json في نفس الخطوة (انظر design.md). */
+  const SUPPLY_SEED = {
+    'creamybowl': 250000,     // مصدرها مصطفى 2026-12-27 (seed مؤقت لحد ما see يتصلّح)
+    'hoarsehorse': 10000,     // مرآة extra-supply.json
+    'mythmask': 250000,       // مرآة extra-supply.json
+    'jinglebells': 200000,    // مرآة extra-supply.json
+    'deskcalendar': 500000,   // مرآة extra-supply.json
+    'resistancedog': 20000    // مرآة extra-supply.json
+  };
+  function supplySeedOf(name) { return SUPPLY_SEED[norm(name)] || 0; }
   function nameMap(json) {
     const out = {};
     const vals = Array.isArray(json) ? json : (isObj(json) ? Object.keys(json).map(function (k) { return json[k]; }) : []);
@@ -351,6 +417,28 @@
     for (let i = 0; i < h.t.length; i++) if (arr[i] > 0) out.push({ t: h.t[i], v: arr[i] });
     return out;
   }
+  // نقطة الشارت الحية (v146): آخر نقطة في شارت الفلور كانت من
+  // لقطات التاريخ بس، فالشارت ممكن ينتهي عند فلور قديم والصفحة
+  // عارضة فلور حي مختلف. النقطة الحية من نفس مصدر الفلور المعروض:
+  // سوق بعينه = سعره الحي/tape بوقته، والكل = g.floor بوقت أقدم
+  // سوق مساهم (floorAt). مفيش نقطة للموديلات (مفيش فلور موديل حي
+  // على كائن المجموعة)، ولا من لقطة snapshot، ولا بوقت مستقبلي.
+  function liveFloorPoint(g, market, model, nowSec) {
+    if (!g || model) return null;
+    const now = nowSec || Math.floor(Date.now() / 1000);
+    let v = null, atMs = null;
+    if (market && market !== 'all') {
+      const m = g.markets && g.markets[market];
+      if (!m || !(m.p > 0) || !(m.live || m.tape) || m.stale) return null;
+      v = m.p; atMs = m.at || g.floorAt;
+    } else {
+      if (!g.floorLive || !(g.floor > 0)) return null;
+      v = g.floor; atMs = g.floorAt;
+    }
+    const t = Math.floor((+atMs || 0) / 1000);
+    if (!t || t > now + 120) return null;
+    return { t: t, v: v };
+  }
   function salesPoints(sj, market, model) {
     return sj.s.filter(function (x) { return x[1] > 0 && (market === 'all' || mkey(x[2]) === market) && (!model || x[4] === model); })
       .map(function (x) { return { t: x[0], v: x[1] }; }).sort(function (a, b) { return a.t - b.t; });
@@ -392,6 +480,18 @@
     }
     throw new Error(errs.join(' · ') || 'no source');
   }
+  // تعقيم خريطة أسعار (markets/mfl): بنحتفظ بس بالمداخل الـobject اللي سعرها p رقم > 0
+  // (وبنطبّع p لرقم)، عشان مدخل null/مشوّه من المصدر ميوقعش models() ولا عرض الأسواق.
+  // مفيش مدخل صالح = undefined (نفس معنى «مفيش أسواق» عند المستهلكين)
+  function cleanPriceMap(src) {
+    if (!isObj(src)) return undefined;
+    const out = {};
+    Object.keys(src).forEach(function (k) {
+      const e = src[k], p = isObj(e) ? num(e.p) : null;
+      if (p > 0) out[k] = Object.assign({}, e, { p: p });
+    });
+    return Object.keys(out).length ? out : undefined;
+  }
   // دمج أسعار الأسواق: السعر المعروض = أقل فلور بين الأسواق، وكل سوق بسعره
   function applyMarkets(gifts, fl) {
     if (!isObj(fl) || !isObj(fl.collections)) return null;
@@ -402,31 +502,66 @@
       const e = idx[norm(g.official)] || idx[norm(g.name)] || idx[norm(g.id)];
       if (!e || !(e.floor > 0)) return;
       hit++;
+      // v145: فلور حي أحدث من لقطة floors.json ما يتمسحش بتحديث خلفي للقطة
+      if (g.floorLive && g.floorAt && g.floorAt > (payloadAtMs(fl) || 0)) { g.mfl = cleanPriceMap(e.models) || g.mfl || {}; return; }
       g.fragFloor = g.floor;           // فلور Fragment من TG Gifts (للمقارنة)
-      g.floor = e.floor; g.best = e.market; g.markets = e.markets; g.mfl = e.models || {};
+      g.floor = e.floor; g.best = e.market; g.markets = cleanPriceMap(e.markets); g.mfl = cleanPriceMap(e.models) || {};
+      g.floorLive = 0; g.floorPartial = 0;
       // تغيّر 24 ساعة من لقطاتنا نحن (نفس مصدر السعر) لو متاح، وإلا بنسيب تغيّر TG Gifts اليومي
       if (e.p24 > 0) { g.change = Math.round((g.floor - e.p24) / e.p24 * 10000) / 100; g.chg24 = true; }
     });
     return { updated: fl.updated, hit: hit, total: Object.keys(fl.collections).length };
   }
+  function snapIds() { // نحافظ على نفس الـid القديم (المفضلة) لو عندنا لقطة محلية
+    const ids = {}, sn = gSnapReadAny();
+    if (sn) sn.gifts.forEach(function (g) { if (g && g.id) ids[norm(g.official || g.name)] = g.id; });
+    return ids;
+  }
+  // مجموعة عندنا في floors.json وغائبة عن TG Gifts (هدية جديدة لسه): تدخل القايمة حتى لو
+  // floor:null (مفيش عروض بعد — null صراحة مش 0)، بنفس شكل عناصر القايمة
+  function mergeOwn(gifts, fl, names) {
+    if (!Array.isArray(gifts) || !isObj(fl) || !isObj(fl.collections)) return 0;
+    const have = {};
+    gifts.forEach(function (g) { if (!g) return; have[norm(g.official)] = 1; have[norm(g.name)] = 1; have[norm(g.id)] = 1; });
+    const ids = snapIds();
+    let added = 0;
+    Object.keys(fl.collections).forEach(function (k) {
+      const e = fl.collections[k], nk = norm(k);
+      if (!nk || have[nk] || !isObj(e)) return;
+      const name = (names && names[nk]) || k;
+      const f = num(e.floor);
+      gifts.push({ id: ids[nk] || nk, name: name, official: name, floor: f > 0 ? f : null, change: 0, sales: null, points: [],
+        markets: cleanPriceMap(e.markets), mfl: cleanPriceMap(e.models) || {},
+        best: typeof e.market === 'string' ? e.market : undefined, merged: true });
+      have[nk] = 1; added++;
+    });
+    return added;
+  }
   // احتياطي: لو TG Gifts وقع، نبني قايمة الهدايا من بياناتنا نحن (floors.json) بدل التجريبي
   function ownGifts(fl) {
     if (!isObj(fl) || !isObj(fl.collections)) return [];
-    const ids = {}; // نحافظ على نفس الـid القديم (المفضلة) لو عندنا لقطة محلية
-    const sn = gSnapReadAny();
-    if (sn) sn.gifts.forEach(function (g) { ids[norm(g.official || g.name)] = g.id; });
+    const ids = snapIds();
     const nm = {}; OFFICIAL.forEach(function (n) { nm[norm(n)] = n; });
-    const out = [];
+    const out = [], seen = {};
     Object.keys(fl.collections).forEach(function (k) {
-      const e = fl.collections[k];
-      if (!e || !(e.floor > 0)) return;
-      const name = nm[norm(k)] || k;
-      out.push({ id: ids[norm(name)] || norm(name), name: name, floor: e.floor, change: 0, sales: null, points: [] });
+      const e = fl.collections[k], nk = norm(k);
+      if (!nk || seen[nk] || !isObj(e)) return;
+      seen[nk] = 1;
+      const name = nm[nk] || k;
+      const f = num(e.floor);
+      if (f > 0) { out.push({ id: ids[nk] || nk, name: name, floor: f, change: 0, sales: null, points: [] }); return; }
+      // بلا عروض: تظهر بـfloor:null (applyMarkets بيتخطى null، فبنحمل markets/mfl هنا)
+      out.push({ id: ids[nk] || nk, name: name, official: name, floor: null, change: 0, sales: null, points: [],
+        markets: cleanPriceMap(e.markets), mfl: cleanPriceMap(e.models) || {},
+        best: typeof e.market === 'string' ? e.market : undefined, merged: true });
     });
     return out;
   }
-  function gSnapReadAny() { // لقطة الهدايا بأي عمر (للـids فقط)
-    try { const s = JSON.parse(localStorage.getItem(GSNAP_KEY) || 'null'); if (s && Array.isArray(s.gifts)) return s; } catch (e) {}
+  function gSnapReadAny() { // لقطة الهدايا بأي عمر (للـids فقط) — الجديدة أولاً ثم القديمة v1
+    const keys = [GSNAP_KEY, GSNAP_KEY_OLD];
+    for (let i = 0; i < keys.length; i++) {
+      try { const s = JSON.parse(localStorage.getItem(keys[i]) || 'null'); if (s && Array.isArray(s.gifts)) return s; } catch (e) {}
+    }
     return null;
   }
   async function loadLive() {
@@ -457,6 +592,7 @@
       if (hit) g.name = hit; // يعرض الاسم الرسمي (Plush Pepe) بدل الجمع (Plush Pepes)
     });
     const mk = applyMarkets(gifts, res[3]);
+    mergeOwn(gifts, res[3], names); // مجموعاتنا الغائبة عن TG (ولو TG واقع، ownGifts ضافها أصلًا فده بلا أثر)
     return { gifts: gifts, models: res[0], rate: res[1], source: hostOf(f.url), mk: mk };
   }
 
@@ -524,7 +660,15 @@
   }
 
   // لقطة محلية لقائمة الهدايا الجاهزة: الفتح المتكرر يعرض آخر نسخة فورًا والتحديث بيحصل في الخلفية
-  const GSNAP_KEY = 'arbton_gifts_v1', GSNAP_MAX_AGE = 24 * 3600 * 1000;
+  // v2 (v133): لقطة v1 اتبنت قبل دمج المجموعات الغائبة عن TG (Creamy Bowl)، ولو عمرها <24 ساعة
+  // كانت هتخفي المدموجة أول جلسة لأن التحديث الخلفي بيحدّث التخزين مش الشاشة. رفع المفتاح
+  // بيجبر أول فتح بعد التحديث على تحميل حي شامل المدموجة (بنخسر الفتح الفوري مرة واحدة بس)،
+  // والمفتاح القديم بيضل يتيم صغير وبيتقرأ للـids فقط (gSnapReadAny) عشان المفضلة متضيعش
+  // v3 (v134): لقطة v2 شايلة t0 غلط لـCreamy Bowl (247,502 بدل 250,000) ومن غير seeU،
+  // وكانت هتخلي صف المحروق في About صفر أول جلسة رغم إن الكارت بيتصلّح بالبذرة والجلب
+  // الطازج. رفع المفتاح بيجبر أول فتح بعد التحديث على تحميل حي (بنخسر الفتح الفوري مرة
+  // واحدة)، والمفتاح القديم v2 بيضل يتقرأ للـids فقط (gSnapReadAny) عشان المفضلة متضيعش
+  const GSNAP_KEY = 'arbton_gifts_v3', GSNAP_KEY_OLD = 'arbton_gifts_v2', GSNAP_MAX_AGE = 24 * 3600 * 1000;
   function gSnapRead() {
     try {
       const s = JSON.parse(localStorage.getItem(GSNAP_KEY) || 'null');
@@ -538,15 +682,51 @@
       if (s.length < 1500000) localStorage.setItem(GSNAP_KEY, s);
     } catch (e) {}
   }
-  async function gApplySee(L) {
+  function applySeeData(L, sj) {
     try { // see.tg: المعروض/الإجمالي + تغير 7/30 يوم لكل مجموعة (ملف صغير بيتحدث كل 3 ساعات)
-      const sj = await dataGet('see.json');
-      if (sj && sj.cols) L.gifts.forEach(function (g) {
-        const c = sj.cols[norm(g.official || g.name)]; if (!c) return;
-        g.issued = c.i; g.total = c.t; g.t0 = c.t0; g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk;
+      if (!sj || !isObj(sj.cols) || !Array.isArray(L.gifts)) return;
+      L.gifts.forEach(function (g) {
+        const c = sj.cols[norm(g.official || g.name)]; if (!isObj(c)) return;
+        // t0 الفعّال = الأكبر بين المصدر وبذرة العرض الأصلي (SUPPLY_SEED) — المصدر المتصلّح يكسب لوحده
+        g.issued = c.i; g.total = c.t; g.t0 = Math.max(+c.t0 || 0, supplySeedOf(g.official || g.name)) || c.t0;
+        g.c7 = c.c7; g.c30 = c.c30; g.seeF = c.f; g.seeMk = c.mk; g.seeU = sj.u;
         if (g.floor == null && c.f > 0) g.floor = c.f;
       });
+      // مجموعة في see وغائبة عن TG وfloors.json: تدخل القايمة بس لو اسمها الرسمي معروف
+      // (OFFICIAL/CRAFT) — مفاتيح see مجرد norm، فالمجهولة بنتخطاها بدل عرض اسم مشوّه
+      const known = {};
+      OFFICIAL.forEach(function (n) { known[norm(n)] = n; });
+      Object.keys(CRAFT).forEach(function (n) { known[norm(n)] = n; });
+      const have = {};
+      L.gifts.forEach(function (g) { if (!g) return; have[norm(g.official)] = 1; have[norm(g.name)] = 1; have[norm(g.id)] = 1; });
+      const ids = snapIds();
+      Object.keys(sj.cols).forEach(function (k) {
+        const c = sj.cols[k], nk = norm(k), name = known[nk];
+        if (!name || have[nk] || !isObj(c)) return;
+        const f = num(c.f);
+        L.gifts.push({ id: ids[nk] || nk, name: name, official: name, floor: f > 0 ? f : null, change: 0, sales: null, points: [],
+          markets: undefined, mfl: {}, best: undefined, merged: true,
+          issued: c.i, total: c.t, t0: Math.max(+c.t0 || 0, supplySeedOf(name)) || c.t0,
+          c7: c.c7, c30: c.c30, seeF: c.f, seeMk: c.mk, seeU: sj.u });
+        have[nk] = 1;
+      });
     } catch (e) {}
+  }
+  async function gApplySee(L) {
+    const sj = await dataGet('see.json').catch(function () { return null; });
+    applySeeData(L, sj);
+  }
+  /* v145: تحديث خلفي وصل (floors/see) والقائمة معروضة أصلًا: ادمجه في نفس
+     الكائنات المعروضة قبل تبليغ الواجهة، بدل ما يفضل في الكاش بس. */
+  function applyFreshData(path, d) {
+    if (!d || typeof G === 'undefined' || !Array.isArray(G._list) || !G._list.length) return;
+    if (path === 'floors.json') {
+      const mk = applyMarkets(G._list, d);
+      mergeOwn(G._list, d, {});
+      if (mk) G.mk = mk;
+    } else if (path === 'see.json') {
+      applySeeData({ gifts: G._list }, d);
+    }
   }
   async function gFresh() {
     const L = await loadLive();
@@ -556,6 +736,8 @@
     G._list = L.gifts;
     await gApplySee(L);
     gSnapWrite(L);
+    // v145: القائمة الطازجة بتبلّغ الواجهة (كانت بتحدّث التخزين بس والشاشة تفضل قديمة)
+    emitData('gifts', G._list, { fetchedAt: Date.now(), payloadAt: payloadAtMs(L.mk), stale: false });
     return G._list;
   }
   function gFromSnap(s) {
@@ -627,16 +809,46 @@
       let arr = ((G._live.models || {})[gid] || []).map(function (m) {
         return { name: m.name, rarity: m.rarity, floor: m.floor, change: null, listings: m.listings };
       });
-      if (!arr.length) arr = (await G.modelNames(gid)).map(function (m) { return { name: m.name, rarity: m.rarity, floor: null, change: null, listings: null }; });
+      if (!arr.length || (g && g.merged)) {
+        // المدموجة (غائبة عن TG): أسماء Gift Changes بتندمج دايمًا حتى لو فيه نماذج مسعّرة،
+        // عشان النماذج بلا عروض متختفيش. المسعّرة العادية زي ما هي (مفيش طلب إضافي)،
+        // وmodelNames مكاشة لكل gid فالتكلفة طلب واحد لكل مجموعة مدموجة تُفتح.
+        const ms = await G.modelNames(gid);
+        if (!arr.length) {
+          const seenM = {};
+          arr = [];
+          ms.forEach(function (m) {
+            if (!m || !m.name || seenM[m.name]) return; // أسماء مكررة من المصدر متدخلش مرتين
+            seenM[m.name] = 1;
+            arr.push({ name: m.name, rarity: m.rarity, floor: null, change: null, listings: null });
+          });
+        } else {
+          const haveM = {}; arr.forEach(function (m) { haveM[m.name] = m; });
+          ms.forEach(function (m) {
+            if (!m || !m.name) return;
+            const x = haveM[m.name];
+            if (!x) {
+              const nm = { name: m.name, rarity: m.rarity, floor: null, change: null, listings: null };
+              arr.push(nm);
+              haveM[m.name] = nm; // عشان تكرار نفس الاسم في ms ميضيفوش تاني
+            }
+            else if (x.rarity == null && m.rarity != null) x.rarity = m.rarity;
+          });
+        }
+      }
       // أسعار النماذج من عروض الأسواق (Gift Satellite): أقل عرض ظاهر لكل نموذج + سعره في كل سوق
-      const mfl = (g && g.mfl) || {};
+      // (الخرائط بتتعقم عند الدمج، والحارس هنا احتياطي لأي mfl جاي من لقطة/مصدر تاني)
+      const mfl = (g && isObj(g.mfl)) ? g.mfl : {};
       const seen = {};
       arr.forEach(function (m) {
         seen[m.name] = 1;
-        const f = mfl[m.name];
-        if (f && f.p > 0) { m.floor = f.p; m.best = f.m; m.mk = f.mk; m.live = true; }
+        const f = mfl[m.name], fp = isObj(f) ? num(f.p) : null;
+        if (fp > 0) { m.floor = fp; m.best = f.m; m.mk = f.mk; m.live = true; }
       });
-      Object.keys(mfl).forEach(function (n) { if (!seen[n] && mfl[n].p > 0) arr.push({ name: n, rarity: null, floor: mfl[n].p, best: mfl[n].m, mk: mfl[n].mk, live: true, change: null, listings: null }); });
+      Object.keys(mfl).forEach(function (n) {
+        const f = mfl[n], fp = isObj(f) ? num(f.p) : null;
+        if (!seen[n] && fp > 0) arr.push({ name: n, rarity: null, floor: fp, best: f.m, mk: f.mk, live: true, change: null, listings: null });
+      });
       // تغيّر 24 ساعة لكل نموذج من لقطاتنا
       const h = g ? await G.hist(g) : null;
       if (h && h.md && h.t) {
@@ -649,7 +861,11 @@
         });
       }
       // see.tg: أسعار النماذج الكاملة (أرخص عرض لكل نموذج من كل الأسواق) + الندرة + تغير 24س/7أيام
-      const sm = g ? await dataGet('see/m/' + norm(g.official || g.name) + '.json') : null;
+      // see/m طازج دايمًا (مش لقطة localStorage): فلور النماذج منه،
+      // واللقطة القديمة كانت بتطلّع «—» أو أرقام غلط (2026-12-28)
+      const smPath = g ? 'see/m/' + norm(g.official || g.name) + '.json' : null;
+      const smKey = smPath + '|fresh5m|' + Math.floor(Date.now() / 300000);
+      const sm = g ? await (dataCache[smKey] || (dataCache[smKey] = dataFetch(smPath, Math.floor(Date.now() / 1000)))) : null;
       if (sm && sm.m) {
         const idx = {}; arr.forEach(function (m) { idx[m.name] = m; });
         Object.keys(sm.m).forEach(function (n) {
@@ -657,7 +873,9 @@
           if (!m) { m = { name: n, rarity: null, floor: null, change: null, listings: null }; arr.push(m); idx[n] = m; }
           if (x.t) { m.tier = x.t; m.rarity = null; } else if (m.rarity == null && x.r != null) m.rarity = x.r;
           m.c7 = x.c7; m.c30 = x.c30; m.actual = x.a;
-          if (!(m.floor > 0) && x.p > 0) { m.floor = x.p; m.best = x.m; m.mk = x.mk; m.live = true; m.src = 'see'; }
+          // see كامل وأحدث من floors.json الناقص/القديم: بيكسب دايمًا،
+          // وmfl احتياطي بس لو see معندوش سعر للنموذج ده
+          if (x.p > 0) { m.floor = x.p; m.best = x.m; m.mk = x.mk; m.live = true; m.src = 'see'; m.srcAt = sm.u || null; }
           if (m.change == null && x.c1 != null) m.change = x.c1;
         });
       }
@@ -736,7 +954,14 @@
     },
     // ---- شارت الهدايا الحقيقي: مبيعات فعلية + فلور الأسواق (لقطات كل 30 دقيقة) ----
     json: function (p) { return dataGet(p); },
-    jsonFresh: function (p) { return dataFetch(p, Math.floor(Date.now() / 300000)); }, // يتخطى اللقطة المحلية (localStorage) ويجيب النسخة الحالية
+    // v145: اشتراك في التحديثات الخلفية + ميتا اللقطة (وقتها/قديمة ولا لأ)
+    onData: onData,
+    dataMeta: function (p) { return dataMetaMap[p] || null; },
+    // يتخطى اللقطة المحلية (localStorage) وكاش الجلسة، وbucket بالثانية عشان كاش HTTP/edge
+    // بتاع الـ5 دقايق ميحبسش نسخة قديمة — ده مسار كارت Supply الطازج عند فتح الهدية
+    jsonFresh: function (p) { return dataFetch(p, Math.floor(Date.now() / 1000)); },
+    // بذرة العرض الأصلي للمجموعة (0 لو مش من الستة) — app.js بيحسب بيها t0 الفعّال وقت العرض
+    supplySeed: function (g) { return supplySeedOf(g && (g.official || g.name)); },
     hist: function (g) { return dataGet('h/' + norm(g.official || g.name) + '.json'); },
     sales: function (g) { return dataGet('sales/' + norm(g.official || g.name) + '.json'); },
     // الفريمات زي المرجع: مدى زمني (1D…All) وكل مدى له حجم شمعة مناسب
@@ -747,8 +972,14 @@
       const stepFor = pts => r[1] || (pts.length && pts[pts.length - 1].t - pts[0].t > 5184000 ? 604800 : 86400);
       if (o.mode === 'frag') { const c = toCandles(g.points || [], (o.tf === '1Y' || o.tf === 'All') ? '1w' : '1d'); return c.filter(x => x.time >= from); }
       if (o.mode === 'floor') {
-        const h = await G.hist(g); if (!h) return [];
-        const pts = cut(floorPoints(h, o.market, o.model)); return toOHLC(pts, stepFor(pts), true);
+        const h = await G.hist(g);
+        const pts = cut(h ? floorPoints(h, o.market, o.model) : []);
+        // النقطة الحية في آخر الشارت بوقتها الحقيقي: بتندمج في
+        // آخر شمعة لو نفس الـbucket، أو تعمل شمعة أخيرة لو أحدث.
+        // أقدم من آخر نقطة تاريخ = ما بتتضافش (مفيش رجوع بالزمن).
+        const live = liveFloorPoint(g, o.market, o.model, now);
+        if (live && live.t >= from && (!pts.length || live.t > pts[pts.length - 1].t)) pts.push(live);
+        return toOHLC(pts, stepFor(pts), true);
       }
       const s = await G.sales(g); if (!s) return [];
       const pts = cut(salesPoints(s, o.market, o.model)); return toOHLC(pts, stepFor(pts), false);
@@ -766,7 +997,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS }
   };
   window.Gifts = G;
   window.Crypto = Crypto;
