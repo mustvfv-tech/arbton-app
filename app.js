@@ -2005,9 +2005,18 @@ function liveFloor(g) {
   // v146: كاش 60 ثانية بدل 120 — الفلور الحي ما يعيشش أكتر من دقيقة
   if (c && Date.now() - c.at < 60000) return c.p;
   var p = apiPost('/api/gs', { kind: 'search', collection: g.name, models: [], backdrops: [], symbols: [], number: '' })
-    .then(function (r) { return !!(r && r.ok && r.data && liveFloorApply(g, r.data, r.errs)); })
+    .then(function (r) {
+      var ok = !!(r && r.ok && r.data && liveFloorApply(g, r.data, r.errs));
+      // بحث ناجح ومفيش عرض حي أصلًا = فشل حتمي، إعادة المحاولة ما تنفعش
+      if (!ok && r && r.ok && r.data) g._lfNoneAt = Date.now();
+      return ok;
+    })
     .catch(function () { return false; });
   LF[g.id] = { at: Date.now(), p: p };
+  // v156: الفشل ما يتكاشش 60 ثانية. قبل كده طلب واحد فاشل (busy/429)
+  // كان بيحبس الشارت على لقطة من ساعات («من 5 ساعات») وكل إعادة فتح
+  // في الدقيقة دي ترجع نفس الوعد الفاشل من غير محاولة جديدة.
+  p.then(function (ok) { if (!ok && LF[g.id] && LF[g.id].p === p) delete LF[g.id]; });
   return p;
 }
 /* فلور النموذج الحي عند فتح صفحة النموذج (2026-12-28): كان بيقرأ
@@ -2034,13 +2043,45 @@ function liveModelFloor(g, model) {
         });
         if (mn != null) { mk[k] = mn; if (!best || mn < mk[best]) best = k; }
       });
-      if (!best) return false;
+      if (!best) { g._lmfNone = g._lmfNone || {}; g._lmfNone[model] = Date.now(); return false; }
       g._lmf = g._lmf || {};
       g._lmf[model] = { floor: mk[best], mk: mk, best: best, at: Date.now(), partial: partial ? 1 : 0 };
       return true;
     }).catch(function () { return false; });
   LMF[key] = { at: Date.now(), p: p };
+  // v156: زي liveFloor — فشل النموذج ما يتكاشش، المحاولة الجاية حقيقية
+  p.then(function (ok) { if (!ok && LMF[key] && LMF[key].p === p) delete LMF[key]; });
   return p;
+}
+/* v156: فلور حي عند الفتح بإعادة محاولة. الشارت كان بيترسم من لقطات
+   التاريخ فورًا والفلور الحي بييجي في الخلفية، فلو الطلب فشل أو اتأخر
+   الشارت يفضل على «من 5 ساعات». دلوقتي جلب الشارت نفسه بيستنى الحي
+   (لحد 8 ثواني) قبل ما يقرأ السلسلة، ولو فشل بيعيد بعد ثانية و2.5
+   ثانية في الخلفية ويرسم تاني أول ما يوصل. */
+var LFN = {};
+function liveFloorNow(g, model) {
+  if (!g || !apiOn() || Gifts.mode !== 'live') return Promise.resolve(false);
+  var key = g.id + '|' + (model || '');
+  if (LFN[key]) return LFN[key];
+  var attempt = function () { return model ? liveModelFloor(g, model) : liveFloor(g); };
+  var noneAt = function () {
+    return model ? (g._lmfNone && g._lmfNone[model]) || 0 : g._lfNoneAt || 0;
+  };
+  var wait = function (ms) { return new Promise(function (res) { setTimeout(res, ms); }); };
+  var p = attempt().then(function (ok) {
+    if (ok || Date.now() - noneAt() < 60000) return ok;
+    return wait(1000).then(attempt).then(function (ok2) {
+      if (ok2 || Date.now() - noneAt() < 60000) return ok2;
+      return wait(2500).then(attempt);
+    });
+  }).catch(function () { return false; });
+  LFN[key] = p;
+  p.then(function () { if (LFN[key] === p) delete LFN[key]; });
+  return p;
+}
+function liveFloorAtMs(g, model) {
+  if (model) { var lm = g && g._lmf && g._lmf[model]; return lm && lm.at ? lm.at : 0; }
+  return g && g.floorLive && g.floorAt ? g.floorAt : 0;
 }
 /* ---------- حجم/مبيعات كل المجموعات من مصدر واحد صحيح (v144) ----------
    ملفات المبيعات المحلية بتسحب 200 عملية/تشغيل وبتحتفظ بـ800 بس، فهدية
@@ -4807,7 +4848,42 @@ function giftChartCfg(g, o) {
       // v155: كل المدى أصلي من data.js بما فيه 3D — الخطوة
       // التكيفية وmeta.chg/base بتوع النافذة المطلوبة نفسها،
       // مفيش طلب 1W وقصّ في الواجهة زي نسخة الـUI الأولى
-      return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf });
+      // v156: وضع الفلور بيستنى الفلور الحي بتاع لحظة الفتح قبل قراءة
+      // السلسلة (هدية أو نموذج، كل الأسواق أو سوق بعينه — البحث الحي
+      // بيجيب كل الأسواق مرة واحدة)، فآخر نقطة وحبة «من كام» بوقت
+      // الفتح نفسه مش بوقت آخر لقطة تاريخ. سقف الانتظار 8 ثواني عشان
+      // الشارت ما يعلّقش لو المصدر بطيء؛ ولو الحي وصل بعدها بيرسم
+      // تاني مرة واحدة بنفس المدى والسوق والوضع.
+      if (st.mode !== 'floor' || Gifts.mode !== 'live') {
+        return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf });
+      }
+      var drawnAt = liveFloorAtMs(g, o.model);
+      var seriesStarted = false;
+      // قيم بدائية + هوية الهدية/النموذج: st هو S.cpState نفسه وبيتعدّل
+      // في مكانه، فالمقارنة بيه مقارنة الكائن بنفسه ومش حارس أصلًا
+      var wantMode = st.mode, wantMarket = st.market;
+      var wantFname = g.name + (o.isModel ? '-' + o.model : '');
+      var startedAt = Date.now();
+      var liveP = liveFloorNow(g, o.model);
+      liveP.then(function (ok) {
+        if (ok && o.ov && o.ov[0]) {
+          var liveV = o.model ? (g._lmf && g._lmf[o.model] && g._lmf[o.model].floor) : g.floor;
+          if (liveV > 0) o.ov[0][1] = gv(liveV);
+        }
+        // وصل قبل ما السلسلة تتقرأ = داخل فيها أصلًا، مفيش رسم تاني
+        if (!seriesStarted || !ok || liveFloorAtMs(g, o.model) <= drawnAt) return;
+        if (Date.now() - startedAt > 30000) return;
+        if (!S.cp || !S.cp.giftChart || S.cp.gid !== g.id || S.cp.fname !== wantFname) return;
+        if (!S.cpState || S.cpState.tab !== 'price') return;
+        if (S.cpState.mode !== wantMode || S.cpState.market !== wantMarket || S.cpState.tf !== tf) return;
+        if (!$('#chart')) return;
+        drawCP();
+      });
+      var cap = new Promise(function (res) { setTimeout(res, 8000); });
+      return Promise.race([liveP, cap]).then(function () {
+        seriesStarted = true;
+        return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf });
+      });
     },
     emptyMsg: function (st) { return st.mode === 'floor' ? t('no_floor_hist') : st.mode === 'frag' ? t('no_history') : t('no_sales'); },
     note: function (st) { return st.mode === 'floor' ? (o.isModel ? t('model_floor_note') : t('floor_note')) : st.mode === 'frag' ? t('daily_note') : ''; },
@@ -4825,26 +4901,10 @@ function vGift(tok) {
     // فتح التفاصيل (مش لما تاب Overview يتفتح)، وsee/m للستة بس من بوابته،
     // والفشل بيخلّي آخر أرقام معروفة زي ما هي — الصفحة عمرها ما بتتعلّق عليه
     if (!S.view.model && Gifts.mode === 'live') { var supSeed = supplyScope(g); if (supSeed >= 0) { supplyFresh(g, supSeed, function (d) { supplyApplyFresh(g, d); }); supplyCraftedFresh(g, function (sm) { supplyApplyCrafted(g, sm); }); if (apiOn()) supplyLiveFresh(g, supSeed, function (r) { if (r) supplyApplyLive(g, supSeed, r); }); } }
-    // الفلور الحي من نفس مصدر البحث عند فتح الهدية: الصفحة بتترسم فورًا
-    // باللقطة الموسومة بوقتها، ولما الحي يوصل بتتعاد مرة واحدة بيه.
-    // كاش 60 ثانية بيمنع حلقة إعادة الرسم (الدخول التاني طازج فمفيش طلب).
-    if (!S.view.model && Gifts.mode === 'live' && !(g.floorLive && Date.now() - (g.floorAt || 0) < 60000)
-        && Date.now() - (g._lfPaintAt || 0) > 60000) {
-      liveFloor(g).then(function (ok) {
-        if (ok && tok === S.tok && S.view && S.view.id === g.id && !S.view.model) {
-          g._lfPaintAt = Date.now(); // إعادة رسم واحدة بس لكل جلب حي
-          vGift(S.tok);
-        }
-      });
-    }
-    if (S.view.model && Gifts.mode === 'live' && Date.now() - (g._lmfPaintAt || 0) > 60000) {
-      liveModelFloor(g, S.view.model).then(function (ok) {
-        if (ok && tok === S.tok && S.view && S.view.id === g.id && S.view.model) {
-          g._lmfPaintAt = Date.now();
-          vGift(S.tok);
-        }
-      });
-    }
+    // v156: الفلور الحي مسؤولية جلب الشارت نفسه (giftChartCfg.fetch
+    // بيستناه قبل قراءة السلسلة وبيحدّث صف الفلور في Overview).
+    // مفيش إعادة رسم صفحة كاملة من هنا: كانت بتخطف حالة الشارت
+    // (مدى/وضع/سوق/تاب) وبترسم مرتين في الفتح العادي.
     var mp = S.view.model ? Gifts.models(g.id) : Promise.resolve(null), fb = null;
     if (S.view.model) mp = mp.then(function (ms) { // موديل من غير فلور: نستخدم آخر عملية بيع بدل "—"
       var m0 = ms && ms.find(function (x) { return x.name === S.view.model; });
