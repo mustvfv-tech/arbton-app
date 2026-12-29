@@ -391,6 +391,106 @@
   }
   // ---- مساعدات الشارت ----
   const STEP = { '2h': 7200, '4h': 14400, '1d': 86400, '1w': 604800 };
+  /* v155: مديات الشارت زي المنافس (24H/3D/7D/1M/3M/6M) مع إبقاء
+     الأسماء القديمة (1D/1W) كمرادفات عشان أي مستدعي قديم ما يقعش.
+     القيمة [نافذة بالثواني, خطوة شمعة مستهدفة]. الخطوة المستهدفة
+     سقف كثافة بس: الخطوة الفعلية بتتكيف مع كثافة المصدر الحقيقية
+     (adaptiveStep) فمفيش شموع فاضية ولا نقاط مخترعة. مصدر التاريخ
+     h/*.json لقطات غير منتظمة: وسيط الفجوة ~1.6 ساعة تاريخيًا
+     و~4-8 ساعات في آخر أيام (فحص 2026-12-29: Creamy Bowl كلها
+     12 لقطة، و24H لأي هدية فيها ~3 لقطات + النقطة الحية). */
+  const CHART_RANGES = {
+    '24H': [86400, 1800], '1D': [86400, 1800],
+    '3D': [259200, 3600],
+    '7D': [604800, 7200], '1W': [604800, 7200],
+    '1M': [2592000, 21600], '3M': [7776000, 86400],
+    '6M': [15552000, 172800], '1Y': [31536000, 259200],
+    'All': [0, 86400]
+  };
+  const STEP_LADDER = [900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400, 172800, 259200, 604800];
+  function medianGap(pts) {
+    if (!pts || pts.length < 3) return 0;
+    const gaps = [];
+    for (let i = 1; i < pts.length; i++) if (pts[i].t > pts[i - 1].t) gaps.push(pts[i].t - pts[i - 1].t);
+    if (!gaps.length) return 0;
+    gaps.sort(function (a, b) { return a - b; });
+    return gaps[Math.floor((gaps.length - 1) / 2)];
+  }
+  /* خطوة الشمعة الفعلية: لا أنعم من إيقاع المصدر (وإلا كل لقطة
+     تبقى جزيرة بين whitespace والخط يتقطع زي سكرين شوت Creamy 7D)،
+     ولا أخشن من المستهدف لو المصدر كثيف فعلًا. سقف ~240 شمعة.
+     كل نقطة مرسومة لقطة حقيقية؛ مفيش interpolation ولا توليد. */
+  function adaptiveStep(pts, target) {
+    // مدى طويل على هدية صغيرة العمر: الهدف الخشن (يومي/أسبوعي)
+    // بيهرس تاريخها كله في 4 شموع، فالهدف بيتنزّل لحد span/96
+    // (بس عمره ما ينزل تحت إيقاع المصدر نفسه)
+    let tgt = target || 86400;
+    if (pts && pts.length > 1) tgt = Math.min(tgt, Math.max(900, (pts[pts.length - 1].t - pts[0].t) / 96));
+    let want = Math.max(tgt, medianGap(pts) * 0.9);
+    let step = STEP_LADDER[STEP_LADDER.length - 1];
+    for (let i = 0; i < STEP_LADDER.length; i++) if (STEP_LADDER[i] >= want) { step = STEP_LADDER[i]; break; }
+    if (pts && pts.length > 1) {
+      const span = pts[pts.length - 1].t - pts[0].t;
+      while (span / step > 240) {
+        const nx = STEP_LADDER[STEP_LADDER.indexOf(step) + 1];
+        if (!nx) break;
+        step = nx;
+      }
+    }
+    return step;
+  }
+  /* v155: أساس نسبة التغيّر. أول لقطة لهدية جديدة سعر اكتشاف
+     (Creamy: ‏1100 ثم 28.56 ثم ~9) فالنسبة منها -99% كذب عمليًا
+     رغم إنها لقطة حقيقية. القاعدة المعلنة: بنتخطى نقاط قيادية
+     فقط (أول السلسلة) لو هي أبعد من 2.5× عن وسيط النصف الأخير
+     (النظام الحالي) والخطوة اللي بعدها قفزة مفاجئة ≥2.5× ناحية
+     النظام ده. الأساس = أول نقطة مستقرة بعدها. النقاط المتخطاة
+     بتفضل مرسومة في الشارت (المحور بيقصّها بنوتة في الواجهة)
+     وmeta بيقول عددها وقيم أول/قمة/قاع الخام، فمفيش رقم بيختفي.
+     حد التخطي ربع النقاط، بس في المدى الشحيح (4-7 نقاط) الربع
+     بيمنع تخطي طبعتين الاكتشاف بتوع Creamy أصلًا (n=4: ‏-99%،
+     n=5: أساس 28.56 و-68%)، فالحد الأدنى طبعتين طالما فاضل
+     نقطتين مستقرتين على الأقل (أساس + أخيرة)؛ أقل من 4 نقاط
+     مفيش تخمين. هبوط ناعم خطوة خطوة (كل خطوة <2.5×) عمره ما
+     بيتخطى: ده ترند حقيقي. وانهيار حقيقي من مستوى مستدام
+     (نقطتين+ عند نفس المستوى قبل القفزة، فأول خطوة <2.5×)
+     ما بيتخطاش برضه؛ أما طبعة واحدة قبل قفزة ≥2.5× فمش
+     مميزة حسابيًا عن طبعة اكتشاف، فبتتعامل كقيمة شاذة قيادية
+     مع إعلان القمة والنسبة الخام في meta/النوتة. */
+  function chartBase(pts) {
+    const real = (pts || []).filter(function (p) { return p && p.v > 0 && isFinite(p.v); });
+    if (!real.length) return null;
+    const last = real[real.length - 1];
+    let peak = real[0], trough = real[0];
+    real.forEach(function (p) { if (p.v > peak.v) peak = p; if (p.v < trough.v) trough = p; });
+    const out = { base: real[0].v, baseAt: real[0].t, baseIdx: 0, skipped: 0,
+      first: real[0].v, firstAt: real[0].t, last: last.v, lastAt: last.t,
+      peak: peak.v, peakAt: peak.t, trough: trough.v, troughAt: trough.t,
+      chg: real.length > 1 ? (last.v - real[0].v) / real[0].v * 100 : null,
+      rawChg: real.length > 1 ? (last.v - real[0].v) / real[0].v * 100 : null };
+    if (real.length < 4) return out;
+    const tail = real.slice(Math.floor(real.length / 2)).map(function (p) { return p.v; })
+      .sort(function (a, b) { return a - b; });
+    const ref = tail[Math.floor((tail.length - 1) / 2)];
+    if (!(ref > 0)) return out;
+    // ربع النقاط عادةً، وطبعتين على الأقل في المدى الشحيح —
+    // بشرط يفضل أساس + نقطة أخيرة (n-2) فالنسبة ما تبقاش صفر مفبرك
+    const maxSkip = Math.min(real.length - 2,
+      Math.max(2, Math.floor(real.length / 4)));
+    let i = 0;
+    while (i < maxSkip && i + 1 < real.length) {
+      const v = real[i].v, nx = real[i + 1].v;
+      const hiOut = v > ref * 2.5 && v / nx >= 2.5;
+      const loOut = v < ref / 2.5 && nx / v >= 2.5;
+      if (!hiOut && !loOut) break;
+      i++;
+    }
+    if (i > 0) {
+      out.base = real[i].v; out.baseAt = real[i].t; out.baseIdx = i; out.skipped = i;
+      out.chg = (last.v - out.base) / out.base * 100;
+    }
+    return out;
+  }
   function bucketKey(t, tf) {
     if (tf === '1M') { const d = new Date(t * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000; }
     const s = typeof tf === 'number' ? tf : (STEP[tf] || 86400); return Math.floor(t / s) * s;
@@ -1034,15 +1134,36 @@
     // lastIsLive بيقول إن آخر نقطة معروفة حية حتى لو برّه المدى
     // المعروض، فالواجهة ما تسميهاش لقطة بالغلط.
     series: async function (g, o) {
-      const R = { '1D': [86400, 1800], '1W': [604800, 7200], '1M': [2592000, 86400], '3M': [7776000, 86400], '6M': [15552000, 172800], '1Y': [31536000, 259200], 'All': [0, 0] };
-      const r = R[o.tf] || R['1M'], now = Math.floor(Date.now() / 1000), from = r[0] ? now - r[0] : 0;
+      const r = CHART_RANGES[o.tf] || CHART_RANGES['1M'], now = Math.floor(Date.now() / 1000), from = r[0] ? now - r[0] : 0;
       const cut = pts => pts.filter(p => p.t >= from);
-      const stepFor = pts => r[1] || (pts.length && pts[pts.length - 1].t - pts[0].t > 5184000 ? 604800 : 86400);
-      const meta = { availableFrom: null, lastAt: null, lastIsLive: 0, liveAt: null, partial: 0, markets: ['all'], points: 0, mode: o.mode, market: o.market || 'all', model: o.model || '' };
-      const finish = function (candles, step, breakGaps) {
+      const stepFor = pts => adaptiveStep(pts, r[1]);
+      /* v155 meta إضافية للواجهة: chg/base/baseAt/baseSkipped من
+         chartBase (نسبة من أول سعر مستقر، مش من سبايك الاكتشاف)،
+         rawChg/first/peak/trough الخام للإعلان، step/medianGap/
+         rawPoints لكثافة المصدر الحقيقية، from/windowSec لمعرفة
+         إن المدى أقدم من أول تداول (هدية أصغر من المدى).
+         الواجهة لازم تعرض meta.chg وتلوّن بيها، مش first->last. */
+      const meta = { availableFrom: null, lastAt: null, lastIsLive: 0, liveAt: null, partial: 0, markets: ['all'], points: 0, mode: o.mode, market: o.market || 'all', model: o.model || '',
+        tf: o.tf, from: from, windowSec: r[0], step: null, medianGap: 0, rawPoints: 0,
+        chg: null, rawChg: null, base: null, baseAt: null, baseSkipped: 0,
+        first: null, firstAt: null, last: null, peak: null, peakAt: null, trough: null, troughAt: null };
+      const finish = function (candles, step, breakGaps, rawPts) {
         const out = breakGaps ? withGaps(candles, step) : candles;
         const real = candles.filter(function (x) { return isFinite(x.close) && x.close > 0; });
         meta.points = real.length;
+        meta.step = step;
+        if (rawPts) {
+          meta.rawPoints = rawPts.length;
+          meta.medianGap = medianGap(rawPts);
+          const b = chartBase(rawPts);
+          if (b) {
+            meta.chg = b.chg; meta.rawChg = b.rawChg;
+            meta.base = b.base; meta.baseAt = b.baseAt; meta.baseSkipped = b.skipped;
+            meta.first = b.first; meta.firstAt = b.firstAt; meta.last = b.last;
+            meta.peak = b.peak; meta.peakAt = b.peakAt;
+            meta.trough = b.trough; meta.troughAt = b.troughAt;
+          }
+        }
         // lastAt عالمي واتحسب قبل القصّ؛ ده بس احتياطي لو فرع نسيه
         if (meta.lastAt == null && real.length) meta.lastAt = real[real.length - 1].time;
         out.meta = meta;
@@ -1053,7 +1174,8 @@
           .filter(function (x) { return isFinite(x.close) && x.close > 0; });
         if (all.length) { meta.availableFrom = all[0].time; meta.lastAt = all[all.length - 1].time; }
         const c = all.filter(x => x.time >= from);
-        return finish(c, (o.tf === '1Y' || o.tf === 'All') ? 604800 : 86400, true);
+        const raw = c.map(function (x) { return { t: x.time, v: x.close }; });
+        return finish(c, (o.tf === '1Y' || o.tf === 'All') ? 604800 : 86400, true, raw);
       }
       if (o.mode === 'floor') {
         const h = await G.hist(g);
@@ -1078,9 +1200,12 @@
         }
         if (live && live.t >= from && (!pts.length || live.t > pts[pts.length - 1].t)) {
           pts.push(live); meta.liveAt = live.t; meta.partial = live.partial;
+        } else if (live && pts.length && live.t === pts[pts.length - 1].t) {
+          // نفس لحظة آخر لقطة: الحي يكسب القيمة، من غير نقطة مكررة
+          pts[pts.length - 1] = live; meta.liveAt = live.t; meta.partial = live.partial;
         }
         const step = stepFor(pts);
-        return finish(toOHLC(pts, step, true), step, true);
+        return finish(toOHLC(pts, step, true), step, true, pts);
       }
       const s = await G.sales(g);
       if (!s) { const empty = []; empty.meta = meta; return empty; }
@@ -1095,7 +1220,7 @@
       const step = stepFor(pts);
       // المبيعات أحداث متقطعة بطبيعتها: مفيش كسر فجوات، والنقط
       // القليلة بتتعرض نقط في الواجهة بدل خط موصول مزيف
-      return finish(toOHLC(pts, step, false), step, false);
+      return finish(toOHLC(pts, step, false), step, false, pts);
     },
     salesRows: async function (g, market, model) {
       const s = await G.sales(g);
@@ -1110,7 +1235,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS, CHART_RANGES: CHART_RANGES, chartBase: chartBase, adaptiveStep: adaptiveStep, medianGap: medianGap }
   };
   window.Gifts = G;
   window.Crypto = Crypto;

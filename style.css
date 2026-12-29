@@ -631,34 +631,78 @@ span.gh-th.gh-skel{width:48px;height:58px;border-radius:12px}
 .gst-col span{font-size:9.5px;color:var(--muted);white-space:nowrap}
 @media (max-width:380px){.gl-grid{grid-template-columns:repeat(auto-fill,minmax(128px,1fr))}}
 
-/* ===== v154: شارت الهدية/الموديل بشكل Gift Charts بهوية ARBTON =====
-   هيدر داكن + كارت شارت داكن دايمًا (حتى في الثيم الفاتح)، سعر ونسبة
-   المدى فوق، قائمة GRAM/USD، والمدى والسوق والوضع تحت الشارت. */
-.dhead.ghead{background:#0d1526;color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:10px 12px;margin-bottom:8px}
-.dhead.ghead .dn{color:#fff}
-.dhead.ghead .ds{color:#9aa3b2}
-.dhead.ghead .ib{color:#fff}
-.dhead.ghead .lg{border-radius:12px}
-.gchartcard{background:#0d1526;color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:12px 12px 10px;margin:8px 0}
-.gch-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;direction:ltr}
-.gch-price{font-size:26px;font-weight:800;line-height:1.15;display:flex;align-items:center;gap:2px}
-.gch-price .gem{width:22px;height:22px}
-.gch-chg{display:flex;align-items:center;gap:8px;margin-top:4px}
-.gch-chg .pill{min-width:0;padding:3px 9px;font-size:13px}
-.gch-rg{color:#9aa3b2;font-size:13px;font-weight:600}
-.gch-sel{background:#1a2438;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:8px 10px;font-weight:700;font-size:13.5px;max-width:62%}
-.gchart{height:min(46vh,360px);min-height:260px;margin-top:6px}
+/* ===== v155: شارت الهدية/الموديل زي سكرينشوت المرجع بهوية ARBTON =====
+   صفحة سودا كاملة العرض (مش كارت كحلي جوه صفحة ملونة)، هيدر
+   أيقونة+اسم+سابلاي/ندرة شمال والسعر يمين والنسبة تحته، صف
+   GRAM/USD + إعدادات + حبة آخر تحديث، شارت أسود كثيف، شريط مدى
+   6M…24H والمختار أزرق، وحبة سوق عائمة في النص تحت، وصف وضع صغير.
+   padding سفلي كبير عشان الناف السفلي ما يغطيش آخر كنترول. */
+#view.gpage{max-width:none;margin:-10px calc(50% - 50vw) 0;padding:12px max(14px,calc(50vw - 368px)) 132px;background:#000;color:#fff;min-height:100vh}
+.gpage .card{background:#141416;border-color:#2a2a2e;color:#fff}
+.gpage .note{color:#9aa3b2}
+.dhead.ghead{flex-wrap:nowrap;direction:ltr;background:#000;color:#fff;padding:2px 0 8px;margin:0;gap:10px}
+.dhead.ghead .ib{color:#fff;width:34px;height:34px;flex:none}
+.dhead.ghead .lg{width:44px;height:44px;border-radius:12px}
+.dhead.ghead .dt{flex:1;min-width:0;text-align:left}
+.dhead.ghead .dn{color:#fff;font-size:18px}
+.dhead.ghead .ds{color:#9aa3b2;font-size:13px;margin-top:1px}
+.gch-px{text-align:right;flex:none}
+.gch-price{font-size:25px;font-weight:800;line-height:1.12;display:flex;align-items:center;justify-content:flex-end;gap:3px;color:#fff;white-space:nowrap}
+.gch-price .gem{width:21px;height:21px}
+.gch-chg{margin-top:2px;text-align:right}
+.gch-pct{font-size:14px;font-weight:700}
+.gch-pct.up{color:#22c55e}.gch-pct.down{color:#ef4444}.gch-pct.flat{color:#9aa3b2}
+.tabs2.gtabs{align-items:center;border-bottom:1px solid rgba(255,255,255,.09);margin-bottom:4px;overflow-x:auto;scrollbar-width:none}
+.tabs2.gtabs::-webkit-scrollbar{display:none}
+.tabs2.gtabs>button{flex:none}
+.tabs2.gtabs button{color:#9aa3b2}
+.tabs2.gtabs button.on{color:#fff;box-shadow:inset 0 -2px 0 #0a84ff}
+.tabs2.gtabs .grow{flex:1}
+.tabs2.gtabs .ib{width:34px;height:34px;background:none;border:0;color:#fff;flex:none}
+.tabs2.gtabs .ib.on{color:#ef4444}
+.tabs2.gtabs .chip{background:#1c1c21;color:#fff}
+.gchartcard{background:#000;color:#fff;margin:0;padding:8px 0 0}
+.gch-ctlrow{display:flex;align-items:center;gap:8px;direction:ltr}
+.gch-sel{background:#1c1c21;color:#fff;border:1px solid rgba(255,255,255,.09);border-radius:999px;padding:8px 12px;font-weight:700;font-size:13.5px;max-width:58%}
+.gch-setbtn{width:38px;height:38px;border-radius:50%;background:#1c1c21;border:1px solid rgba(255,255,255,.09);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
+.gch-setbtn svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.gch-ago{display:inline-flex;align-items:center;gap:5px;background:#1c1c21;border:1px solid rgba(255,255,255,.09);border-radius:999px;padding:7px 11px;color:#c7c7cc;font-size:12.5px;font-weight:600;white-space:nowrap}
+.gch-ago svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.gchart{height:min(52vh,420px);min-height:300px;margin-top:8px;background:#000}
 .gchart .empty{color:#9aa3b2}
+.gchart .chwm{left:8px;bottom:34px;font-size:11px;color:rgba(255,255,255,.34)}
 .svgchart{width:100%;height:100%;display:block}
-.granges{justify-content:space-between;margin:10px 0 2px;direction:ltr}
-.granges .tf{flex:1;padding:7px 2px;border-radius:999px;color:#9aa3b2;font-size:13px}
-.granges .tf.on{background:#26324d;color:#fff}
+.granges{justify-content:space-between;margin:12px 0 0;direction:ltr;background:#17171a;border-radius:999px;padding:4px;overflow:hidden}
+.granges .tf{flex:1;padding:7px 2px;border-radius:999px;color:#9aa3b2;font-size:13px;font-weight:700}
+.granges .tf.on{background:#0a84ff;color:#fff}
 .granges .tf.short{color:#6b7484}
 .granges .tf:disabled{opacity:.32;cursor:default}
-.gch-mktrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
-.gch-mktsel{flex:1;min-width:170px}
-.gch-mktfixed{flex:1;color:#9aa3b2;font-weight:700;font-size:13.5px;padding:8px 2px}
-.gch-modes{display:flex;gap:6px;flex-wrap:wrap}
-.gch-modes .chip2{background:#1a2438;border-color:rgba(255,255,255,.14);color:#9aa3b2}
-.gch-modes .chip2.on{background:#f5b301;border-color:#f5b301;color:#1a1200}
-.gch-note{color:#9aa3b2;margin:8px 2px 2px}
+.gch-mktrow{display:flex;align-items:center;justify-content:center;margin-top:16px}
+.gch-mktpill{display:inline-flex;align-items:center;gap:8px;background:#1c1c21;border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:9px 18px;color:#fff;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.gch-mktpill b{font-weight:700;white-space:nowrap}
+.gch-mktpill.fixed{color:#c7c7cc;font-weight:700}
+.gch-mktlogo{width:22px;height:22px;border-radius:50%;object-fit:cover;flex:none}
+.gch-mktpill .gem{width:20px;height:20px;margin:0}
+.gch-chev{color:#9aa3b2;font-size:15px;line-height:1}
+.gch-modes{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:12px}
+.gch-modes .chip2{background:#17171a;border-color:rgba(255,255,255,.1);color:#9aa3b2;font-size:12px;padding:5px 11px}
+.gch-modes .chip2.on{background:#0a84ff;border-color:#0a84ff;color:#fff}
+.gch-note{color:#9aa3b2;margin:10px 2px 2px;text-align:center}
+/* شيت إعدادات الشارت + شيت السوق: سفلي داكن، مقبض، حواف علوية دائرية */
+.sheet:has(.chset){background:#17171a;border-radius:26px 26px 0 0}
+.chset{background:#17171a;color:#fff;margin:-16px -16px calc(-18px - env(safe-area-inset-bottom));padding:10px 18px calc(20px + env(safe-area-inset-bottom));border-radius:26px 26px 0 0}
+.chset-grab{width:44px;height:5px;border-radius:999px;background:rgba(255,255,255,.28);margin:0 auto 14px}
+.chset-title{margin:0;font-size:20px;font-weight:800;color:#fff}
+.chset-sub{margin:5px 0 4px;color:#9aa3b2;font-size:13.5px}
+.chset-sec{margin:18px 0 10px;color:#c7c7cc;font-size:13px;font-weight:700;letter-spacing:.3px}
+.chset-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.chset-card{background:#222228;border:2px solid transparent;border-radius:16px;padding:12px 10px 10px;color:#fff;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13.5px;font-weight:600;text-align:center}
+.chset-card.on{border-color:#0a84ff;background:#1b2436}
+.chset-prev{width:64px;height:40px}
+.chset-done{width:100%;height:54px;border-radius:16px;background:#0a84ff;color:#fff;font-size:17px;font-weight:800;margin-top:20px}
+.chset-mkts{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.chset-mkt{display:flex;align-items:center;gap:10px;width:100%;background:#222228;border:2px solid transparent;border-radius:14px;padding:12px 14px;color:#fff;font-size:15px;font-weight:600;text-align:start}
+.chset-mkt.on{border-color:#0a84ff;background:#1b2436}
+.chset-mkt span{flex:1}
+.chset-mkt .gem{width:22px;height:22px;margin:0}
+.chset-check{flex:none!important;color:#0a84ff;font-weight:800}
