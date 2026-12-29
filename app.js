@@ -206,14 +206,8 @@ function renderNav() {
 
 /* ---------- Tournament / Paper trading: واجهة فوق API السيرفر. كل الأرقام المالية من السيرفر؛ الواجهة تعرض بس ---------- */
 var PT = { cfg: null, cfgAt: 0, me: null, lb: null, tab: 'assets', skew: 0, tick: 0, sig: '', j: { terms: false, age: false, mode: 'player', consent: false, err: '', busy: false } };
-var PT_DEV = (function () {
-  try {
-    var h = location.href, m = /[?&#]tourapi=([^&#]*)/.exec(h), u = /[?&#]touruser=([^&#]*)/.exec(h);
-    if (m) store.set('tourapi', decodeURIComponent(m[1]));
-    if (u) store.set('touruser', decodeURIComponent(u[1]));
-    return store.get('tourapi', '') || '';
-  } catch (e) { return ''; }
-})();
+var PT_DEV = '';
+try { store.set('tourapi', ''); store.set('touruser', ''); } catch (e) {}
 function ptReq(method, path, body) {
   var base = PT_DEV || (apiOn() ? CONFIG.API_URL.replace(/\/$/, '') : '');
   if (!base) return Promise.resolve({ ok: false, error: 'no_api', st: 0 });
