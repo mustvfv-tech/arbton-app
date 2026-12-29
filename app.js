@@ -2094,25 +2094,28 @@ function tsMs(v) { v = +v || 0; return v > 0 ? (v > 1e12 ? v : v * 1000) : null;
 function payloadAtMs2(o) { return o ? tsMs(o.u || o.updated || o.at) : null; }
 // لقطة متحركة أقدم من 15 دقيقة ما تتعرضش كحالية (v145)
 function volStaleAt(atMs, nowMs) { return !atMs || (nowMs || Date.now()) - atMs > 15 * 60 * 1000; }
-/* انتهاء colstats من وقت المصدر نفسه (data.at) مش من وقت الجلب
-   (v146): السيرفر بيجدّد كل 90 دقيقة في الخلفية، فالنسخة اللي
-   عندنا تنتهي عند data.at + 90د + دقيقة سماح — لو فتحنا والبيانات
-   عمرها 89 دقيقة، إعادة الجلب بعد دقيقتين مش بعد نص ساعة من
-   الفتح. CS.at بقى وقت آخر محاولة بس، وبيعمل throttle 60 ثانية
-   لإعادة المحاولة لما البيانات منتهية والسيرفر لسه ما جدّدش
-   (أو واقع)، عشان إعادة الرسم ما تضربش الطلب كل مرة. */
-var CS_REFRESH_MS = 90 * 60 * 1000, CS_GRACE_MS = 60000, CS_RETRY_MS = 60000;
+/* انتهاء colstats من وقت المصدر نفسه (data.at) مش من وقت الجلب.
+   v157: 5 دقايق بس (كانت 91 دقيقة) عشان أي تجديد على السيرفر
+   يتلقط بسرعة في التحديث الدوري، وCS.at وقت آخر محاولة بيعمل
+   throttle 60 ثانية فمفيش ضرب طلبات لو السيرفر لسه ما جدّدش
+   أو واقع — الرقم القديم يفضل باين بوقته ووسم القدم بعد 15د. */
+var CS_REFRESH_MS = 5 * 60 * 1000, CS_RETRY_MS = 60000;
 function colstatsExpired(data, nowMs) {
   if (!data) return true;
   var at = tsMs(data.at);
   if (!at) return true;
-  return (nowMs || Date.now()) >= at + CS_REFRESH_MS + CS_GRACE_MS;
+  return (nowMs || Date.now()) >= at + CS_REFRESH_MS;
+}
+// وسم وقت الحجم: بعد 15 دقيقة بيبان إنه قديم صراحة (مش «حالي»)
+function volAtTxt(atMs) {
+  if (!atMs) return '';
+  return t('vol_at').replace('{t}', floorTimeTxt(atMs)) + (volStaleAt(atMs) ? ' · ' + t('snap_old') : '');
 }
 function loadColStats() {
   if (!apiOn()) return Promise.resolve(null);
   if (CS.data && !colstatsExpired(CS.data)) return Promise.resolve(CS.data);
   if (CS.p) return CS.p;
-  if (CS.data && Date.now() - CS.at < CS_RETRY_MS) return Promise.resolve(CS.data);
+  if (CS.at && Date.now() - CS.at < CS_RETRY_MS) return Promise.resolve(CS.data);
   CS.p = apiPost('/api/colstats', {}).then(function (r) {
     CS.p = null; CS.at = Date.now(); // وقت المحاولة (throttle) — الانتهاء من data.at
     if (r && r.ok && r.cols && Object.keys(r.cols).length) {
@@ -2166,6 +2169,56 @@ function colStatOf(g) {
   var nk = String(g.name).toLowerCase().replace(/[^a-z0-9]/g, '');
   var hit = Object.keys(cols).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '') === nk; });
   return hit ? cols[hit] : null;
+}
+/* v157: اختيار Crafted بالأحدث وقتًا مش بأولوية مصدر ثابتة.
+   كان رقم دقيق قديم (Creamy: 2084 الساعة 02:11) بيخبي رقمًا
+   مباشرًا أحدث (5862 الساعة 08:57) وتعدادًا أحدث (~5994
+   الساعة 13:33). دلوقتي الأحدث يكسب، والتعادل بس هو اللي
+   بيتحسم api ثم direct ثم census. كل مرشح {n,u,kind} وu
+   بالثواني؛ التعداد دايمًا ≈ وبوقته، والدقيق/المباشر بوقته. */
+function craftedPick(cands) {
+  var rank = { api: 0, direct: 1, census: 2 }, best = null;
+  (cands || []).forEach(function (c) {
+    if (!c || typeof c.n !== 'number' || !isFinite(c.n) || c.n < 0) return;
+    if (typeof c.u !== 'number' || !isFinite(c.u) || c.u <= 0) return;
+    if (!best || c.u > best.u || (c.u === best.u && rank[c.kind] < rank[best.kind])) best = c;
+  });
+  return best;
+}
+// مرشحون متحقَّق منهم ضد t/up المعروضين (نفس بوابات الكارت)
+function craftedFor(g, t, up) {
+  if (!g) return null;
+  var api = typeof supplyCraftedApi === 'function' ? supplyCraftedApi(g, t) : null;
+  var direct = typeof supplyCraftedDirect === 'function' ? supplyCraftedDirect(g, t) : null;
+  var census = (typeof g.crafted === 'number' && g.crafted >= 0 &&
+    (up == null || g.crafted <= up) &&
+    typeof g.craftedU === 'number' && g.craftedU > 0 &&
+    Date.now() - g.craftedU * 1000 <= 72 * 3600000 &&
+    g.craftedU * 1000 - Date.now() <= 3600000)
+    ? { n: g.crafted, u: g.craftedU, kind: 'census' } : null;
+  return craftedPick([
+    api ? { n: api.n, u: api.u, kind: 'api' } : null,
+    direct ? { n: direct.n, u: direct.u, kind: 'direct' } : null,
+    census
+  ]);
+}
+/* v157: ملف المبيعات المحلي بيحتفظ بآخر 800 عملية بس، فأي
+   إجمالي منه عيّنة مسجّلة مش إجمالي كامل. النافذة جزئية لو
+   الصفوف عند السقف أو أقدم عملية أحدث من بداية النافذة
+   (المدى المسجّل أقصر من النافذة المطلوبة). */
+function salesWindowPartial(rows, allCount, winSec, nowMs) {
+  var list = rows || [];
+  if ((allCount != null && allCount >= 800) || list.length >= 800) return true;
+  if (!winSec) return false;
+  if (!list.length) return true;
+  var oldest = Infinity;
+  list.forEach(function (x) { var ts = +x[0]; if (ts > 0 && ts < oldest) oldest = ts; });
+  if (!isFinite(oldest)) return true;
+  var nowSec = Math.floor((nowMs || Date.now()) / 1000);
+  return oldest > nowSec - winSec;
+}
+function numbersTickShouldRun(st) {
+  return !!(st && !st.hidden && !st.typing && st.tab === 'gifts');
 }
 /* ---------- بحث الهدايا بالفلاتر (Gift Satellite عبر الباك إند) ---------- */
 var STAR_USD = 0.015, BDMAP = {}, BDP = null, BDN = {};
@@ -2481,7 +2534,7 @@ function heroHtml(items) {
     '<div><small>' + t('floor') + '</small><b>' + gv(g.floor) + '</b></div>' +
     '<div><small>1D · ' + t('daily_change') + '</small><b>' + (g.floor == null || g.change == null ? '—' : pill(g.change)) + '</b></div>' +
     '<div><small>' + t('vol24') + '</small><b>' + gvBig(x.v1) + '</b></div></div>' +
-    ((floorAsOfTxt(g) || (CS.data && CS.data.at) || heroVolSnapAt()) ? '<div class="gh-asof" style="font-size:11px;opacity:.75;margin-top:4px">' + [floorAsOfTxt(g), CS.data && CS.data.at ? t('vol_at').replace('{t}', floorTimeTxt(CS.data.at)) : (heroVolSnapAt() ? t('vol_snap_at').replace('{t}', floorTimeTxt(heroVolSnapAt())) + (volStaleAt(heroVolSnapAt()) ? ' · ' + t('snap_old') : '') : '')].filter(Boolean).join(' · ') + '</div>' : '') +
+    ((floorAsOfTxt(g) || (CS.data && CS.data.at) || heroVolSnapAt()) ? '<div class="gh-asof" style="font-size:11px;opacity:.75;margin-top:4px">' + [floorAsOfTxt(g), CS.data && CS.data.at ? volAtTxt(CS.data.at) : (heroVolSnapAt() ? t('vol_snap_at').replace('{t}', floorTimeTxt(heroVolSnapAt())) + (volStaleAt(heroVolSnapAt()) ? ' · ' + t('snap_old') : '') : '')].filter(Boolean).join(' · ') + '</div>' : '') +
     '<div class="gh-btns"><button class="gh-open" data-act="gopen" data-v="' + esc(g.id) + '">' + t('hero_open') + '</button>' +
     '<button class="gh-stat" data-act="gstats" data-v="' + esc(g.id) + '">📊 ' + t('hero_stats') + '</button></div>' +
     '<div class="gh-strip">' + strip + '</div></section>';
@@ -2506,10 +2559,10 @@ function paintHero() {
     GHERO.waitedFor = heroVolSnapAt();
     var items = heroTop(x);
     box.innerHTML = heroHtml(items);
-    // فلور الهدية المختارة بس بييجي حي (طلب واحد مدمج/مكاش 120 ثانية)،
-    // وباقي الخمسة يفضلوا لقطة موسومة بوقتها لحد ما يتختاروا أو يتفتحوا
+    // فلور الهدية المختارة بس بييجي حي بإعادة محاولة (v157 زي
+    // الشارت)، وباقي الخمسة لقطة موسومة بوقتها لحد اختيارهم
     var sel = items.find(function (y) { return y.g.id === GHERO.id; }) || items[0];
-    if (sel) liveFloor(sel.g).then(function (ok) {
+    if (sel) liveFloorNow(sel.g).then(function (ok) {
       if (ok && box.isConnected && GHERO.id === sel.g.id) box.innerHTML = heroHtml(heroTop(x));
     });
   }).catch(function () { if (box.isConnected && !ex) box.innerHTML = ''; });
@@ -2588,7 +2641,7 @@ function glCard(g, it) {
     '<b class="gl-t">#' + esc(it.num) + (x[2] ? ' · ' + esc(x[2]) : '') + '</b>' +
     '<small class="gl-s">' + esc([x[3], sym].filter(Boolean).join(' · ') || '—') + '</small>' +
     '<div class="gl-p"><b>' + gv(it.price) + '</b><span>' + mkTag(it.mk, GS_MKN[it.mk] || it.mk) + '</span></div>' +
-    '<small class="gl-s">' + (ms != null ? nf(ms, 0) + ' ' + t('gl_model_sales') : '— ' + t('gl_model_sales')) + '</small></div>';
+    '<small class="gl-s">' + (ms != null ? nf(ms, 0) + ' ' + t('gl_model_sales') + ' · ' + t('recorded') : '— ' + t('gl_model_sales')) + '</small></div>';
 }
 function paintGlistBody(g) {
   var box = $('#glbody'); if (!box) return;
@@ -2685,6 +2738,7 @@ function gstChartHtml(rows) {
       '<i style="height:' + h.toFixed(0) + '%"></i><span>' + dt.getUTCDate() + '/' + (dt.getUTCMonth() + 1) + '</span></div>';
   }).join('');
   return '<div class="card" style="padding:12px"><div class="vt">' + t('gl_sales_by_day') + '</div>' +
+    '<div class="note">' + t('rec_partial') + '</div>' +
     '<div class="seg" style="display:flex;gap:6px;margin:8px 0">' +
     '<button class="chip2' + (mode === 'vol' ? ' on' : '') + '" data-act="gstmode" data-v="vol">' + t('gl_vol') + '</button>' +
     '<button class="chip2' + (mode === 'cnt' ? ' on' : '') + '" data-act="gstmode" data-v="cnt">' + t('gl_count') + '</button></div>' +
@@ -2693,12 +2747,9 @@ function gstChartHtml(rows) {
 function gstGridHtml(g) {
   var seed = Gifts.supplySeed(g), c = supplyCalc(g, seed);
   var crafted = '—';
-  // نفس أولوية كارت Supply بالحرف: GiftSniper الدقيق (v142)، ثم cr، ثم التعداد ≈
-  var api = typeof supplyCraftedApi === 'function' ? supplyCraftedApi(g, c ? c.t : g.total) : null;
-  var direct = typeof supplyCraftedDirect === 'function' ? supplyCraftedDirect(g, c ? c.t : g.total) : null;
-  if (api) crafted = nf(api.n, 0);
-  else if (direct) crafted = nf(direct.n, 0);
-  else if (g.crafted != null) crafted = '≈ ' + nf(g.crafted, 0);
+  // v157: نفس اختيار كارت Supply — الأحدث وقتًا يكسب، والتعداد ≈
+  var pick = craftedFor(g, c ? c.t : g.total, c ? c.up : g.issued);
+  if (pick) crafted = (pick.kind === 'census' ? '≈ ' : '') + nf(pick.n, 0);
   var num = function (v) { return v == null ? '—' : nf(v, 0); };
   var ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {};
   // نفس مطابقة الهيرو: الاسم الحرفي أو المطبّع (Durov's Cap وأشباهه)
@@ -2730,14 +2781,23 @@ function gstGridHtml(g) {
 function gstAsOfTxt(g) {
   var parts = [];
   var fl = floorAsOfTxt(g); if (fl) parts.push(fl);
-  if (CS.data && CS.data.at) parts.push(t('vol_at').replace('{t}', floorTimeTxt(CS.data.at)));
+  if (CS.data && CS.data.at) parts.push(volAtTxt(CS.data.at));
   else {
     var ex = S.cache.extraData, at = payloadAtMs2(ex && (ex.opps || ex.top));
     if (at) parts.push(t('vol_snap_at').replace('{t}', floorTimeTxt(at)) + (volStaleAt(at) ? ' · ' + t('snap_old') : ''));
   }
+  // وقت Crafted المعروض في الجريد (الأحدث) ووقت الـsupply نفسه
+  var seed = Gifts.supplySeed(g), c = supplyCalc(g, seed);
+  if (seed > 0) {
+    var pick = craftedFor(g, c ? c.t : g.total, c ? c.up : g.issued);
+    if (pick) parts.push(t('crafted') + ' · ' + supplyAsofTxt(pick.u));
+  }
+  var supU = supplyCurU(g);
+  if (supU > 0) parts.push(t('hub_supply') + ' · ' + supplyAsofTxt(supU));
   var latest = 0;
   (GST.rows || []).forEach(function (x) { var ms = tsMs(x && x[0]); if (ms && ms > latest && ms <= Date.now() + 300000) latest = ms; });
   if (latest) parts.push(t('tape_snap_at').replace('{t}', floorTimeTxt(latest)));
+  if ((GST.rows || []).length >= 800) parts.push(t('rec_partial'));
   return parts.join(' · ');
 }
 function paintGstatsBody(g) {
@@ -2757,7 +2817,7 @@ function vGstats(tok) {
       supplyMountHtml(g) + '<div id="gstbody"></div>';
     supplyMount(g);
     paintGstatsBody(g);
-    liveFloor(g).then(function (ok) { if (ok && GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); });
+    liveFloorNow(g).then(function (ok) { if (ok && GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); });
     loadColStats().then(function () { if (GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); });
     loadExtra().then(function () { if (GST.id === g.id && S.view && S.view.type === 'gstats') paintGstatsBody(g); }).catch(function () {});
     // المبيعات بتتجدد عند إعادة الفتح بعد 5 دقايق، مش بتفضل مكاشة طول الجلسة
@@ -2800,6 +2860,13 @@ function paintGifts() {
     '<button class="ib ' + (g.map ? 'act' : '') + '" data-act="gmap">' + (g.map ? ICON.list : ICON.grid) + '</button><button class="ib" data-act="bulletin" title="' + t('bul_title') + '">' + ICON.news + '</button></div>' + sumHtml + '<div id="mstat"></div>') + '<div id="glist"></div>';
   if (!special) { paintHero(); paintMStat($('#mstat')); }
   paintGiftList();
+  // فرز المبيعات/الحجم من colstats أول ما يوصل (v157)، مش لقطة opps
+  if (!special && (S.gs.sort === 'sales' || S.gs.sort === 'vol')) {
+    loadColStats().then(function () {
+      var ae = document.activeElement;
+      if (S.tab === 'gifts' && !S.view && !(ae && ae.id === 'q')) withScrollKept(paintGiftList);
+    }).catch(function () {});
+  }
 }
 
 
@@ -3436,7 +3503,7 @@ function paintMStat(box) { // ملخص السوق (24 ساعة)
     if (tot) { // إجمالي colstats وحده، بوقته — من غير خلط بلقطة top
       var mCov = colstatsCovTxt(tot, 'd1');
       box.innerHTML = '<div class="sum"><div><small>' + t('vol24') + '</small><b>' + gvBig(tot.v1) + '</b></div><div><small>' + t('sales24') + '</small><b>' + nf(tot.c1, 0) + '</b></div></div>' +
-        (tot.at || mCov ? '<div class="note" style="text-align:center">' + [tot.at ? t('vol_at').replace('{t}', floorTimeTxt(tot.at)) : '', mCov].filter(Boolean).join(' · ') + '</div>' : '');
+        (tot.at || mCov ? '<div class="note" style="text-align:center">' + [tot.at ? volAtTxt(tot.at) : '', mCov].filter(Boolean).join(' · ') + '</div>' : '');
       return;
     }
     var s = x.top && x.top.stats; if (!s) { box.innerHTML = ''; return; }
@@ -3753,6 +3820,119 @@ function hubSkeletonHtml() {
   return '<div aria-busy="true"><span class="gh-skel" style="height:118px;margin:6px 0 10px;border-radius:18px"></span>' +
     '<span class="gh-skel" style="height:38px;margin:0 0 10px;border-radius:12px"></span>' + rows + '</div>';
 }
+/* v157: مؤقّت أرقام واحد كل 60 ثانية للسطح الظاهر بس — بيقف
+   والصفحة مخفية أو المستخدم بيكتب/مختار في حقل، وبيحافظ على
+   السكرول. مؤقّت tape الـ15 ثانية زي ما هو للهب، وloadTape
+   هنا مدمج فيه (TAPE.p/throttle) مش مؤقّت تاني. */
+var NUM_TIMER = null, NUM_LAST = 0;
+function numbersTyping() {
+  var ae = typeof document !== 'undefined' && document.activeElement;
+  return !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' ||
+    ae.tagName === 'SELECT' || ae.isContentEditable));
+}
+function numbersTick() {
+  if (!numbersTickShouldRun({ hidden: document.hidden, typing: numbersTyping(), tab: S.tab })) return;
+  NUM_LAST = Date.now();
+  var gifts = S.cache.gifts || [];
+  if (!S.view) {
+    if (S.g.tab === 'top') {
+      loadTape(false);
+      Promise.all([loadHub(), loadColStats()]).then(function () {
+        if (S.tab === 'gifts' && !S.view && S.g.tab === 'top' && !numbersTyping()) hubRefresh();
+      }).catch(function () {});
+      return;
+    }
+    if (S.g.tab === 'deals' || S.g.tab === 'rank') {
+      Promise.all([loadExtra(), loadColStats()]).then(function () {
+        if (S.tab !== 'gifts' || S.view || numbersTyping()) return;
+        if (S.g.tab === 'deals') { var b = $('#glist'); if (b) withScrollKept(function () { paintDeals(b); }); }
+      }).catch(function () {});
+      return;
+    }
+    gramLoad();
+    Promise.all([loadTape(false), loadColStats(), loadExtra()]).then(function () {
+      if (S.tab !== 'gifts' || S.view || numbersTyping()) return;
+      if (S.g.tab === 'top' || S.g.tab === 'deals' || S.g.tab === 'rank') return;
+      withScrollKept(function () {
+        paintHero();
+        var ms = $('#mstat'); if (ms) paintMStat(ms);
+        paintGiftList();
+      });
+    }).catch(function () {});
+    return;
+  }
+  var view = S.view;
+  if (view.type === 'gstats') {
+    var g1 = gifts.find(function (x) { return x.id === GST.id; });
+    if (!g1) return;
+    var repaintStats = function () {
+      if (S.view && S.view.type === 'gstats' && GST.id === g1.id && !numbersTyping()) {
+        withScrollKept(function () { paintGstatsBody(g1); });
+      }
+    };
+    liveFloorNow(g1).then(repaintStats);
+    loadColStats().then(repaintStats).catch(function () {});
+    supplyMount(g1);
+    if ((!GST.rows || Date.now() - GST.at > 55000) && !GST.busy) {
+      GST.busy = true;
+      Gifts.salesRows(g1, 'all').then(function (r) {
+        GST.busy = false; if (GST.id !== g1.id) return;
+        GST.rows = r.rows || []; GST.vol = Gifts.volume(GST.rows); GST.at = Date.now();
+        repaintStats();
+      }).catch(function () { GST.busy = false; });
+    }
+    return;
+  }
+  if (view.type === 'glist') {
+    var g2 = gifts.find(function (x) { return x.id === GL.id; });
+    if (!g2) return;
+    loadTape(false);
+    if (!GL.busy && (!GL.items || Date.now() - GL.at > 120000)) glFetch(g2);
+    return;
+  }
+  if (view.type === 'models') {
+    var g3 = gifts.find(function (x) { return x.id === view.id; });
+    if (!g3) return;
+    Gifts.models(g3.id).then(function (ms) {
+      if (S.view && S.view.type === 'models' && S.view.id === g3.id && !numbersTyping()) {
+        S.ms = ms;
+        withScrollKept(function () { paintModels(g3); });
+      }
+    }).catch(function () {});
+    return;
+  }
+  if (view.type === 'gift') {
+    var g4 = gifts.find(function (x) { return x.id === view.id; });
+    if (!g4 || !S.cp || !S.cp.giftChart || S.cp.gid !== view.id || !S.cpState) return;
+    if (S.cpState.tab === 'ov') {
+      if (S.cp.supply) supplyMount(S.cp.supply);
+      loadColStats().catch(function () {});
+      return;
+    }
+    if (S.cpState.tab !== 'price' || S.cpState.mode !== 'floor') return;
+    var model = view.model || '', drawnAt = liveFloorAtMs(g4, model);
+    var wantMode = S.cpState.mode, wantMarket = S.cpState.market, wantTf = S.cpState.tf;
+    var wantFname = S.cp.fname;
+    liveFloorNow(g4, model).then(function (ok) {
+      if (!ok || liveFloorAtMs(g4, model) <= drawnAt) return;
+      if (!S.view || S.view.type !== 'gift' || S.view.id !== view.id || (S.view.model || '') !== model) return;
+      if (!S.cp || !S.cp.giftChart || S.cp.gid !== view.id || S.cp.fname !== wantFname) return;
+      if (!S.cpState || S.cpState.tab !== 'price' || S.cpState.mode !== wantMode ||
+          S.cpState.market !== wantMarket || S.cpState.tf !== wantTf) return;
+      if (!$('#chart') || numbersTyping()) return;
+      withScrollKept(drawCP);
+    });
+  }
+}
+function ensureNumbersPoll() {
+  if (NUM_TIMER) return;
+  NUM_TIMER = setInterval(numbersTick, 60000);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && Date.now() - NUM_LAST >= 60000) numbersTick();
+    });
+  }
+}
 // كفاية الطزاجة: hub طازج أو أحدث seenAt فعلي طازج أو استنينا خلاص.
 // وقت رد tape (at/cursor) مش داخل في الحساب أصلًا (P1-2)
 function tapeFreshEnough(data, hubAt, waitedFor, nowMs) {
@@ -3795,7 +3975,7 @@ function hubRender(box) {
   if (tot) {
     w = H.win === 'd1' ? { v: tot.v1, n: tot.c1 } : { v: tot.v7, n: tot.c7 };
     var covTxt = colstatsCovTxt(tot, H.win);
-    srcTxt = (tot.at ? ' · ' + t('vol_at').replace('{t}', floorTimeTxt(tot.at)) : '') + (covTxt ? ' · ' + covTxt : '');
+    srcTxt = (tot.at ? ' · ' + volAtTxt(tot.at) : '') + (covTxt ? ' · ' + covTxt : '');
   } else {
     var hubAt = payloadAtMs2(h);
     srcTxt = hubAt ? ' · ' + t('snap_at').replace('{t}', floorTimeTxt(hubAt)) + (volStaleAt(hubAt) ? ' · ' + t('snap_old') : '') : '';
@@ -3890,7 +4070,7 @@ function hubTopV(h) {
       var r = CS.data.cols[n] || {};
       if (+r[vk] > 0) items.push({ n: n, val: +r[vk], main: gvBig(+r[vk]), sub: nf(+r[ck] || 0, 0) + ' ' + t('sales_count') });
     });
-    if (CS.data.at) srcNote = t('vol_at').replace('{t}', floorTimeTxt(CS.data.at));
+    if (CS.data.at) srcNote = volAtTxt(CS.data.at);
     var topCov = colstatsCovTxt(colstatsTotals(), H.win);
     if (topCov) srcNote += (srcNote ? ' · ' : '') + topCov;
   }
@@ -3932,9 +4112,9 @@ function hubResearch(h) {
 function hubResExtra() {
   loadExtra().then(function (x) {
     var box = $('#hubmodels'); if (!box || !x.top) return;
-    box.innerHTML = '<div class="lbl">' + t('top_models') + '</div>' + (x.top.models || []).slice(0, 10).map(function (r, i) {
+    box.innerHTML = '<div class="lbl">' + t('top_models') + ' · ' + t('recorded') + '</div>' + (x.top.models || []).slice(0, 10).map(function (r, i) {
       var g = giftByName(r.n);
-      return giftRowHtml(g, r.m, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(r.n) + ' · ' + esc(r.m) + '<small class="sub">' + (+r.c || 0) + ' · ' + gvBig(r.v) + '</small></div>', '', 'model');
+      return giftRowHtml(g, r.m, '<div class="nm"><span class="rk">' + (i + 1) + '</span> ' + esc(r.n) + ' · ' + esc(r.m) + '<small class="sub">' + (+r.c || 0) + ' ' + t('sales_count') + ' · ' + t('recorded') + ' · ' + gvBig(r.v) + '</small></div>', '', 'model');
     }).join('');
   });
 }
@@ -3968,20 +4148,64 @@ function rerenderForData(path, d) {
   if (S.tab !== 'gifts') return;
   var ae = document.activeElement;
   var typing = ae && (ae.id === 'q' || ae.id === 'gl_q' || ae.id === 'hubcol');
+  var typingAny = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
+  // ملف مجموعة بعينها؟ sales/<norm>.json وh/ وsee/m/ بنفس التطبيع
+  var forGift = function (g, prefix) {
+    return !!g && String(path).indexOf(prefix) === 0 &&
+      String(path).slice(prefix.length).replace(/\.json$/, '') === normKey(g.official || g.name);
+  };
   withScrollKept(function () {
     if (S.view) {
-      if (S.view.type === 'gstats' && (path === 'floors.json' || path === 'see.json' || path === 'gifts' || path === 'top.json' || path === 'opps.json')) {
+      if (S.view.type === 'gstats') {
         var g1 = (c.gifts || []).find(function (x) { return x.id === GST.id; });
-        if (g1) paintGstatsBody(g1);
+        if (g1 && forGift(g1, 'sales/') && d && Array.isArray(d.s)) {
+          // الصفوف الطازجة من الحمولة نفسها (كاش dataGet بيتلحق بعدنا)
+          GST.rows = d.s; GST.vol = Gifts.volume(d.s); GST.at = Date.now();
+          paintGstatsBody(g1);
+        } else if (g1 && (path === 'floors.json' || path === 'see.json' || path === 'gifts' || path === 'top.json' || path === 'opps.json' || forGift(g1, 'see/m/'))) {
+          paintGstatsBody(g1);
+          if (path === 'see.json' || forGift(g1, 'see/m/')) supplyMount(g1);
+        }
       }
       if (S.view.type === 'models' && (path === 'floors.json' || path === 'see.json' || path === 'gifts' || String(path).indexOf('see/m/') === 0)) {
         var g3 = (c.gifts || []).find(function (x) { return x.id === S.view.id; });
-        if (g3) Gifts.models(g3.id).then(function (ms) { if (S.view && S.view.type === 'models' && S.view.id === g3.id) { S.ms = ms; paintModels(g3); } }).catch(function () {});
+        if (g3) Gifts.models(g3.id).then(function (ms) { if (S.view && S.view.type === 'models' && S.view.id === g3.id) { S.ms = ms; withScrollKept(function () { paintModels(g3); }); } }).catch(function () {});
       }
-      if (S.view.type === 'glist' && (path === 'floors.json' || path === 'see.json' || path === 'gifts')) {
+      if (S.view.type === 'glist') {
         var g2 = (c.gifts || []).find(function (x) { return x.id === GL.id; });
-        var st = $('#glstrip');
-        if (g2 && st) st.innerHTML = glStrip(g2, GL.items ? GL.items.length : null);
+        if (g2 && forGift(g2, 'sales/') && d && Array.isArray(d.s)) {
+          var by = {};
+          d.s.forEach(function (x) { var k = String(x[4] || '').toLowerCase(); if (k) by[k] = (by[k] || 0) + 1; });
+          GL.msales = by;
+          if (!GL.busy && GL.items && !typingAny) paintGlistBody(g2);
+        } else if (g2 && (path === 'floors.json' || path === 'see.json' || path === 'gifts')) {
+          var st = $('#glstrip');
+          if (st) st.innerHTML = glStrip(g2, GL.items ? GL.items.length : null);
+        }
+      }
+      if (S.view.type === 'gift' && !typingAny) {
+        var g4 = (c.gifts || []).find(function (x) { return x.id === S.view.id; });
+        var isSales = forGift(g4, 'sales/'), isHist = forGift(g4, 'h/'), isSeeM = forGift(g4, 'see/m/');
+        if (g4 && (isSales || isHist || isSeeM || path === 'see.json')) {
+          var viewId = S.view.id, viewModel = S.view.model || '';
+          // مؤجل دورة واحدة: كاش dataGet بيستبدل بالطازج بعد emit
+          setTimeout(function () {
+            if (!S.view || S.view.type !== 'gift' || S.view.id !== viewId || (S.view.model || '') !== viewModel) return;
+            var ae2 = document.activeElement;
+            if (ae2 && (ae2.tagName === 'INPUT' || ae2.tagName === 'TEXTAREA' || ae2.tagName === 'SELECT' || ae2.isContentEditable)) return;
+            if (!S.cp || !S.cp.giftChart || S.cp.gid !== viewId || !S.cpState) return;
+            withScrollKept(function () {
+              if (S.cpState.tab === 'price') {
+                if ((S.cpState.mode === 'floor' && isHist) || (S.cpState.mode === 'sales' && isSales)) drawCP();
+              } else if (S.cpState.tab === 'ov') {
+                if (isSales) paintCP();
+                else if (S.cp.supply) supplyMount(S.cp.supply);
+              } else if (isSales || isSeeM) {
+                paintCP(); // sales/vol/about بنفس حالة التاب/السوق
+              }
+            });
+          }, 0);
+        }
       }
       return;
     }
@@ -4008,7 +4232,8 @@ function giftFiltered() {
   else if (g.tab === 'loss') L = L.filter(function (x) { return x.change < 0; }).sort(function (a, b) { return a.change - b.change; });
   else if (g.tab === 'hot') L = L.filter(function (x) { return x.change !== 0; }).sort(function (a, b) { return Math.abs(b.change) - Math.abs(a.change); }).slice(0, 20);
   else {
-    var gs = S.gs, ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {};
+    // v157: فرز المبيعات/الحجم من colstats الحي أولًا، ولقطة opps احتياطي
+    var gs = S.gs, ex = S.cache.extraData, cols = (CS.data && CS.data.cols) || (ex && ex.opps && ex.opps.cols) || {};
     var cv = function (x, k) { var r = cols[x.name]; if (!r) { var nk = Object.keys(cols).find(function (n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '') === x.name.toLowerCase().replace(/[^a-z0-9]/g, ''); }); r = nk ? cols[nk] : null; } return r ? r[k] || 0 : 0; };
     var mn = parseFloat(gs.min), mx = parseFloat(gs.max);
     if (mn > 0) L = L.filter(function (x) { return x.floor != null && x.floor >= mn; });
@@ -4219,15 +4444,23 @@ function paintModels(g) {
   if (v === 'gain') L = L.filter(function (x) { return x.change > 0; }).sort(function (a, b) { return b.change - a.change; });
   if (v === 'loss') L = L.filter(function (x) { return x.change < 0; }).sort(function (a, b) { return a.change - b.change; });
   if (v === 'rare') { var TR = { L: 0, E: 1, R: 2, U: 3 }, rk = function (m) { return m.tier ? TR[m.tier] - 10 : (m.rarity == null ? 1e9 : m.rarity); }; L.sort(function (a, b) { return rk(a) - rk(b); }); }
+  // وقت فلور النماذج من المصدر (srcAt) لو موجود — مش «حي» من غير وقت
+  var srcAt = 0;
+  S.ms.forEach(function (m) { var ms = tsMs(m.srcAt); if (ms && ms > srcAt) srcAt = ms; });
   $('#view').innerHTML =
     '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">' + esc(g.name) + '</div></div>' +
     '<div class="tabs">' + tabs.map(function (x) { return '<button class="' + (v === x[0] ? 'on' : '') + '" data-act="mtab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+    (srcAt ? '<div class="note" style="text-align:center">' + esc(t('snap_at').replace('{t}', floorTimeTxt(srcAt)) + (volStaleAt(srcAt) ? ' · ' + t('snap_old') : '')) + '</div>' : '') +
     '<div class="grid">' + L.map(function (m) {
       return '<div class="cell" data-act="model" data-v="' + g.id + '" data-m="' + esc(m.name) + '">' + gImg(g, m.name, 'lg sq big') + '<b>' + esc(m.name) + '</b>' + rarChip(m) + '<span class="p">' + gv(m.floor) + '</span>' + pillN(m.change) + '</div>';
     }).join('') + '</div>' + (S.ms.length ? '' : '<div class="empty">' + t('no_models') + '</div>');
 }
 /* ---------- شارت الهدية الحي: مبيعات فعلية / فلور (لكل سوق) + تابات المبيعات والفوليوم ---------- */
-function salesNote(r) { return t('sales_note').replace('{n}', r.all).replace('{d}', r.since ? fmtDate(r.since) : '—'); }
+function salesNote(r) {
+  var s = t('sales_note').replace('{n}', r.all).replace('{d}', r.since ? fmtDate(r.since) : '—');
+  if (r.all >= 800) s += ' · ' + t('rec_partial');
+  return s;
+}
 function shareHtml(rows, st, allRows) {
   var per = st.shp || 'all', now = Math.floor(Date.now() / 1000), W = { d1: 86400, d7: 604800, d30: 2592000 };
   var r = per === 'all' ? rows : rows.filter(function (x) { return x[0] >= now - W[per]; });
@@ -4428,37 +4661,20 @@ function supplyCardHtml(g, seed, asofU) {
     return '<div class="sup-row"><span class="sup-dot ' + cls + '"></span><span class="sup-lb">' + label + (extra || '') + '</span>' +
       '<b class="sup-num">' + (prefix || '') + nf(n, 0) + '</b><span class="sup-pct sup-num">' + pct(n) + '</span></div>';
   };
-  // صف Crafted للستة اللي ليهم بذرة بس (v137): غيرهم كارت 3 صفوف من غير أي
-  // عرض API/cr/تعداد حتى لو أرقام قديمة موجودة على الأوبجكت. للستة، الصف قبل
-  // Burned: رقم GiftSniper الدقيق من /api/supply الأول (v142)، وإلا cr المباشر
-  // السليم، وإلا تقدير التعداد، وإلا «—» لو مفيش رقم صادق، أو سكيليتون صغير
-  // لحد ما جلب التعداد يخلص. تقدير التعداد بيبان بس لو لسه في حد الطزاجة
-  // (حماية من رقم راجع من لقطة محلية قديمة)، ورقم الـAPI وcr بيتحقق منهما ضد
-  // t المعروض دلوقتي (حي أو see) في supplyCraftedApi/supplyCraftedDirect
-  var craftN = null, craftU = null, craftRow = '';
+  // صف Crafted للستة اللي ليهم بذرة بس (v137): غيرهم كارت 3 صفوف.
+  // v157: الأحدث وقتًا بين الدقيق والمباشر والتعداد يكسب (مش
+  // أولوية مصدر ثابتة تخبي الأحدث)، والتعادل api>direct>census.
+  // التعداد دايمًا ≈ وبوقته، والدقيق/المباشر بوقتهما تحت الاسم،
+  // ووقت الكارت فوق يفضل وقت i/t بس. مفيش رقم صادق = «—» أو
+  // سكيليتون لحد ما جلب التعداد يخلص.
+  var craftRow = '';
   if (seed > 0) {
-    var api = supplyCraftedApi(g, c.t);
-    var direct = supplyCraftedDirect(g, c.t);
-    var censusN = (typeof g.crafted === 'number' && g.crafted >= 0 && g.crafted <= c.up &&
-      typeof g.craftedU === 'number' && g.craftedU > 0 &&
-      Date.now() - g.craftedU * 1000 <= 72 * 3600000 &&
-      g.craftedU * 1000 - Date.now() <= 3600000) ? g.crafted : null;
-    craftN = api ? api.n : direct ? direct.n : censusN;
-    craftU = api ? api.u : direct ? direct.u : g.craftedU;
-    if (craftN !== null && api) {
-      // رقم GiftSniper الدقيق (v142): من غير ≈، ووقت craftedAsOf صغير تحت
-      // اسم الصف بنفس مكان/شكل وقت التعداد، ووقت الكارت فوق يفضل وقت i/t بس
-      var apiAsof = supplyAsofTxt(craftU);
-      craftRow = row('sup-craft', t('crafted'), craftN,
-        apiAsof ? '<small class="sup-craft-asof">' + apiAsof + '</small>' : '');
-    }
-    else if (craftN !== null && direct) craftRow = row('sup-craft', t('crafted'), craftN);
-    else if (craftN !== null) {
-      // تقدير تعداد (v141): ≈ ووقت التعداد صغير تحت اسم الصف، عشان وقت
-      // الكارت فوق يفضل وقت الـsupply الحي لوحده من غير ما التقدير يبان لحظي
-      var craftAsof = supplyAsofTxt(craftU);
-      craftRow = row('sup-craft', t('crafted'), craftN,
-        craftAsof ? '<small class="sup-craft-asof">' + craftAsof + '</small>' : '', '≈ ');
+    var pick = craftedFor(g, c.t, c.up);
+    if (pick) {
+      var craftAsof = supplyAsofTxt(pick.u);
+      craftRow = row('sup-craft', t('crafted'), pick.n,
+        craftAsof ? '<small class="sup-craft-asof">' + craftAsof + '</small>' : '',
+        pick.kind === 'census' ? '≈ ' : '');
     }
     else if (g.crafted !== undefined) {
       craftRow = '<div class="sup-row"><span class="sup-dot sup-craft"></span><span class="sup-lb">' + t('crafted') + '</span>' +
@@ -4645,11 +4861,16 @@ function supplyLiveFresh(g, seed, apply) {
   if (SUP_LIVE_OFF || SUP_LIVE_UNSUP[key] || !apiOn()) { apply(null); return Promise.resolve(null); }
   if (e && e.r && now - e.at < 60000) { apply(e.r); return Promise.resolve(e.r); }
   if (e && e.fail && now - e.at < (e.backoff || 30000)) { apply(null); return Promise.resolve(null); }
-  // حارس سباق 6 ثواني لحسم الرسم في كل الحالات (حتى لو apiPost علّق): نتيجة متأخرة
-  // بعد الحسم بتملأ الكاش للفتحة الجاية بوقتها الصادق، بس ما بترسمش على الشاشة دي
+  // حارس سباق 6 ثواني لحسم الرسم الأول. v157: نتيجة متأخرة بعد
+  // الحسم ما بتتخزّنش بس — بتتطبّق وتترسم لو كارت نفس الهدية
+  // لسه ظاهر (supplyPaint بيتحقق من gid)، وإلا بتفضل في الكاش.
   var race = function (p) {
+    var settled = false;
+    p.then(function (r) {
+      if (settled && r) { apply(r); supplyPaint(g, seed); }
+    });
     return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(null); }, 6000); })])
-      .then(function (r) { apply(r); return r; });
+      .then(function (r) { settled = true; apply(r); return r; });
   };
   if (e && e.p) return race(e.p); // طلب معلّق: الكل يشترك فيه
   var p;
@@ -4797,7 +5018,7 @@ function renderAboutTab(g) {
           return (y.fl == null ? -1 : y.fl) - (x.fl == null ? -1 : x.fl);
         });
         $('#abl').innerHTML = list.slice(0, 80).map(function (z) {
-          var sub = z.a.n ? z.a.n + ' ' + t('sales_count') + (z.rar != null ? ' · ' + (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '') : (z.rar != null ? (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '');
+          var sub = z.a.n ? z.a.n + ' ' + t('sales_count') + ' · ' + t('recorded') + (z.rar != null ? ' · ' + (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '') : (z.rar != null ? (typeof z.rar === 'string' ? z.rar : (Math.round(z.rar) / 10) + '%') : '');
           var lead = T.k === 'b' ? '<span class="gst sm" data-bd="' + esc(z.k.toLowerCase()) + '" style="width:36px;height:36px;border-radius:50%;flex:none"></span>' : (T.k === 'p' ? '<span class="gst sm" data-bd="' + esc(String(z.a.x || '').toLowerCase()) + '" style="width:36px;height:36px;border-radius:50%;flex:none"></span>' : '');
           var right = '<span>' + (z.fl != null ? gv(z.fl) : (T.k === 'm' ? t('no_listings_yet') : '—')) + '</span>';
           var inner = lead + '<span class="nm"><b>' + esc(z.k) + '</b><br><small style="opacity:.6">' + sub + '</small></span>' + right;
@@ -4813,20 +5034,38 @@ function renderAboutTab(g) {
 }
 function renderVolTab(g, model) {
   return function (box, st, alive) {
-    Gifts.salesRows(g, st.market, model).then(function (r) {
+    // v157: 24س/7أيام للمجموعة كل الأسواق من colstats (نفس
+    // الإحصائيات)؛ المحلي 800 عملية بس فهو عيّنة موسومة، ولسوق
+    // بعينه أو نموذج مفيش colstats أصلًا فكله موسوم مسجّل/جزئي
+    Promise.all([Gifts.salesRows(g, st.market, model),
+      (!model && st.market === 'all') ? loadColStats() : Promise.resolve(null)]).then(function (z) {
+      var r = z[0];
       if (!alive()) return;
-      if (!r.rows.length) { box.innerHTML = '<div class="empty">' + t('no_sales') + '</div>'; return; }
+      var cs = (!model && st.market === 'all') ? colStatOf(g) : null;
+      if (!r.rows.length && !cs) { box.innerHTML = '<div class="empty">' + t('no_sales') + '</div>'; return; }
       var v = Gifts.volume(r.rows);
+      var winSec = { d1: 86400, d7: 604800, d30: 2592000, all: 0 };
       var cards = [['w24', 'd1'], ['w7', 'd7'], ['w30', 'd30'], ['w_all', 'all']].map(function (w) {
-        var x = v[w[1]];
-        return '<div class="vc"><small>' + t(w[0]) + '</small><b>' + gvBig(x.vol) + '</b><span>' + x.n + ' ' + t('sales_count') + '</span>' +
-          (x.n ? '<span>' + t('avg_price') + ' ' + gv(x.avg) + '</span>' : '') + '</div>';
+        var x = v[w[1]], vol = x.vol, n = x.n, avg = x.avg, label = '';
+        if (cs && w[1] === 'd1' && cs.v1 != null && cs.c1 != null) {
+          vol = +cs.v1; n = +cs.c1; avg = n ? vol / n : 0;
+          label = CS.data && CS.data.at ? volAtTxt(CS.data.at) : '';
+        } else if (cs && w[1] === 'd7' && cs.v7 != null && cs.c7 != null) {
+          vol = +cs.v7; n = +cs.c7; avg = n ? vol / n : 0;
+          label = CS.data && CS.data.at ? volAtTxt(CS.data.at) : '';
+        } else {
+          label = salesWindowPartial(r.rows, r.all, winSec[w[1]]) ? t('rec_partial') : t('recorded');
+        }
+        return '<div class="vc"><small>' + t(w[0]) + '</small><b>' + gvBig(vol) + '</b><span>' + nf(n, 0) + ' ' + t('sales_count') + '</span>' +
+          (n ? '<span>' + t('avg_price') + ' ' + gv(avg) + '</span>' : '') +
+          (label ? '<span>' + esc(label) + '</span>' : '') + '</div>';
       }).join('');
       var keys = Object.keys(v.by).sort(function (a, b) { return v.by[b].vol - v.by[a].vol; }), mx = keys.length ? v.by[keys[0]].vol : 1;
       var bars = keys.map(function (k) {
         return '<div class="vb"><div class="vbh"><span>' + esc(mktName(k)) + '</span><b>' + gvBig(v.by[k].vol) + '</b><span>' + v.by[k].n + '</span></div><div class="vbar"><i style="width:' + Math.max(3, v.by[k].vol / mx * 100).toFixed(0) + '%"></i></div></div>';
       }).join('');
-      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div><div class="vgrid">' + cards + '</div><div class="card" style="padding:10px 14px"><div class="vt">' + t('vol_by_market') + '</div>' + bars + '</div>';
+      box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div><div class="vgrid">' + cards + '</div>' +
+        (keys.length ? '<div class="card" style="padding:10px 14px"><div class="vt">' + t('vol_by_market') + ' · ' + t('recorded') + '</div>' + bars + '</div>' : '');
     });
   };
 }
@@ -4944,6 +5183,7 @@ function vGift(tok) {
           var ps2 = Object.keys(mObj.mk || {}).map(function (k) { return mObj.mk[k]; }).filter(function (p) { return p > 0; });
           if (ps2.length > 1) ov.push([t('spread'), pill((Math.max.apply(null, ps2) - Math.min.apply(null, ps2)) / Math.min.apply(null, ps2) * 100)]);
           if (mObj.liveAt) ov.push([t('upd'), t(mObj.partial ? 'floor_partial_at' : 'floor_live_at').replace('{t}', floorTimeTxt(mObj.liveAt))]);
+          else if (mObj.srcAt) ov.push([t('upd'), t('snap_at').replace('{t}', floorTimeTxt(tsMs(mObj.srcAt))) + (volStaleAt(tsMs(mObj.srcAt)) ? ' · ' + t('snap_old') : '')]);
           if (floor != null && chg != null) ov.push([t('change24'), pill(chg)]);
         }
         if (rar != null) ov.push([t('rarity'), typeof rar === 'string' ? rar : (Math.round(rar) / 10) + '%']);
@@ -4965,13 +5205,35 @@ function vGift(tok) {
       }
       var mdl = isModel ? S.view.model : '';
       var ovAsync = function () {
-        return Gifts.salesRows(g, 'all', mdl).then(function (r) {
-          if (!r.rows.length) return [];
-          var v = Gifts.volume(r.rows), last = r.rows[0], out = [];
-          out.push([t('last_sale'), gv(last[1]) + ' <small style="opacity:.6">· ' + fmtDate(last[0]) + '</small>']);
-          out.push([t('w24') + ' · ' + t('total_vol'), gvBig(v.d1.vol) + ' <small style="opacity:.6">· ' + v.d1.n + '</small>']);
-          out.push([t('w7') + ' · ' + t('total_vol'), gvBig(v.d7.vol) + ' <small style="opacity:.6">· ' + v.d7.n + '</small>']);
-          if (v.d7.n) out.push([t('avg_price') + ' (' + t('w7') + ')', gv(v.d7.avg)], [t('hi') + ' / ' + t('lo') + ' (' + t('w7') + ')', gv(v.d7.hi) + ' / ' + gv(v.d7.lo)]);
+        // v157: حجم/مبيعات 24س و7أيام للمجموعة من colstats زي
+        // الإحصائيات؛ المحلي (800 عملية) عيّنة موسومة بس، وللنموذج
+        // مفيش colstats فالمحلي موسوم مسجّل/جزئي دايمًا
+        return Promise.all([Gifts.salesRows(g, 'all', mdl),
+          mdl ? Promise.resolve(null) : loadColStats()]).then(function (z) {
+          var r = z[0], cs = mdl ? null : colStatOf(g);
+          if (!r.rows.length && !cs) return [];
+          var v = Gifts.volume(r.rows), out = [];
+          if (r.rows.length) {
+            var last = r.rows[0];
+            out.push([t('last_sale'), gv(last[1]) + ' <small style="opacity:.6">· ' + fmtDate(last[0]) + '</small>']);
+          }
+          var volRow = function (labelKey, csVol, csN, local, winSec) {
+            if (csVol != null && csN != null) {
+              return [t(labelKey) + ' · ' + t('total_vol'),
+                gvBig(+csVol) + ' <small style="opacity:.6">· ' + nf(+csN, 0) +
+                (CS.data && CS.data.at ? ' · ' + esc(volAtTxt(CS.data.at)) : '') + '</small>'];
+            }
+            var lab = salesWindowPartial(r.rows, r.all, winSec) ? t('rec_partial') : t('recorded');
+            return [t(labelKey) + ' · ' + t('total_vol'),
+              gvBig(local.vol) + ' <small style="opacity:.6">· ' + local.n + ' · ' + esc(lab) + '</small>'];
+          };
+          out.push(volRow('w24', cs && cs.v1, cs && cs.c1, v.d1, 86400));
+          out.push(volRow('w7', cs && cs.v7, cs && cs.c7, v.d7, 604800));
+          if (v.d7.n) {
+            var lab7 = salesWindowPartial(r.rows, r.all, 604800) ? t('rec_partial') : t('recorded');
+            out.push([t('avg_price') + ' (' + t('w7') + ')', gv(v.d7.avg) + ' <small style="opacity:.6">· ' + esc(lab7) + '</small>'],
+              [t('hi') + ' / ' + t('lo') + ' (' + t('w7') + ')', gv(v.d7.hi) + ' / ' + gv(v.d7.lo) + ' <small style="opacity:.6">· ' + esc(lab7) + '</small>']);
+          }
           return out;
         });
       };
@@ -5928,7 +6190,7 @@ var A = {
   gmall: function () { var c = ($('#gm_c') || {}).value; if (c) { store.set('gm_last', c); if (c === '__all__') gmAllCols(true); else gmNext(c, true); } },
   gmmore: function () { GM.lim += 60; paintGem(); },
   gmtop: function () {
-    var ex = S.cache.extraData, cols = ex && ex.opps && ex.opps.cols || {}, L = (S.cache.gifts || []).map(function (g) { var r = cols[g.name]; return [g.name, r ? r.c1 || 0 : 0]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8).map(function (x) { return x[0]; });
+    var ex = S.cache.extraData, cols = (CS.data && CS.data.cols) || (ex && ex.opps && ex.opps.cols) || {}, L = (S.cache.gifts || []).map(function (g) { var r = cols[g.name]; return [g.name, r ? r.c1 || 0 : 0]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8).map(function (x) { return x[0]; });
     if (L.length) gmRun(L);
   },
   gmf: function (v) { GM.f = v; paintGem(); },
@@ -6709,6 +6971,7 @@ setInterval(function () {
       } else if (!S.c.map) paintLivePrices();
     }).catch(function () { liveFails++; }).then(function () { liveBusy = false; });
 }, 5000);
+ensureNumbersPoll();
 // خطافات تحقق v145 (نفس فكرة Gifts._t): دوال نقية للهارنس من غير أسرار/حالة مستخدم
-window.ARBTON_LIVE_TAPE = { mergeTapeSales: mergeTapeSales, colstatsTotalsFrom: colstatsTotalsFrom, colstatsExpired: colstatsExpired, colstatsCovTxt: colstatsCovTxt, tapePollShouldRun: tapeViewVisible, applyTapeFloorsTo: applyTapeFloorsTo, tapeFloorEntries: tapeFloorEntries, tapeOffersNorm: tapeOffersNorm, tapeLastUpdate: tapeLastUpdate, tapePartialTxt: tapePartialTxt, tapeOldestPollAt: tapeOldestPollAt, tapeFreshEnough: tapeFreshEnough, floorsLabelTxt: floorsLabelTxt, liveFloorApply: liveFloorApply, volStaleAt: volStaleAt, rerenderForData: rerenderForData };
+window.ARBTON_LIVE_TAPE = { mergeTapeSales: mergeTapeSales, colstatsTotalsFrom: colstatsTotalsFrom, colstatsExpired: colstatsExpired, colstatsCovTxt: colstatsCovTxt, tapePollShouldRun: tapeViewVisible, applyTapeFloorsTo: applyTapeFloorsTo, tapeFloorEntries: tapeFloorEntries, tapeOffersNorm: tapeOffersNorm, tapeLastUpdate: tapeLastUpdate, tapePartialTxt: tapePartialTxt, tapeOldestPollAt: tapeOldestPollAt, tapeFreshEnough: tapeFreshEnough, floorsLabelTxt: floorsLabelTxt, liveFloorApply: liveFloorApply, volStaleAt: volStaleAt, rerenderForData: rerenderForData, craftedPick: craftedPick, salesWindowPartial: salesWindowPartial, numbersTickShouldRun: numbersTickShouldRun };
 })();
