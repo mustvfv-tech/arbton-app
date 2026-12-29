@@ -230,8 +230,9 @@ img{display:block}
 .gsfl b,.gsp b{display:inline-flex;align-items:center;justify-content:center;gap:2px}.gsfl .gem,.gsp .gem{width:15px;height:15px}
 
 .chart{position:relative}
-.chwm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:30px;font-weight:800;color:rgba(255,255,255,.12);pointer-events:none;z-index:2;display:flex;align-items:center;white-space:nowrap}
-.chwm .gem{width:1.05em;height:1.05em;opacity:.25;margin-inline-end:.25em;vertical-align:0}
+/* علامة ARBTON صغيرة تحت الشارت على الشمال (v154، كانت ضخمة في النص) */
+.chwm{position:absolute;left:10px;bottom:30px;font-size:12px;font-weight:800;letter-spacing:.4px;color:rgba(255,255,255,.38);pointer-events:none;z-index:2;display:flex;align-items:center;white-space:nowrap}
+.chwm .gem{width:1.05em;height:1.05em;opacity:.55;margin-inline-end:.25em;vertical-align:0}
 .tmwm .gem{width:1em;height:1em;vertical-align:-2px;margin-inline-end:3px}
 .ds{font-size:12px;color:var(--muted,#8e8e93);margin-top:1px}
 /* نتايج البحث: كروت أصغر زي Gift Satellite */
@@ -629,3 +630,35 @@ span.gh-th.gh-skel{width:48px;height:58px;border-radius:12px}
 .gst-col i{display:block;width:100%;max-width:26px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,#34d399,#0a4d2e)}
 .gst-col span{font-size:9.5px;color:var(--muted);white-space:nowrap}
 @media (max-width:380px){.gl-grid{grid-template-columns:repeat(auto-fill,minmax(128px,1fr))}}
+
+/* ===== v154: شارت الهدية/الموديل بشكل Gift Charts بهوية ARBTON =====
+   هيدر داكن + كارت شارت داكن دايمًا (حتى في الثيم الفاتح)، سعر ونسبة
+   المدى فوق، قائمة GRAM/USD، والمدى والسوق والوضع تحت الشارت. */
+.dhead.ghead{background:#0d1526;color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:10px 12px;margin-bottom:8px}
+.dhead.ghead .dn{color:#fff}
+.dhead.ghead .ds{color:#9aa3b2}
+.dhead.ghead .ib{color:#fff}
+.dhead.ghead .lg{border-radius:12px}
+.gchartcard{background:#0d1526;color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:12px 12px 10px;margin:8px 0}
+.gch-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;direction:ltr}
+.gch-price{font-size:26px;font-weight:800;line-height:1.15;display:flex;align-items:center;gap:2px}
+.gch-price .gem{width:22px;height:22px}
+.gch-chg{display:flex;align-items:center;gap:8px;margin-top:4px}
+.gch-chg .pill{min-width:0;padding:3px 9px;font-size:13px}
+.gch-rg{color:#9aa3b2;font-size:13px;font-weight:600}
+.gch-sel{background:#1a2438;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:8px 10px;font-weight:700;font-size:13.5px;max-width:62%}
+.gchart{height:min(46vh,360px);min-height:260px;margin-top:6px}
+.gchart .empty{color:#9aa3b2}
+.svgchart{width:100%;height:100%;display:block}
+.granges{justify-content:space-between;margin:10px 0 2px;direction:ltr}
+.granges .tf{flex:1;padding:7px 2px;border-radius:999px;color:#9aa3b2;font-size:13px}
+.granges .tf.on{background:#26324d;color:#fff}
+.granges .tf.short{color:#6b7484}
+.granges .tf:disabled{opacity:.32;cursor:default}
+.gch-mktrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.gch-mktsel{flex:1;min-width:170px}
+.gch-mktfixed{flex:1;color:#9aa3b2;font-weight:700;font-size:13.5px;padding:8px 2px}
+.gch-modes{display:flex;gap:6px;flex-wrap:wrap}
+.gch-modes .chip2{background:#1a2438;border-color:rgba(255,255,255,.14);color:#9aa3b2}
+.gch-modes .chip2.on{background:#f5b301;border-color:#f5b301;color:#1a1200}
+.gch-note{color:#9aa3b2;margin:8px 2px 2px}

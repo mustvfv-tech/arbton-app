@@ -13,24 +13,40 @@ var store = {
   set: function (k, v) { try { localStorage.setItem('arbton_' + k, JSON.stringify(v)); } catch (e) {} }
 };
 
-/* تحميل مكتبة الشارت عند الحاجة بس (مش في إقلاع التطبيق) */
+/* تحميل مكتبة الشارت عند الحاجة بس (مش في إقلاع التطبيق).
+   v154: مصدرين CDN بالترتيب، ولو الاتنين وقعوا الشارت بيترسم SVG
+   محلي (svgChartHtml) بدل شاشة فاضية، والمحاولة بتتصفّر عشان
+   الفتحة الجاية تعيد المحاولة من الأول. */
 var __lwcP = null;
+var LWC_URLS = [
+  'https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js',
+  'https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js'
+];
 function loadLWC() {
   if (window.LightweightCharts) return Promise.resolve(true);
   if (__lwcP) return __lwcP;
   __lwcP = new Promise(function (res) {
-    var s = document.createElement('script');
-    s.src = 'https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';
-    s.onload = function () { res(true); };
-    s.onerror = function () { res(false); };
-    document.head.appendChild(s);
+    var i = 0;
+    var attempt = function () {
+      if (window.LightweightCharts) return res(true);
+      if (i >= LWC_URLS.length) { __lwcP = null; return res(false); }
+      var s = document.createElement('script');
+      s.src = LWC_URLS[i++];
+      s.onload = function () { if (window.LightweightCharts) res(true); else attempt(); };
+      s.onerror = function () { attempt(); };
+      document.head.appendChild(s);
+    };
+    attempt();
   });
   return __lwcP;
 }
 
 var GTFS = ['1d', '1w', '1M']; // الوضع التجريبي فقط
 var GTFS2 = ['1D', '1W', '1M', '3M', '6M', '1Y', 'All']; // شارت الهدايا الحي (مبيعات + لقطات الفلور)
-var MKT = ['all', 'portals', 'mrkt', 'getgems', 'tg'];
+var TF_LABEL = { '1D': '24H', '1W': '7D', '1M': '1M', '3M': '3M', '6M': '6M', '1Y': '1Y', 'All': 'All' };
+var TF_SEC = { '1D': 86400, '1W': 604800, '1M': 2592000, '3M': 7776000, '6M': 15552000, '1Y': 31536000, 'All': 0 };
+// أسواق شارت الهدايا اللي ليها تاريخ فعلي (GetGems تاريخه ميت، برّه المنتقي)
+var MKT = ['all', 'portals', 'mrkt', 'tg'];
 var MKT_LABEL = { portals: 'Portals', mrkt: 'MRKT', getgems: 'GetGems', tg: 'Telegram' };
 function mktName(k) { return k === 'all' ? t('all_markets') : (MKT_LABEL[k] || k); }
 function fmtDate(ts) { return new Date(ts * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }); }
@@ -791,44 +807,163 @@ function chartClipNoteTxt(range) {
   if (range.clipLo) parts.push(t('chart_clip_lo').replace('{n}', fmt(range.trough)));
   return parts.join(' · ');
 }
+/* v154: أرقام الهيدر من السلسلة المعروضة نفسها (أول/آخر إغلاق حقيقي
+   في المدى والسوق المختارين) — مش من فلور الصفحة ولا تغيّر 24 ساعة.
+   نقاط الـwhitespace بتاعة الفجوات بتتخطى. نقطة واحدة = مفيش نسبة. */
+function chartStats(data) {
+  var first = null, last = null, n = 0;
+  (data || []).forEach(function (x) {
+    var v = x && (x.close != null ? x.close : x.value);
+    if (typeof v !== 'number' || !isFinite(v) || v <= 0) return;
+    if (first == null) first = v;
+    last = v; n++;
+  });
+  if (!n) return null;
+  return { first: first, last: last, n: n, chg: n > 1 && first > 0 ? (last - first) / first * 100 : null };
+}
+function chartDirColor(data) {
+  var st = chartStats(data);
+  return st && st.chg != null && st.chg < 0 ? '#ef4444' : '#22c55e';
+}
+/* حارس الـwhitespace والـNaN: نقطة الفجوة {time} من غير إغلاق، أو
+   إغلاق NaN/Infinity، عمرها ما توصل للمكتبة كقيمة — بتتحوّل
+   whitespace صريحة (قطع في الخط) في كل الأنماط بما فيها الشموع،
+   ونقطة بوقت غير صالح بتتسقط خالص. ده بيحمي كل مستهلكي الشارت
+   المشترك (هدية/عملة/ستيكر/محفظة) مش الهدية بس. */
+function chartCloseOk(x) { return !!x && isFinite(x.time) && isFinite(x.close) && x.close > 0; }
+function chartCandleOk(x) {
+  return chartCloseOk(x) && isFinite(x.open) && x.open > 0 &&
+    isFinite(x.high) && x.high > 0 && isFinite(x.low) && x.low > 0;
+}
 function addSeries(chart, data, forced) {
   var up = '#22c55e', down = '#ef4444', s, st = forced || S.cs;
+  var dir = chartDirColor(data);
   var range = chartRobustRange(data);
   var scaleOpt = range ? {
     autoscaleInfoProvider: function () {
       return { priceRange: { minValue: range.min, maxValue: range.max }, margins: { above: 12, below: 12 } };
     }
   } : {};
+  // خط آخر سعر المتقطع + حبة السعر على المحور اليمين، بلون اتجاه المدى
+  var lastOpt = { priceLineVisible: false, lastValueVisible: true };
+  var pts = (data || []).filter(function (x) { return x && isFinite(x.time); }).map(function (x) {
+    return chartCloseOk(x) ? { time: x.time, value: x.close } : { time: x.time };
+  });
   if (st === 'candles') {
-    s = chart.addCandlestickSeries(Object.assign({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, borderVisible: true, wickUpColor: up, wickDownColor: down }, scaleOpt));
-    s.setData(data);
+    s = chart.addCandlestickSeries(Object.assign({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, borderVisible: true, wickUpColor: up, wickDownColor: down }, scaleOpt, lastOpt));
+    s.setData((data || []).filter(function (x) { return x && isFinite(x.time); }).map(function (x) {
+      return chartCandleOk(x) ? x : { time: x.time };
+    }));
   } else if (st === 'dots') {
-    s = chart.addLineSeries(Object.assign({ color: '#3b82f6', lineWidth: 2, pointMarkersVisible: true, pointMarkersRadius: 5, crosshairMarkerRadius: 6 }, scaleOpt));
-    s.setData(data.map(function (x) { return { time: x.time, value: x.close }; }));
+    s = chart.addLineSeries(Object.assign({ color: dir, lineWidth: 2, pointMarkersVisible: true, pointMarkersRadius: 5, crosshairMarkerRadius: 6 }, scaleOpt, lastOpt));
+    s.setData(pts);
   } else if (st === 'line') {
-    s = chart.addLineSeries(Object.assign({ color: '#3b82f6', lineWidth: 3, crosshairMarkerRadius: 5 }, scaleOpt));
-    s.setData(data.map(function (x) { return { time: x.time, value: x.close }; }));
+    s = chart.addLineSeries(Object.assign({ color: dir, lineWidth: 3, crosshairMarkerRadius: 5 }, scaleOpt, lastOpt));
+    s.setData(pts);
   } else {
-    s = chart.addAreaSeries(Object.assign({ lineColor: '#3b82f6', lineWidth: 3, topColor: 'rgba(59,130,246,.35)', bottomColor: 'rgba(59,130,246,0)' }, scaleOpt));
-    s.setData(data.map(function (x) { return { time: x.time, value: x.close }; }));
+    s = chart.addAreaSeries(Object.assign({
+      lineColor: dir, lineWidth: 3,
+      topColor: dir === up ? 'rgba(34,197,94,.35)' : 'rgba(239,68,68,.35)',
+      bottomColor: dir === up ? 'rgba(34,197,94,0)' : 'rgba(239,68,68,0)',
+      pointMarkersVisible: chartStats(data) && chartStats(data).n <= 15
+    }, scaleOpt, lastOpt));
+    s.setData(pts);
+  }
+  var stats = chartStats(data);
+  if (stats && s.createPriceLine) {
+    try {
+      s.createPriceLine({
+        price: stats.last, color: dir, lineWidth: 1,
+        lineStyle: (window.LightweightCharts && LightweightCharts.LineStyle && LightweightCharts.LineStyle.Dashed) || 2,
+        axisLabelVisible: false, title: ''
+      });
+    } catch (e) {}
   }
   return s;
 }
+/* بديل SVG محلي لو مكتبة الشارت ما وصلتش من أي CDN: نفس الشكل
+   (مساحة خضرا/حمرا، فجوات مقطوعة، خط متقطع وحبة آخر سعر، محاور،
+   علامة ARBTON صغيرة) بدل شاشة فاضية. */
+function svgChartHtml(data, w, h) {
+  var real = (data || []).filter(chartCloseOk);
+  if (!real.length) return '<div class="empty">' + t('no_history') + '</div>';
+  w = w || 640; h = h || 340;
+  // padR واسع كفاية لحبة/محور fmtPrice (ميكرو كوين 0.00001834 أو
+  // هدية 12,345.67) من غير ما النص يطلع برّه الشارت
+  var padR = 80, padB = 26, padT = 14, padL = 8;
+  var t0 = real[0].time, t1 = real[real.length - 1].time;
+  if (t1 <= t0) t1 = t0 + 3600;
+  var vals = real.map(function (x) { return x.close; });
+  var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+  if (hi <= lo) { hi = lo * 1.02 + 0.01; lo = lo * 0.98; }
+  var padV = (hi - lo) * 0.12; hi += padV; lo -= padV;
+  var X = function (tm) { return padL + (tm - t0) / (t1 - t0) * (w - padL - padR); };
+  var Y = function (v) { return padT + (hi - v) / (hi - lo) * (h - padT - padB); };
+  var dir = chartDirColor(data), stats = chartStats(data);
+  var segs = [], cur = [];
+  (data || []).forEach(function (x) {
+    if (chartCloseOk(x)) cur.push([X(x.time), Y(x.close)]);
+    else if (cur.length) { segs.push(cur); cur = []; }
+  });
+  if (cur.length) segs.push(cur);
+  var paths = segs.map(function (seg) {
+    if (seg.length === 1) return '<circle cx="' + seg[0][0].toFixed(1) + '" cy="' + seg[0][1].toFixed(1) + '" r="4" fill="' + dir + '"/>';
+    var line = seg.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ');
+    var area = line + ' L' + seg[seg.length - 1][0].toFixed(1) + ' ' + (h - padB) + ' L' + seg[0][0].toFixed(1) + ' ' + (h - padB) + ' Z';
+    return '<path d="' + area + '" fill="' + dir + '" opacity=".22"/><path d="' + line + '" fill="none" stroke="' + dir + '" stroke-width="2.5" stroke-linejoin="round"/>';
+  }).join('');
+  // المحور والحبة بـfmtPrice زي هيدر العملة: الميكرو كوين ما يبقاش
+  // 0.00 في كل المحور (nf(v,2) كانت بتمسح سعره الحقيقي)
+  var fmtV = function (v) { return fmtPrice(v); };
+  var grid = [0, 0.25, 0.5, 0.75, 1].map(function (f) {
+    var v = lo + (hi - lo) * f, y = Y(v);
+    return '<line x1="' + padL + '" x2="' + (w - padR) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="rgba(255,255,255,.08)"/>' +
+      '<text x="' + (w - padR + 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#9aa3b2" font-size="11">' + fmtV(v) + '</text>';
+  }).join('');
+  var fmtT = function (tm) {
+    var d = new Date(tm * 1000);
+    return (t1 - t0 > 3 * 86400)
+      ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
+      : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  };
+  var times = [t0, t0 + (t1 - t0) / 2, t1].map(function (tm, i) {
+    return '<text x="' + X(tm).toFixed(1) + '" y="' + (h - 8) + '" fill="#9aa3b2" font-size="11" text-anchor="' + (i === 0 ? 'start' : i === 2 ? 'end' : 'middle') + '">' + fmtT(tm) + '</text>';
+  }).join('');
+  var ly = Y(stats.last);
+  return '<svg class="svgchart" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img">' + grid + paths +
+    '<line x1="' + padL + '" x2="' + (w - padR) + '" y1="' + ly.toFixed(1) + '" y2="' + ly.toFixed(1) + '" stroke="' + dir + '" stroke-dasharray="5 5"/>' +
+    '<rect x="' + (w - padR + 2) + '" y="' + (ly - 11).toFixed(1) + '" width="' + (padR - 4) + '" height="22" rx="6" fill="' + dir + '"/>' +
+    '<text x="' + (w - padR / 2) + '" y="' + (ly + 4).toFixed(1) + '" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">' + fmtV(stats.last) + '</text>' +
+    times + '</svg>';
+}
 function makeChart(box, data, forced) {
-  if (!window.LightweightCharts) { box.innerHTML = '<div class="empty">…</div>'; loadLWC().then(function (ok) { if (ok) makeChart(box, data, forced); }); return; }
   killChart();
+  S.lastData = data; S.lastForced = forced;
+  if (!data || !chartStats(data)) { box.innerHTML = '<div class="empty">' + t('no_history') + '</div>'; return; }
+  var giftDark = !!(S.cp && S.cp.giftChart);
+  var paintFallback = function () {
+    box.innerHTML = svgChartHtml(data, Math.max(320, box.clientWidth || 640), Math.max(260, box.clientHeight || 340));
+    var wm2 = document.createElement('div'); wm2.className = 'chwm'; wm2.innerHTML = GEM + esc(CONFIG.BRAND); box.appendChild(wm2);
+  };
+  if (!window.LightweightCharts) {
+    // المكتبة لسه بتحمّل: SVG فورًا (مفيش شاشة فاضية) وبعدين نبدّل
+    // للمكتبة لو وصلت ولسه نفس الصندوق على الشاشة
+    paintFallback();
+    loadLWC().then(function (ok) { if (ok && box.isConnected && S.lastData === data) makeChart(box, data, forced); });
+    return;
+  }
   box.innerHTML = '';
-  if (!data || !data.length) { box.innerHTML = '<div class="empty">' + t('no_history') + '</div>'; return; }
-  var dark = S.theme !== 'light';
+  var dark = giftDark || S.theme !== 'light';
   var chart = LightweightCharts.createChart(box, {
     width: box.clientWidth, height: box.clientHeight,
     layout: { background: { color: 'transparent' }, textColor: dark ? '#c4c7cc' : '#333', fontSize: 13 },
-    grid: { vertLines: { color: dark ? '#26262b' : '#e2e2ea' }, horzLines: { color: dark ? '#26262b' : '#e2e2ea' } },
-    rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true },
+    grid: { vertLines: { color: dark ? 'rgba(255,255,255,.06)' : '#e2e2ea' }, horzLines: { color: dark ? 'rgba(255,255,255,.06)' : '#e2e2ea' } },
+    rightPriceScale: { borderVisible: false },
+    timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
+    crosshair: { horzLine: { labelVisible: true }, vertLine: { labelVisible: true } },
     watermark: { visible: false }
   });
-  var wm = document.createElement('div'); wm.className = 'chwm'; wm.innerHTML = GEM + '@' + esc(CONFIG.BRAND); box.appendChild(wm);
-  S.lastData = data; S.lastForced = forced;
+  var wm = document.createElement('div'); wm.className = 'chwm'; wm.innerHTML = GEM + esc(CONFIG.BRAND); box.appendChild(wm);
   S.series = addSeries(chart, data, forced);
   chart.timeScale().fitContent();
   S.chart = chart;
@@ -838,14 +973,19 @@ function makeChart(box, data, forced) {
   }
 }
 
-/* generic chart page used by coins, gifts, models, portfolio */
+/* generic chart page used by coins, gifts, models, portfolio.
+   v154 شارت الهدية/الموديل (cfg.giftChart) بشكل مرجع Gift Charts:
+   هيدر داكن أيقونة+اسم+ندرة، سعر GRAM ونسبة المدى من السلسلة نفسها،
+   قائمة GRAM/USD، مساحة خضرا/حمرا، وكل الكنترولز تحت الشارت
+   (مدى ثم سوق ثم وضع). باقي الصفحات (عملات/محفظة) زي ما هي. */
 function chartPage(cfg) {
-  S.cp = cfg; S.cpState = { tab: 'price', tf: cfg.tf, mode: cfg.mode || null, market: 'all', sn: 40 };
+  S.cp = cfg; S.cpState = { tab: 'price', tf: cfg.tf, mode: cfg.mode || null, market: 'all', sn: 40, cur: 'gem' };
   var fav = cfg.isFav ? cfg.isFav() : false;
   $('#view').innerHTML =
-    '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button>' +
+    '<div class="dhead' + (cfg.giftChart ? ' ghead' : '') + '"><button class="ib" data-act="back">' + ICON.back + '</button>' +
     (cfg.imgHtml || '<img class="lg ' + (cfg.sq ? 'sq' : '') + '" src="' + esc(cfg.img) + '">') +
-    '<div class="dt"><div class="dn">' + esc(cfg.title) + '</div>' + (cfg.sub ? '<div class="ds">' + esc(cfg.sub) + '</div>' : '') + '<div class="dp">' + cfg.price + '</div></div>' + pillN(cfg.chg) +
+    '<div class="dt"><div class="dn">' + esc(cfg.title) + '</div>' + (cfg.sub ? '<div class="ds">' + esc(cfg.sub) + '</div>' : '') +
+    (cfg.giftChart ? '' : '<div class="dp">' + cfg.price + '</div>') + '</div>' + (cfg.giftChart ? '' : pillN(cfg.chg)) +
     '<div class="grow"></div>' +
     (cfg.models ? '<button class="chip" data-act="cpmodels">' + t('models') + '</button>' : '') +
     '<button class="ib" data-act="share">' + ICON.share + '</button>' +
@@ -862,6 +1002,14 @@ function chartPage(cfg) {
 }
 function cpCtl(noModes) {
   var cfg = S.cp, st = S.cpState, h = '';
+  // شارت الهدية: كنترولز السعر تحت الشارت (giftCtlHtml)، وهنا بس
+  // شرائح السوق لتابات المبيعات/الفوليوم. الموديل كل الأسواق فقط.
+  if (cfg.giftChart) {
+    if (noModes && cfg.markets && !cfg.isModel) {
+      h += '<div class="chips">' + MKT.map(function (m) { return '<button class="chip2 ' + (st.market === m ? 'on' : '') + '" data-act="cpmkt" data-v="' + m + '">' + esc(mktName(m)) + '</button>'; }).join('') + '</div>';
+    }
+    return h;
+  }
   if (!noModes && cfg.modes && cfg.modes.length > 1) {
     h += '<div class="chips">' + cfg.modes.map(function (m) { return '<button class="chip2 ' + (st.mode === m ? 'on' : '') + '" data-act="cpmode" data-v="' + m + '">' + t('mode_' + m) + '</button>'; }).join('') + '</div>';
   }
@@ -873,6 +1021,42 @@ function cpCtl(noModes) {
       '<span class="gapx"></span><button class="chip2 ' + (st.style !== 'line' ? 'on' : '') + '" data-act="cpstyle" data-v="candle">' + t('candles') + '</button><button class="chip2 ' + (st.style === 'line' ? 'on' : '') + '" data-act="cpstyle" data-v="line">' + t('line') + '</button></div>';
   }
   return h;
+}
+/* كنترولز شارت الهدية تحت الشارت: مدى (24H…All) ثم منتقي سوق ثم
+   وضع (فلور/مبيعات/Fragment). الأسواق المعروضة هي اللي ليها سلسلة
+   فعلية بس (meta.markets بعد الجلب، وقبلها الافتراضي الآمن). */
+function giftMarketOptions(markets) {
+  var st = S.cpState;
+  return markets.map(function (m) {
+    var label = mktName(m) + (st.mode === 'floor' ? ' · ' + t('ch_lowest') : '');
+    return '<option value="' + m + '"' + (st.market === m ? ' selected' : '') + '>' + esc(label) + '</option>';
+  }).join('');
+}
+function giftCtlHtml() {
+  var cfg = S.cp, st = S.cpState;
+  var markets = st.metaMarkets || (cfg.isModel ? ['all'] : MKT);
+  var h = '<div class="tfs granges">' + cfg.tfs.map(function (x) {
+    return '<button class="tf ' + (x === st.tf ? 'on' : '') + '" data-act="tf" data-v="' + x + '">' + (TF_LABEL[x] || x) + '</button>';
+  }).join('') + '</div>';
+  h += '<div class="gch-mktrow">';
+  if (st.mode === 'frag') {
+    h += '<span class="gch-mktfixed">' + esc(t('mode_frag')) + '</span>';
+  } else {
+    h += '<select id="cpmktsel" class="gch-sel gch-mktsel" aria-label="' + esc(t('market')) + '">' + giftMarketOptions(markets) + '</select>';
+  }
+  if (cfg.modes && cfg.modes.length > 1) {
+    h += '<span class="gch-modes">' + cfg.modes.map(function (m) {
+      return '<button class="chip2 ' + (st.mode === m ? 'on' : '') + '" data-act="cpmode" data-v="' + m + '">' + t('mode_' + m) + '</button>';
+    }).join('') + '</span>';
+  }
+  h += '</div>';
+  if (cfg.isModel && st.mode === 'floor') h += '<div class="note gch-note">' + esc(t('ch_model_all')) + '</div>';
+  return h;
+}
+function bindGiftCtl() {
+  var cur = $('#cpcursel'), mkt = $('#cpmktsel');
+  if (cur) cur.onchange = function () { S.cpState.cur = cur.value; paintCP(); };
+  if (mkt) mkt.onchange = function () { S.cpState.market = mkt.value; S.cpState.sn = 40; paintCP(); };
 }
 function paintCP() {
   var cfg = S.cp, st = S.cpState, body = $('#cpbody');
@@ -895,22 +1079,126 @@ function paintCP() {
   var ex = (cfg.extra || []).find(function (x) { return x.id === st.tab; });
   if (ex) { body.innerHTML = cpCtl(true) + '<div id="cpx"><div class="loading">' + t('loading') + '</div></div>'; var tk = ++S.ctok; ex.render($('#cpx'), st, function () { return tk === S.ctok && $('#cpx'); }); return; }
   var note = typeof cfg.note === 'function' ? cfg.note(st) : (cfg.note || '');
+  if (cfg.giftChart) {
+    // كارت داكن واحد: سعر المدى + نسبته + قائمة GRAM/USD فوق الشارت،
+    // والمدى والسوق والوضع تحته. السعر بيتملى من السلسلة في drawCP.
+    body.innerHTML =
+      '<div class="gchartcard">' +
+      '<div class="gch-top"><div class="gch-px"><div id="cpprice" class="gch-price">…</div>' +
+      '<div id="cpchg" class="gch-chg"></div></div>' +
+      '<select id="cpcursel" class="gch-sel" aria-label="' + esc(t('ch_gram_price')) + '">' +
+      '<option value="gem"' + (st.cur !== 'usd' ? ' selected' : '') + '>' + esc(t('ch_gram_price')) + '</option>' +
+      '<option value="usd"' + (st.cur === 'usd' ? ' selected' : '') + '>' + esc(t('ch_usd_price')) + '</option></select></div>' +
+      '<div id="chart" class="chart gchart"></div>' +
+      giftCtlHtml() +
+      '<div class="note gch-note" id="cpnote"' + (note ? '' : ' style="display:none"') + '>' + esc(note) + '</div>' +
+      '</div>';
+    bindGiftCtl();
+    drawCP();
+    return;
+  }
   body.innerHTML = cpCtl() + '<div class="tfs">' + cfg.tfs.map(function (x) { return '<button class="tf ' + (x === st.tf ? 'on' : '') + '" data-act="tf" data-v="' + x + '">' + x + '</button>'; }).join('') + '</div><div id="chart" class="chart"></div>' + '<div class="note" id="cpnote"' + (note ? '' : ' style="display:none"') + '>' + esc(note) + '</div>';
   drawCP();
+}
+/* تحديث هيدر شارت الهدية + حالات المدى/السوق + النوتة من meta
+   السلسلة اللي اتجلبت فعلًا. مفيش تبديل صامت لوضع تاني أبدًا. */
+function giftChartMetaUi(data, meta) {
+  var cfg = S.cp, st = S.cpState, stats = chartStats(data);
+  var priceEl = $('#cpprice'), chgEl = $('#cpchg');
+  if (priceEl && chgEl) {
+    if (stats) {
+      priceEl.innerHTML = st.cur === 'usd' ? '$' + nf(stats.last, 2) : GEM + nf(stats.last, 2);
+      chgEl.innerHTML = (stats.chg != null ? pill(stats.chg) : '<span class="pill flat">—</span>') +
+        '<span class="gch-rg">' + esc(TF_LABEL[st.tf] || st.tf) + '</span>';
+    } else {
+      priceEl.textContent = '—';
+      chgEl.innerHTML = '<span class="pill flat">—</span><span class="gch-rg">' + esc(TF_LABEL[st.tf] || st.tf) + '</span>';
+    }
+  }
+  if (!meta) return;
+  var now = Math.floor(Date.now() / 1000);
+  // حالات المدى من meta العالمية (availableFrom/lastAt قبل قصّ
+  // المدى): مفيش نقطة في النافذة = معطّل حتى لو المدى الحالي فاضي،
+  // والبيانات أقصر من المدى = موسوم «أقصر» بدل ما يبان كامل
+  document.querySelectorAll('.granges .tf').forEach(function (b) {
+    var sec = TF_SEC[b.dataset.v] || 0;
+    // lastAt فاضي = مفيش نقطة حقيقية أصلًا في أي مدى، فكل مدى محدود
+    // فاضي وبيتعطّل (All بس اللي يفضل مفتوح كمخرج)، مش يفضل مفعّل
+    var empty = sec > 0 && (meta.lastAt == null || meta.lastAt < now - sec);
+    var short = sec > 0 && meta.availableFrom != null && meta.availableFrom > now - sec + 3600;
+    b.disabled = !!empty;
+    b.classList.toggle('short', !!short && !empty);
+    b.title = empty ? t('ch_range_empty') : short ? t('ch_short') : '';
+    b.textContent = (TF_LABEL[b.dataset.v] || b.dataset.v) + (short && !empty ? ' ·' : '');
+  });
+  // منتقي السوق: أسواق ليها سلسلة فعلية بس
+  if (meta.markets && meta.markets.length) {
+    st.metaMarkets = meta.markets;
+    var sel = $('#cpmktsel');
+    if (sel) { sel.innerHTML = giftMarketOptions(meta.markets); sel.value = st.market; }
+  }
+  var notes = [];
+  var base = typeof cfg.note === 'function' ? cfg.note(st) : (cfg.note || '');
+  if (base) notes.push(base);
+  if (meta.availableFrom) notes.push(t('ch_since').replace('{d}', fmtDate(meta.availableFrom)));
+  var sec2 = TF_SEC[st.tf] || 0;
+  if (sec2 > 0 && meta.availableFrom != null && meta.availableFrom > now - sec2 + 3600) notes.push(t('ch_short'));
+  // آخر نقطة معروفة بتتسمى بنوعها الحقيقي: حية (ولو جزئية) حتى لو
+  // برّه المدى المعروض، ولقطة لو هي آخر نقطة مسجلة
+  if (meta.liveAt) notes.push(t(meta.partial ? 'ch_partial_at' : 'ch_live_at').replace('{t}', fmtDate(meta.liveAt)));
+  else if (meta.lastAt) notes.push(t(meta.lastIsLive ? (meta.partial ? 'ch_partial_at' : 'ch_live_at') : 'ch_snap_at').replace('{t}', fmtDate(meta.lastAt)));
+  var nt = $('#cpnote');
+  if (nt) { nt.style.display = notes.length ? '' : 'none'; nt.textContent = notes.join(' · '); }
 }
 function drawCP() {
   var tok = ++S.ctok, box = $('#chart');
   if (!box) return;
+  // تصفير هيدر الهدية قبل الجلب: تغيير المدى (tf) بينده drawCP على
+  // طول من غير paintCP، فمن غير التصفير سعر ونسبة المدى اللي فات
+  // يفضلوا باينين تحت المدى الجديد أثناء التحميل ولو الجلب فشل.
+  // وS.lastData بتتصفّر عشان التصدير ما يستخدمش سلسلة مدى قديم
+  // بعنوان المدى الجديد.
+  S.lastData = null;
+  if (S.cp && S.cp.giftChart) {
+    var priceEl = $('#cpprice'), chgEl = $('#cpchg');
+    if (priceEl) priceEl.textContent = '…';
+    if (chgEl) chgEl.innerHTML = '';
+    // نوتة الـmeta القديمة (أقصر من المدى/وقت حي أو لقطة) بتاعة
+    // المدى اللي فات، فبتتمسح مع الهيدر وترجع من meta الجلب الجديد
+    var noteEl = $('#cpnote');
+    if (noteEl) { noteEl.textContent = ''; noteEl.style.display = 'none'; }
+  }
   box.innerHTML = loadingBox();
   S.cp.fetch(S.cpState.tf, S.cpState).then(function (data) {
     if (tok !== S.ctok || !$('#chart')) return;
-    if ((!data || !data.length) && S.cp.autoFallback && !S.cpState.userMode && S.cpState.mode === 'floor' && S.cp.modes.indexOf('sales') >= 0) { // لسه مفيش تاريخ فلور: نعرض المبيعات
-      S.cpState.mode = 'sales'; S.cpState.tf = '1d'; paintCP(); return;
+    var meta = data && data.meta ? data.meta : null;
+    // السوق المختار ملوش سلسلة فعلية: نرجع «كل الأسواق» مرة واحدة
+    // ونعيد الرسم بيها، بدل شارت فاضي بسوق وهمي
+    if (S.cp.giftChart && meta && meta.markets && meta.markets.length &&
+        S.cpState.mode !== 'frag' && meta.markets.indexOf(S.cpState.market) < 0) {
+      S.cpState.market = 'all'; S.cpState.metaMarkets = meta.markets; paintCP(); return;
     }
-    if (data && data.length && S.cp.curToggle && S.cpState.cur === 'usd') data = data.map(function (p) { var r = {}; for (var k in p) r[k] = p[k]; ['open', 'high', 'low', 'close', 'value'].forEach(function (f) { if (typeof r[f] === 'number') r[f] *= Gifts.tonUsd; }); return r; });
-    if ((!data || !data.length) && S.cp.emptyMsg) { S.lastData = null; $('#chart').innerHTML = '<div class="empty">' + esc(S.cp.emptyMsg(S.cpState)) + '</div>'; return; }
-    var sparse = data.length <= 15 && !S.cpState.style && (S.cp.curToggle || S.cp.sparse); // عمليات قليلة: نقط على خط أوضح من شموع مسطحة
-    makeChart($('#chart'), data, sparse ? 'dots' : S.cpState.style === 'line' ? 'area' : S.cp.forceStyle);
+    if (data && data.length && S.cp.curToggle && S.cpState.cur === 'usd') {
+      var converted = data.map(function (p) { var r = {}; for (var k in p) r[k] = p[k]; ['open', 'high', 'low', 'close', 'value'].forEach(function (f) { if (typeof r[f] === 'number') r[f] *= Gifts.tonUsd; }); return r; });
+      converted.meta = meta; data = converted;
+    }
+    var stats = chartStats(data);
+    if (S.cp.giftChart) giftChartMetaUi(data, meta);
+    if (!stats) {
+      // فاضي بصراحة في نفس الوضع والمدى والسوق — مفيش تبديل صامت
+      // للمبيعات ولا لأي مصدر تاني (v154)
+      S.lastData = null;
+      var msg = S.cp.emptyMsg ? S.cp.emptyMsg(S.cpState) : t('no_history');
+      if (meta && meta.lastAt) msg += ' ' + t(meta.lastIsLive ? (meta.partial ? 'ch_partial_at' : 'ch_live_at') : 'ch_snap_at').replace('{t}', fmtDate(meta.lastAt));
+      $('#chart').innerHTML = '<div class="empty">' + esc(msg) + '</div>';
+      return;
+    }
+    // شارت الهدية مساحة دايمًا؛ المبيعات القليلة نقط أوضح من خط موصول
+    var sparse = stats.n <= 15 && S.cp.giftChart && S.cpState.mode === 'sales';
+    var forced = S.cp.giftChart ? (sparse ? 'dots' : 'area')
+      : (stats.n <= 15 && !S.cpState.style && (S.cp.curToggle || S.cp.sparse) ? 'dots'
+        : S.cpState.style === 'line' ? 'area' : S.cp.forceStyle);
+    makeChart($('#chart'), data, forced);
     // نوتة قصّ المحور (v141) بتتضاف على نوتة الصفحة، مش بتمسحها: القمة الفعلية معلنة
     var clipTxt = chartClipNoteTxt(chartRobustRange(data));
     if (sparse || clipTxt) {
@@ -918,13 +1206,20 @@ function drawCP() {
       if (nt) {
         var notes = [];
         if (nt.textContent) notes.push(nt.textContent);
-        if (sparse) notes.push(t('few_pts').replace('{n}', data.length));
+        if (sparse) notes.push(t('few_pts').replace('{n}', stats.n));
         if (clipTxt) notes.push(clipTxt);
         nt.style.display = ''; nt.textContent = notes.join(' ');
       }
     }
   }).catch(function () {
-    if (tok === S.ctok && $('#chart')) $('#chart').innerHTML = errBox('retrychart');
+    if (tok !== S.ctok || !$('#chart')) return;
+    $('#chart').innerHTML = errBox('retrychart');
+    // الجلب فشل: الهيدر ما يفضلش «…» كأنه لسه بيحمّل
+    if (S.cp && S.cp.giftChart) {
+      var priceEl = $('#cpprice'), chgEl = $('#cpchg');
+      if (priceEl) priceEl.textContent = '—';
+      if (chgEl) chgEl.innerHTML = '';
+    }
   });
 }
 
@@ -1262,7 +1557,7 @@ function vSticker(tok) {
       [t('recent_sales'), x.salesAll != null ? nf(x.salesAll, 0) : '—'], ['', '<a href="' + esc(/^https:\/\//i.test(x.url || '') ? x.url : '#') + '" target="_blank" rel="noopener" style="color:var(--accent)">' + (x.chain === 'ton' ? 'GetGems' : 'OpenSea') + ' ↗</a>']);
     chartPage({
       imgHtml: stImg(x, 'lg sq'), title: x.name, price: x.floor != null ? stP(x, x.floor) : '—', chg: x.c1,
-      tfs: ['4h', '1d', '1w', '1M'], tf: '1d', autoFallback: true, sparse: true, fname: x.id, modes: ['floor', 'sales'], mode: 'floor',
+      tfs: ['4h', '1d', '1w', '1M'], tf: '1d', sparse: true, fname: x.id, modes: ['floor', 'sales'], mode: 'floor',
       priceTxt: x.floor != null ? (x.cur === 'ETH' ? fmtPrice(x.floor) + ' ETH' : '💎 ' + nf(x.floor, 2)) : '', imgUrls: function () { return x.img ? [Gifts.thumb(x.img, 256, 'png')] : []; },
       subTxt: function (st) { return t('mode_' + st.mode) + ' · ' + x.cur; },
       fetch: function (tf, st) { return stSeries(x, tf, st.mode); },
@@ -1352,7 +1647,10 @@ function liveFloor(g) {
 }
 /* فلور النموذج الحي عند فتح صفحة النموذج (2026-12-28): كان بيقرأ
    floors.json القديم الناقص أو see بس، فطلع غلط أو «—». بحث حي
-   بنفس عقد liveFloor، صفوف متتحققة باسم النموذج، كاش 60 ثانية. */
+   بنفس عقد liveFloor، صفوف متتحققة باسم النموذج، كاش 60 ثانية.
+   الأساس معلن: أقل عرض حي بين الأسواق اللي ردّت (بما فيها onchain).
+   سوق وقع في البحث (r.errs) = النتيجة جزئية وبتتخزن partial عشان
+   نقطة الشارت وصف الـOverview يتسمّوا جزئي، زي فلور المجموعة. */
 var LMF = {};
 function liveModelFloor(g, model) {
   if (!g || !model || !apiOn() || Gifts.mode !== 'live') return Promise.resolve(false);
@@ -1361,18 +1659,19 @@ function liveModelFloor(g, model) {
   var p = apiPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [], symbols: [], number: '' })
     .then(function (r) {
       if (!r || !r.ok || !r.data) return false;
-      var mk = {}, best = null;
+      var mk = {}, best = null, partial = false;
       Object.keys(GS_MKN).forEach(function (k) {
+        if (r.errs && r.errs[k]) partial = true;
         var mn = null;
         (r.data[k] || []).forEach(function (x) {
           var pr = x && +x[5];
-          if (pr > 0 && String(x[2] || '').toLowerCase() === String(model).toLowerCase() && (mn == null || pr < mn)) mn = pr;
+          if (isFinite(pr) && pr > 0 && String(x[2] || '').toLowerCase() === String(model).toLowerCase() && (mn == null || pr < mn)) mn = pr;
         });
         if (mn != null) { mk[k] = mn; if (!best || mn < mk[best]) best = k; }
       });
       if (!best) return false;
       g._lmf = g._lmf || {};
-      g._lmf[model] = { floor: mk[best], mk: mk, best: best, at: Date.now() };
+      g._lmf[model] = { floor: mk[best], mk: mk, best: best, at: Date.now(), partial: partial ? 1 : 0 };
       return true;
     }).catch(function () { return false; });
   LMF[key] = { at: Date.now(), p: p };
@@ -4128,9 +4427,13 @@ function renderVolTab(g, model) {
 function giftChartCfg(g, o) {
   var modes = ['floor', 'sales'].concat(!o.isModel && g.points && g.points.length > 1 ? ['frag'] : []);
   return {
-    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>', title: o.name, sub: !o.isModel && g.supply ? fmtBig(g.supply) : '', price: o.floor != null ? gv(o.floor) : t('no_listings_yet'), chg: o.floor != null ? o.chg : null,
-    tfs: GTFS2, tf: '1W', curToggle: true, autoFallback: true, fname: g.name + (o.isModel ? '-' + o.model : ''), modes: modes, mode: modes[0], markets: true,
-    hideMkt: o.isModel ? ['floor', 'frag'] : ['frag'], ovAsync: o.ovAsync,
+    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>', title: o.name,
+    // الندرة بتتوصل للهيدر فعلًا (كانت بتتحسب في vGift وتضيع هنا)
+    sub: o.isModel ? (o.rarity || '') : (g.supply ? fmtBig(g.supply) : ''),
+    price: o.floor != null ? gv(o.floor) : t('no_listings_yet'), chg: o.floor != null ? o.chg : null,
+    giftChart: true, isModel: !!o.isModel,
+    tfs: GTFS2, tf: '1W', curToggle: true, fname: g.name + (o.isModel ? '-' + o.model : ''), modes: modes, mode: modes[0], markets: true,
+    ovAsync: o.ovAsync,
     priceTxt: o.floor != null ? (S.cur === 'gem' ? '💎 ' + nf(o.floor, 2) : '$' + nf(o.floor * Gifts.tonUsd, 2)) : '',
     imgUrls: function () { return Gifts.exportImgs(g, o.isModel ? o.model : null); },
     subTxt: function (st) { return t('mode_' + st.mode) + (st.mode !== 'frag' ? ' · ' + mktName(st.market) : ''); },
@@ -4182,7 +4485,7 @@ function vGift(tok) {
       var name = g.name, floor = g.floor, chg = g.change, rar = null, lst = null, isModel = false;
       if (ms) { var m = ms.find(function (x) { return x.name === S.view.model; }); if (m) { isModel = true; name = g.name + ' · ' + m.name; floor = m.floor; chg = m.change; rar = m.tier ? TIERN[m.tier] : m.rarity; lst = m.listings; if (floor == null && fb) { floor = fb[1]; }
         var lm = g._lmf && g._lmf[m.name];
-        if (lm && Date.now() - lm.at < 120000) { floor = lm.floor; m.floor = lm.floor; m.mk = lm.mk; m.best = lm.best; m.live = true; m.src = 'live'; }
+        if (lm && Date.now() - lm.at < 120000) { floor = lm.floor; m.floor = lm.floor; m.mk = lm.mk; m.best = lm.best; m.live = true; m.src = 'live'; m.partial = lm.partial ? 1 : 0; m.liveAt = lm.at; }
       } }
       var mkKeys = !isModel && g.markets && Gifts.mode === 'live' ? Object.keys(g.markets).filter(function (k) { var m = g.markets[k]; return m && typeof m === 'object' && m.p > 0; }) : [];
       var hasMk = mkKeys.length > 0 && g.best && mkKeys.indexOf(g.best) >= 0;
@@ -4209,6 +4512,7 @@ function vGift(tok) {
           });
           var ps2 = Object.keys(mObj.mk || {}).map(function (k) { return mObj.mk[k]; }).filter(function (p) { return p > 0; });
           if (ps2.length > 1) ov.push([t('spread'), pill((Math.max.apply(null, ps2) - Math.min.apply(null, ps2)) / Math.min.apply(null, ps2) * 100)]);
+          if (mObj.liveAt) ov.push([t('upd'), t(mObj.partial ? 'floor_partial_at' : 'floor_live_at').replace('{t}', floorTimeTxt(mObj.liveAt))]);
           if (floor != null && chg != null) ov.push([t('change24'), pill(chg)]);
         }
         if (rar != null) ov.push([t('rarity'), typeof rar === 'string' ? rar : (Math.round(rar) / 10) + '%']);
@@ -4244,9 +4548,11 @@ function vGift(tok) {
       var mks = isModel ? (mObj && mObj.mk) : (g.markets ? Object.keys(g.markets).reduce(function (o, k) { var m = g.markets[k]; if (m && typeof m === 'object' && m.p > 0) o[k] = m.p; return o; }, {}) : null);
       if (mks) Object.keys(mks).filter(function (k) { return mks[k] > 0; }).sort(function (x, y) { return mks[x] - mks[y]; }).slice(0, 5).forEach(function (k) { cardRows.push([Gifts.marketLabel[k] || k, '💎 ' + nf(mks[k], 2)]); });
       var cardInfo = { title: g.name, sub: isModel ? mdl : '', g: g, model: isModel ? mdl : null, price: floor, chg: floor != null ? chg : null, rows: cardRows };
-      if (Gifts.mode === 'live') { var cfgG = giftChartCfg(g, { name: name, floor: floor, chg: chg, isModel: isModel, model: mdl, ov: ov, ovAsync: ovAsync }); cfgG.card = cardInfo; return chartPage(cfgG); }
+      if (Gifts.mode === 'live') { var cfgG = giftChartCfg(g, { name: name, floor: floor, chg: chg, isModel: isModel, model: mdl, ov: ov, ovAsync: ovAsync, rarity: rar == null ? '' : (typeof rar === 'string' ? rar : (Math.round(rar) / 10) + '%') }); cfgG.card = cardInfo; return chartPage(cfgG); }
       chartPage({
         imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(isModel ? S.view.model : '') + '">' + gImg(g, isModel ? S.view.model : null, 'lg sq') + '</span>', title: name, price: floor != null ? gv(floor) : t('no_listings_yet'), chg: floor != null ? chg : null, tfs: GTFS, tf: '1d', fname: g.name,
+        // وضع اللقطات (مش giftChart): priceTxt لهيدر التصدير زي giftChartCfg
+        priceTxt: floor != null ? (S.cur === 'gem' ? '💎 ' + nf(floor, 2) : '$' + nf(floor * Gifts.tonUsd, 2)) : '',
         fetch: function (tf) { return Gifts.chart(g.id, S.view.model || '', tf, floor); },
         isFav: function () { return S.favG.indexOf(g.id) >= 0; }, toggleFav: function () { toggle(S.favG, g.id, 'favG'); },
         forceStyle: Gifts.mode === 'live' ? 'area' : null, // المصدر لقطات يومية: خط حقيقي أصدق من شموع مصطنعة
@@ -4596,6 +4902,52 @@ function paintProfile() {
     '<div class="tabs">' + tabs + '</div>' + body;
   wcBind(); wcFetchBal();
 }
+/* دمج سلاسل المحفظة على محور زمني موحّد (آخر قيمة معروفة تتكرر لو
+   ناقصة، وأول قيمة حقيقية بتملأ قبل بدايتها). حارس v154: نقاط
+   الـwhitespace {time} بتاعة فجوات الشارت وشموع NaN/Infinity عمرها
+   ما تدخل الجمع — لا بتكتب فوق آخر قيمة حقيقية ولا بتحوّل المجموع
+   NaN. وحيازة بكمية موجبة من غير شمعة حقيقية واحدة (أو كمية غير
+   صالحة) ما بتتسقطش بصمت: المجموع ساعتها ناقص وغلط، فالنتيجة
+   فاضية بصراحة. كمية صفر بس هي اللي مساهمتها صفر فعلًا وبتتخطى. */
+function pfMergeSeries(all, items) {
+  var series = (all || []).map(function (arr) {
+    return (arr || []).filter(function (c) { return c && isFinite(c.time); })
+      .slice().sort(function (a, b) { return a.time - b.time; });
+  });
+  var firstReal = series.map(function (arr) {
+    for (var i = 0; i < arr.length; i++) if (chartCandleOk(arr[i])) return arr[i];
+    return null;
+  });
+  var qty = series.map(function (arr, k) { return items && items[k] ? +items[k].qty : NaN; });
+  for (var k = 0; k < series.length; k++) {
+    if (qty[k] === 0) continue;
+    if (!isFinite(qty[k]) || qty[k] < 0 || !firstReal[k]) return [];
+  }
+  var times = {};
+  series.forEach(function (arr, k) {
+    if (qty[k] === 0) return;
+    arr.forEach(function (c) { times[c.time] = 1; });
+  });
+  var ts = Object.keys(times).map(Number).sort(function (a, b) { return a - b; });
+  var idx = series.map(function () { return 0; });
+  var last = series.map(function () { return null; });
+  var out = [];
+  ts.forEach(function (tm) {
+    var o = { time: tm, open: 0, high: 0, low: 0, close: 0 }, n = 0;
+    series.forEach(function (arr, k) {
+      if (qty[k] === 0) return;
+      while (idx[k] < arr.length && arr[idx[k]].time <= tm) {
+        if (chartCandleOk(arr[idx[k]])) last[k] = arr[idx[k]];
+        idx[k]++;
+      }
+      var c = last[k] || firstReal[k];
+      o.open += c.open * qty[k]; o.high += c.high * qty[k];
+      o.low += c.low * qty[k]; o.close += c.close * qty[k]; n++;
+    });
+    if (n && chartCandleOk(o)) out.push(o);
+  });
+  return out;
+}
 function vPortfolio(tok) {
   getGifts().then(function () {
     if (tok !== S.tok) return;
@@ -4603,24 +4955,14 @@ function vPortfolio(tok) {
     var total = items.reduce(function (a, it) { return a + itemValue(it); }, 0);
     chartPage({
       img: Gifts.img('Portfolio'), sq: true, title: t('portfolio_chart'), price: gv(total), chg: 0, tfs: GTFS, tf: '1d', fname: 'portfolio',
+      // priceTxt لهيدر صورة التصدير (المسارين): من غيرها المحفظة
+      // كانت بتتصدّر بسعر فاضي في exportChart
+      priceTxt: S.cur === 'gem' ? '💎 ' + nf(total, 2) : '$' + nf(total * Gifts.tonUsd, 2),
       shareText: t('portfolio_chart') + ' — ' + '💎 ' + nf(total, 2),
       fetch: function (tf) {
         if (!items.length) return Promise.resolve([]);
         return Promise.all(items.map(function (it) { var g = giftById(it.gid); return Gifts.chart(it.gid, '', tf, g.floor); })).then(function (all) {
-          // دمج السلاسل على محور زمني موحّد (آخر قيمة معروفة تتكرر لو ناقصة)
-          var times = {};
-          all.forEach(function (arr) { arr.forEach(function (c) { times[c.time] = 1; }); });
-          var ts = Object.keys(times).map(Number).sort(function (a, b) { return a - b; });
-          var idx = all.map(function () { return 0; }), last = all.map(function () { return null; });
-          return ts.map(function (tm) {
-            var o = { time: tm, open: 0, high: 0, low: 0, close: 0 };
-            all.forEach(function (arr, k) {
-              while (idx[k] < arr.length && arr[idx[k]].time <= tm) { last[k] = arr[idx[k]]; idx[k]++; }
-              var c = last[k] || arr[0]; if (!c) return;
-              var q = items[k].qty; o.open += c.open * q; o.high += c.high * q; o.low += c.low * q; o.close += c.close * q;
-            });
-            return o;
-          });
+          return pfMergeSeries(all, items);
         });
       }
     });
@@ -4932,7 +5274,7 @@ var A = {
   tkdel: function (v) { apiPost('/api/track', { action: 'del', index: +v }).then(paintTkList); },
   aldel: function (v) { apiPost('/api/alerts', { action: 'del', index: +v }).then(paintAlertList); },
   expshare: function () { try { navigator.share({ files: [S.expFile], title: CONFIG.BRAND }); } catch (e) {} },
-  cpmode: function (v) { S.cpState.mode = v; S.cpState.userMode = true; paintCP(); },
+  cpmode: function (v) { S.cpState.mode = v; S.cpState.userMode = true; S.cpState.metaMarkets = null; if (v === 'frag' || (S.cp && S.cp.isModel)) S.cpState.market = 'all'; paintCP(); },
   cpcur: function (v) { S.cpState.cur = v; paintCP(); },
   cpstyle: function (v) { S.cpState.style = v; paintCP(); },
   cpmkt: function (v) { S.cpState.market = v; S.cpState.sn = 40; paintCP(); },
@@ -5700,12 +6042,49 @@ function exportMap() {
     showImage(cv, CONFIG.BRAND + '-map.png');
   });
 }
-function exportChart() {
-  if (!window.LightweightCharts) { loadLWC().then(function (ok) { if (ok) exportChart(); }); return; }
-  var data = S.lastData, cfg = S.cp, st = S.cpState;
-  if (!data || !data.length || !cfg) return;
+/* تصدير من غير مكتبة الشارت (CDN واقع): نفس هيدر exportChart
+   بالظبط — الهدية سعرها ونسبتها من السلسلة المعروضة (GRAM/USD
+   حسب st.cur)، وغير الهدية cfg.priceTxt وcfg.chg بتوع صفحتها
+   (عملة/سهم $، ستيكر ETH بـETH) — مش 💎 على الكل. والرسم SVG
+   المحلي بيتحوّل صورة على الكانفس */
+function exportChartFallback() {
+  var data = S.lastData, cfg = S.cp, st = S.cpState, stats = chartStats(data);
+  if (!stats || !cfg) return;
   modal('<div class="loading">' + t('generating') + '</div>');
-  var W = 1280, H = 760, dark = S.theme !== 'light';
+  var W = 1280, H = 760, head = 150;
+  var svg = svgChartHtml(data, W, H).replace('class="svgchart"', 'xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"');
+  var url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  var im = new Image();
+  im.onload = function () {
+    var cv = document.createElement('canvas'); cv.width = W; cv.height = H + head;
+    var c = cv.getContext('2d');
+    c.fillStyle = '#0b1220'; c.fillRect(0, 0, W, H + head);
+    c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = '#fff'; c.font = '800 40px ' + FONT;
+    c.fillText(fitText(c, cfg.title + (cfg.sub ? ' · ' + cfg.sub : ''), W - 380), 28, 70);
+    var priceTxt = cfg.giftChart && stats ? (st.cur === 'usd' ? '$' + nf(stats.last, 2) : '💎 ' + nf(stats.last, 2)) : (cfg.priceTxt || '');
+    var chgTxt = cfg.giftChart ? (stats ? stats.chg : null) : cfg.chg;
+    c.font = '700 34px ' + FONT; c.fillText(priceTxt, 28, 114);
+    if (chgTxt != null) {
+      c.fillStyle = chgTxt >= 0 ? '#22c55e' : '#ef4444'; c.font = '700 28px ' + FONT;
+      c.fillText((chgTxt > 0 ? '+' : '') + Number(chgTxt).toFixed(2) + '%', 28 + c.measureText(priceTxt).width + 18, 114);
+    }
+    c.textAlign = 'right'; c.fillStyle = '#8e8e93'; c.font = '600 26px ' + FONT;
+    c.fillText(((cfg.subTxt ? cfg.subTxt(st) : '') + ' · ' + (TF_LABEL[st.tf] || st.tf || '')), W - 28, 70);
+    c.drawImage(im, 0, head, W, H);
+    c.textAlign = 'left'; c.fillStyle = 'rgba(255,255,255,.35)'; c.font = '800 26px ' + FONT;
+    c.fillText(CONFIG.BRAND, 28, head + H - 22);
+    URL.revokeObjectURL(url);
+    showImage(cv, CONFIG.BRAND + '-' + (cfg.fname || 'chart') + '.png');
+  };
+  im.onerror = function () { URL.revokeObjectURL(url); modal('<h3>' + t('error') + '</h3><div class="btns"><button class="btn ghost" data-act="mclose">' + t('done') + '</button></div>'); };
+  im.src = url;
+}
+function exportChart() {
+  if (!window.LightweightCharts) { loadLWC().then(function (ok) { if (ok) exportChart(); else exportChartFallback(); }); return; }
+  var data = S.lastData, cfg = S.cp, st = S.cpState;
+  if (!data || !chartStats(data) || !cfg) return;
+  modal('<div class="loading">' + t('generating') + '</div>');
+  var W = 1280, H = 760, dark = cfg.giftChart || S.theme !== 'light';
   var div = document.createElement('div'); div.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + W + 'px;height:' + H + 'px';
   document.body.appendChild(div);
   var chart = LightweightCharts.createChart(div, {
@@ -5728,12 +6107,16 @@ function exportChart() {
       var x0 = 28 * sc;
       if (im) { c.save(); rr(c, x0, 28 * sc, 94 * sc, 94 * sc, 20 * sc); c.clip(); c.drawImage(im, x0, 28 * sc, 94 * sc, 94 * sc); c.restore(); x0 += 114 * sc; }
       c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = dark ? '#fff' : '#111'; c.font = '800 ' + 40 * sc + 'px ' + FONT;
-      c.fillText(fitText(c, cfg.title, cv.width - x0 - 330 * sc), x0, 70 * sc);
-      c.font = '700 ' + 34 * sc + 'px ' + FONT; c.fillText(cfg.priceTxt || '', x0, 114 * sc);
-      var pw = c.measureText(cfg.priceTxt || '').width;
-      if (cfg.chg != null) { c.fillStyle = cfg.chg >= 0 ? '#22c55e' : '#ef4444'; c.font = '700 ' + 28 * sc + 'px ' + FONT; c.fillText((cfg.chg > 0 ? '+' : '') + Number(cfg.chg).toFixed(2) + '%', x0 + pw + 18 * sc, 114 * sc); }
+      c.fillText(fitText(c, cfg.title + (cfg.giftChart && cfg.sub ? ' · ' + cfg.sub : ''), cv.width - x0 - 330 * sc), x0, 70 * sc);
+      // شارت الهدية: سعر الصورة ونسبتها من السلسلة المعروضة زي الهيدر
+      var stats = chartStats(data);
+      var priceTxt = cfg.giftChart && stats ? (st.cur === 'usd' ? '$' + nf(stats.last, 2) : '💎 ' + nf(stats.last, 2)) : (cfg.priceTxt || '');
+      var chgTxt = cfg.giftChart ? (stats ? stats.chg : null) : cfg.chg;
+      c.font = '700 ' + 34 * sc + 'px ' + FONT; c.fillText(priceTxt, x0, 114 * sc);
+      var pw = c.measureText(priceTxt).width;
+      if (chgTxt != null) { c.fillStyle = chgTxt >= 0 ? '#22c55e' : '#ef4444'; c.font = '700 ' + 28 * sc + 'px ' + FONT; c.fillText((chgTxt > 0 ? '+' : '') + Number(chgTxt).toFixed(2) + '%', x0 + pw + 18 * sc, 114 * sc); }
       c.textAlign = 'right'; c.fillStyle = dark ? '#8e8e93' : '#666'; c.font = '600 ' + 26 * sc + 'px ' + FONT;
-      var sub = (cfg.subTxt ? cfg.subTxt(st) : '') + (st.tf ? ' · ' + st.tf : '');
+      var sub = (cfg.subTxt ? cfg.subTxt(st) : '') + (st.tf ? ' · ' + (TF_LABEL[st.tf] || st.tf) : '');
       c.fillText(fitText(c, sub, 300 * sc), cv.width - 28 * sc, 70 * sc);
       c.fillText(new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }), cv.width - 28 * sc, 112 * sc);
       c.drawImage(shot, 0, head);
@@ -5748,8 +6131,8 @@ function exportChart() {
         c.fillText(clipTxt, 30 * sc, head + 35 * sc);
         c.restore();
       }
-      c.save(); c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = dark ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.12)'; c.font = '800 ' + 70 * sc + 'px ' + FONT;
-      var bw = 70 * sc * 1.3 + c.measureText('@' + CONFIG.BRAND).width; drawBrand(c, (cv.width - bw) / 2, head + shot.height / 2, 70 * sc, 0.18); c.restore();
+      c.save(); c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = dark ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.3)'; c.font = '800 ' + 26 * sc + 'px ' + FONT;
+      drawBrand(c, 28 * sc, head + shot.height - 26 * sc, 26 * sc, 0.4); c.restore();
       showImage(cv, CONFIG.BRAND + '-' + (cfg.fname || 'chart') + '.png');
     });
   });

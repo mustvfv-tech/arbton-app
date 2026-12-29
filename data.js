@@ -410,34 +410,93 @@
     return out;
   }
   function mkey(m) { m = String(m || '').toLowerCase(); return m === 'telegram' ? 'tg' : m; }
+  /* v154: أسواق تاريخ الفلور الفعلية بس. h.l ملوث (بيشيل Tonnel قديم
+     واقف) فممنوع يتقرأ: «كل الأسواق» بتتحسب هنا min(portals, mrkt, tg)
+     عند كل لقطة. GetGems تاريخه ميت فمش سوق شارت. الموديل تاريخه
+     h.md[model] وهو min كل الأسواق بس — مفيش تاريخ موديل لكل سوق،
+     فالموديل «كل الأسواق» فقط وأي سوق تاني بيرجع فاضي بصراحة. */
+  const CHART_MARKETS = ['portals', 'mrkt', 'tg'];
   function floorPoints(h, market, model) {
-    const arr = model ? (h.md && h.md[model]) : (market === 'all' ? h.l : h[market]);
     const out = [];
-    if (!arr || !h.t) return out;
-    for (let i = 0; i < h.t.length; i++) if (arr[i] > 0) out.push({ t: h.t[i], v: arr[i] });
+    if (!h || !h.t) return out;
+    if (model) {
+      if (market && market !== 'all') return out;
+      const arr = h.md && h.md[model];
+      if (!arr) return out;
+      for (let i = 0; i < h.t.length; i++) if (arr[i] > 0) out.push({ t: h.t[i], v: arr[i] });
+      return out;
+    }
+    if (market && market !== 'all') {
+      if (CHART_MARKETS.indexOf(market) < 0) return out;
+      const arr = h[market];
+      if (!arr) return out;
+      for (let i = 0; i < h.t.length; i++) if (arr[i] > 0) out.push({ t: h.t[i], v: arr[i] });
+      return out;
+    }
+    for (let i = 0; i < h.t.length; i++) {
+      let mn = null;
+      for (let j = 0; j < CHART_MARKETS.length; j++) {
+        const a = h[CHART_MARKETS[j]], v = a && a[i];
+        if (v > 0 && (mn == null || v < mn)) mn = v;
+      }
+      if (mn != null) out.push({ t: h.t[i], v: mn });
+    }
     return out;
   }
-  // نقطة الشارت الحية (v146): آخر نقطة في شارت الفلور كانت من
-  // لقطات التاريخ بس، فالشارت ممكن ينتهي عند فلور قديم والصفحة
-  // عارضة فلور حي مختلف. النقطة الحية من نفس مصدر الفلور المعروض:
-  // سوق بعينه = سعره الحي/tape بوقته، والكل = g.floor بوقت أقدم
-  // سوق مساهم (floorAt). مفيش نقطة للموديلات (مفيش فلور موديل حي
-  // على كائن المجموعة)، ولا من لقطة snapshot، ولا بوقت مستقبلي.
+  // الأسواق اللي ليها سلسلة فعلية في ملف التاريخ (للمنتقي: مفيش سوق فاضي)
+  function floorMarkets(h, model) {
+    if (model) return floorPoints(h, 'all', model).length ? ['all'] : [];
+    const out = [];
+    if (floorPoints(h, 'all', null).length) out.push('all');
+    CHART_MARKETS.forEach(function (m) { if (floorPoints(h, m, null).length) out.push(m); });
+    return out;
+  }
+  /* فجوات التاريخ بتتكسر مش بتتوصل بخط مستقيم مزيف: أي bucket ناقص
+     بين أول وآخر شمعة بيتحط whitespace {time} فالمكتبة بتقطع الخط
+     والمساحة عنده. سقف عدد عشان فجوة سنين بخطوة صغيرة متولّعش DOM. */
+  function withGaps(candles, step) {
+    if (!candles || candles.length < 2 || !(step > 0)) return candles || [];
+    const out = [candles[0]];
+    for (let i = 1; i < candles.length; i++) {
+      const prev = candles[i - 1].time, cur = candles[i].time;
+      if (cur - prev > step * 1.5) {
+        for (let t = prev + step; t < cur && out.length < 4000; t += step) out.push({ time: t });
+      }
+      out.push(candles[i]);
+    }
+    return out;
+  }
+  // نقطة الشارت الحية (v146، اتوسعت v154 للموديل): آخر نقطة في شارت
+  // الفلور كانت من لقطات التاريخ بس، فالشارت ممكن ينتهي عند فلور قديم
+  // والصفحة عارضة فلور حي مختلف. النقطة الحية من نفس مصدر الفلور
+  // المعروض: سوق بعينه = سعره الحي/tape بوقته، والكل = g.floor بوقت
+  // أقدم سوق مساهم (floorAt)، والموديل = g._lmf[model] من البحث الحي
+  // عند فتح صفحة الموديل (كل الأسواق بس، زي تاريخه). أساس النقطة
+  // الحية للموديل هو أقل عرض حي بين الأسواق اللي ردّت فعلًا (بما فيها
+  // onchain)، وده معلن في نوتة الشارت لأنه أوسع من أساس التاريخ
+  // المسجل؛ ولو سوق وقع في البحث (errs) النقطة جزئية وبتتسمى كده.
+  // مفيش نقطة من لقطة snapshot متلبسة حي، ولا بوقت مستقبلي.
   function liveFloorPoint(g, market, model, nowSec) {
-    if (!g || model) return null;
+    if (!g) return null;
     const now = nowSec || Math.floor(Date.now() / 1000);
-    let v = null, atMs = null;
-    if (market && market !== 'all') {
+    let v = null, atMs = null, partial = false;
+    if (model) {
+      if (market && market !== 'all') return null;
+      const lm = g._lmf && g._lmf[model];
+      if (!lm || !isFinite(lm.floor) || !(lm.floor > 0) || !lm.at) return null;
+      v = lm.floor; atMs = lm.at; partial = !!lm.partial;
+    } else if (market && market !== 'all') {
+      if (CHART_MARKETS.indexOf(market) < 0) return null;
       const m = g.markets && g.markets[market];
-      if (!m || !(m.p > 0) || !(m.live || m.tape) || m.stale) return null;
+      if (!m || !isFinite(m.p) || !(m.p > 0) || !(m.live || m.tape) || m.stale) return null;
       v = m.p; atMs = m.at || g.floorAt;
     } else {
-      if (!g.floorLive || !(g.floor > 0)) return null;
-      v = g.floor; atMs = g.floorAt;
+      if (!g.floorLive || !isFinite(g.floor) || !(g.floor > 0)) return null;
+      v = g.floor; atMs = g.floorAt; partial = !!g.floorPartial;
     }
     const t = Math.floor((+atMs || 0) / 1000);
     if (!t || t > now + 120) return null;
-    return { t: t, v: v };
+    return { t: t, v: v, live: 1, partial: partial ? 1 : 0 };
   }
   function salesPoints(sj, market, model) {
     return sj.s.filter(function (x) { return x[1] > 0 && (market === 'all' || mkey(x[2]) === market) && (!model || x[4] === model); })
@@ -964,25 +1023,79 @@
     supplySeed: function (g) { return supplySeedOf(g && (g.official || g.name)); },
     hist: function (g) { return dataGet('h/' + norm(g.official || g.name) + '.json'); },
     sales: function (g) { return dataGet('sales/' + norm(g.official || g.name) + '.json'); },
-    // الفريمات زي المرجع: مدى زمني (1D…All) وكل مدى له حجم شمعة مناسب
+    // الفريمات زي المرجع: مدى زمني (24H…All) وكل مدى له حجم شمعة مناسب.
+    // v154: النتيجة مصفوفة شموع وعليها meta صريحة للواجهة: أول تاريخ
+    // متاح فعليًا (availableFrom)، آخر نقطة معروفة ووقتها، النقطة
+    // الحية ووقتها وهل هي جزئية، والأسواق اللي ليها سلسلة فعلية.
+    // availableFrom وlastAt عالميين (من السلسلة الكاملة قبل قصّ
+    // المدى، وlastAt بيشمل النقطة الحية لو هي الأحدث) — مش من المدى
+    // المعروض: مدى فاضي (آخر نقطة أقدم من نافذته) لازم يعرف آخر وقت
+    // فعلي عشان يتعطّل ويتسمى بوقته، وpoints بس هي عدد المدى.
+    // lastIsLive بيقول إن آخر نقطة معروفة حية حتى لو برّه المدى
+    // المعروض، فالواجهة ما تسميهاش لقطة بالغلط.
     series: async function (g, o) {
       const R = { '1D': [86400, 1800], '1W': [604800, 7200], '1M': [2592000, 86400], '3M': [7776000, 86400], '6M': [15552000, 172800], '1Y': [31536000, 259200], 'All': [0, 0] };
       const r = R[o.tf] || R['1M'], now = Math.floor(Date.now() / 1000), from = r[0] ? now - r[0] : 0;
       const cut = pts => pts.filter(p => p.t >= from);
       const stepFor = pts => r[1] || (pts.length && pts[pts.length - 1].t - pts[0].t > 5184000 ? 604800 : 86400);
-      if (o.mode === 'frag') { const c = toCandles(g.points || [], (o.tf === '1Y' || o.tf === 'All') ? '1w' : '1d'); return c.filter(x => x.time >= from); }
+      const meta = { availableFrom: null, lastAt: null, lastIsLive: 0, liveAt: null, partial: 0, markets: ['all'], points: 0, mode: o.mode, market: o.market || 'all', model: o.model || '' };
+      const finish = function (candles, step, breakGaps) {
+        const out = breakGaps ? withGaps(candles, step) : candles;
+        const real = candles.filter(function (x) { return isFinite(x.close) && x.close > 0; });
+        meta.points = real.length;
+        // lastAt عالمي واتحسب قبل القصّ؛ ده بس احتياطي لو فرع نسيه
+        if (meta.lastAt == null && real.length) meta.lastAt = real[real.length - 1].time;
+        out.meta = meta;
+        return out;
+      };
+      if (o.mode === 'frag') {
+        const all = toCandles(g.points || [], (o.tf === '1Y' || o.tf === 'All') ? '1w' : '1d')
+          .filter(function (x) { return isFinite(x.close) && x.close > 0; });
+        if (all.length) { meta.availableFrom = all[0].time; meta.lastAt = all[all.length - 1].time; }
+        const c = all.filter(x => x.time >= from);
+        return finish(c, (o.tf === '1Y' || o.tf === 'All') ? 604800 : 86400, true);
+      }
       if (o.mode === 'floor') {
         const h = await G.hist(g);
-        const pts = cut(h ? floorPoints(h, o.market, o.model) : []);
+        const full = h ? floorPoints(h, o.market, o.model) : [];
+        meta.markets = h ? floorMarkets(h, o.model) : ['all'];
+        // مفيش سلسلة مسجلة في أي سوق: المنتقي «كل الأسواق» بس (فاضي
+        // بصراحة أو نقطة حية)، مش قائمة فاضية تسيب منتقي قديم عارض
+        // أسواق ميتة وتمنع الرجوع لـ«الكل» في الواجهة
+        if (!meta.markets.length) meta.markets = ['all'];
+        if (full.length) { meta.availableFrom = full[0].t; meta.lastAt = full[full.length - 1].t; }
+        const pts = cut(full);
         // النقطة الحية في آخر الشارت بوقتها الحقيقي: بتندمج في
         // آخر شمعة لو نفس الـbucket، أو تعمل شمعة أخيرة لو أحدث.
-        // أقدم من آخر نقطة تاريخ = ما بتتضافش (مفيش رجوع بالزمن).
+        // أقدم من آخر نقطة تاريخ = ما بتتضافش (مفيش رجوع بالزمن)،
+        // وساعتها آخر نقطة لقطة قديمة وبتتسمى بوقتها في الواجهة.
+        // ولو هي أحدث نقطة معروفة بس برّه المدى المختار، lastAt
+        // العالمي بياخد وقتها (المدى الأوسع اللي يشملها ما يتعطّلش).
         const live = liveFloorPoint(g, o.market, o.model, now);
-        if (live && live.t >= from && (!pts.length || live.t > pts[pts.length - 1].t)) pts.push(live);
-        return toOHLC(pts, stepFor(pts), true);
+        if (live && (meta.lastAt == null || live.t > meta.lastAt)) {
+          meta.lastAt = live.t; meta.lastIsLive = 1; meta.partial = live.partial;
+          if (meta.availableFrom == null) meta.availableFrom = live.t;
+        }
+        if (live && live.t >= from && (!pts.length || live.t > pts[pts.length - 1].t)) {
+          pts.push(live); meta.liveAt = live.t; meta.partial = live.partial;
+        }
+        const step = stepFor(pts);
+        return finish(toOHLC(pts, step, true), step, true);
       }
-      const s = await G.sales(g); if (!s) return [];
-      const pts = cut(salesPoints(s, o.market, o.model)); return toOHLC(pts, stepFor(pts), false);
+      const s = await G.sales(g);
+      if (!s) { const empty = []; empty.meta = meta; return empty; }
+      const fullSales = salesPoints(s, o.model ? 'all' : o.market, o.model);
+      if (fullSales.length) { meta.availableFrom = fullSales[0].t; meta.lastAt = fullSales[fullSales.length - 1].t; }
+      // منتقي المبيعات: أسواق الشارت اللي ليها مبيعات مسجلة فعلًا،
+      // والموديل «كل الأسواق» بس في كل الأوضاع (زي تاريخ فلوره)
+      meta.markets = o.model ? ['all'] : ['all'].concat(CHART_MARKETS.filter(function (m) {
+        return s.s.some(function (x) { return x[1] > 0 && mkey(x[2]) === m && (!o.model || x[4] === o.model); });
+      }));
+      const pts = cut(fullSales);
+      const step = stepFor(pts);
+      // المبيعات أحداث متقطعة بطبيعتها: مفيش كسر فجوات، والنقط
+      // القليلة بتتعرض نقط في الواجهة بدل خط موصول مزيف
+      return finish(toOHLC(pts, step, false), step, false);
     },
     salesRows: async function (g, market, model) {
       const s = await G.sales(g);
@@ -997,7 +1110,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS }
   };
   window.Gifts = G;
   window.Crypto = Crypto;
