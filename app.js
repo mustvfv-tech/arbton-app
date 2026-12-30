@@ -188,7 +188,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=168" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=168';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=169" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=169';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {
@@ -3728,8 +3728,22 @@ function paintGem() {
   bkMount(); applyBd(); bdColors().then(applyBd);
 }
 /* ---- تقييم هدية برابطها ---- */
-var AP = { busy: false, res: null, err: '' };
-function vApr(tok) { $('#view').innerHTML = loadingBox(); getGifts().then(function () { if (tok === S.tok) paintApr(); }); }
+/* v169: slug بيتحفظ عشان الخانة تتملى بيه (رابط عميق n_ أو إعادة
+   محاولة)، وrid رقم تشغيل: نتيجة تشغيل قديم ما تكتبش فوق تشغيل أحدث. */
+var AP = { busy: false, res: null, err: '', slug: '', rid: 0 };
+function vApr(tok) {
+  // v169: نرسم صفحة التقييم فورًا (بالـslug لو جاي من رابط عميق)
+  // بدل تعليقها على getGifts؛ القائمة بتوصل في الخلفية وبنعيد
+  // الرسم بس لو فيه حالة معروضة أو الخانة لسه فاضية، عشان ما
+  // نمسحش كتابة المستخدم. فشل القائمة ما بيعلّقش الصفحة:
+  // aprRun نفسه بيحسمه بخطأ صريح + زرار إعادة محاولة.
+  paintApr();
+  getGifts().then(function () {
+    if (tok !== S.tok || !S.view || S.view.type !== 'apr') return;
+    var el = $('#ap_link');
+    if (AP.busy || AP.err || AP.res || !el || !el.value) paintApr();
+  }).catch(function () {});
+}
 function aprMk(k) { return k === 'onchain' ? 'GetGems' : mkName(k); }
 function aprMore(r) {
   var c = r.rec, h = '';
@@ -3747,7 +3761,8 @@ function aprMore(r) {
 }
 function paintApr() {
   var r = AP.res, body = '';
-  if (AP.busy) body = '<div class="empty">' + t('loading') + '</div>'; else if (AP.err) body = '<div class="empty">' + esc(AP.err) + '</div>';
+  if (AP.busy) body = '<div class="empty">' + t('loading') + (AP.slug ? '<br><small style="color:var(--muted)">' + esc(AP.slug) + '</small>' : '') + '</div>';
+  else if (AP.err) body = '<div class="empty">' + esc(AP.err) + (AP.slug ? '<div class="pacts" style="justify-content:center;margin-top:8px"><button class="chip on" data-act="aprgo">↻ ' + t('retry') + '</button></div>' : '') + '</div>';
   else if (r) {
     var rows = [[t('pw_floor'), r.cf], [t('pw_model'), r.mf], [t('pw_combo'), r.cmb], [t('ap_lastsales') + ' (' + t('pw_combo') + ')', r.cs, r.csn], [t('ap_lastsales') + ' (' + t('pw_model') + ')', r.ms, r.msn]];
     body = '<div class="card" style="padding:14px;text-align:center">' + '<div style="width:112px;margin:0 auto">' + gsTile(r.g.name, r.model, r.bd, 'pf', true) + '</div><div style="font-size:18px;font-weight:800;margin-top:8px">' + esc(r.g.name) + ' #' + esc(r.num) + '</div><small style="color:var(--muted)">' + esc([r.model, r.bd, r.sym].filter(Boolean).join(' · ')) + '</small>' +
@@ -3757,7 +3772,7 @@ function paintApr() {
       aprMore(r) + '<div class="pacts"><button class="chip on" data-act="aprpf">➕ ' + t('ap_addpf') + '</button></div>';
   }
   $('#view').innerHTML = '<div class="dhead"><button class="ib" data-act="back">' + ICON.back + '</button><div class="dn" style="flex:1;text-align:center;margin-inline-end:36px">🧮 ' + t('ap_title') + '</div></div><div class="note">' + t('ap_note') + '</div>' +
-    '<div class="card" style="padding:12px"><textarea id="ap_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;box-sizing:border-box"></textarea><div class="pacts" style="margin-top:6px"><button class="chip" data-act="pwpaste" data-v="ap_link">📋 ' + t('pw_paste') + '</button><button class="chip on" data-act="aprgo">🧮 ' + t('ap_go') + '</button></div></div>' + body; setTimeout(aniScan, 0);
+    '<div class="card" style="padding:12px"><textarea id="ap_link" rows="2" placeholder="t.me/nft/PlushPepe-1234" style="width:100%;box-sizing:border-box">' + esc(AP.slug ? 't.me/nft/' + AP.slug : '') + '</textarea><div class="pacts" style="margin-top:6px"><button class="chip" data-act="pwpaste" data-v="ap_link">📋 ' + t('pw_paste') + '</button><button class="chip on" data-act="aprgo">🧮 ' + t('ap_go') + '</button></div></div>' + body; setTimeout(aniScan, 0);
   applyBd(); bdColors().then(applyBd);
 }
 function aprSpecial(n) { var s = String(n || '').replace(/\D/g, ''); if (!s) return false; return s.length <= 2 || /^[1-9]0{2,}$/.test(s) || !!gmNumPat(s); }
@@ -3774,13 +3789,47 @@ function aprRec(c10, mAll, list, est, cmb) {
   var top = ms.filter(function (m) { return m.n > 0; })[0] || ms[0] || null;
   return { ms: ms, best: top, fair: fair, quick: quick, patient: patient, src: src, n: prices.length };
 }
+/* v169: سباق مهلة لأي وعد مساعد في التقييم — لو اتأخر أو وقع
+   بيرجع البديل الفاضي بدل ما Promise.all يعلّق الصفحة للأبد. */
+function aprRace(p, ms, fb) {
+  return Promise.race([
+    Promise.resolve(p).then(function (v) { return v; }, function () { return fb; }),
+    new Promise(function (res) { setTimeout(function () { res(fb); }, ms); })
+  ]);
+}
 function aprRun(slug) {
-  AP.busy = true; AP.err = ''; AP.res = null; paintApr();
-  apiPost('/api/giftinfo', { slug: slug }).then(function (gi) {
+  /* v169: مهلة شاملة 15 ثانية للتشغيل كله. giftinfo وقائمة
+     الهدايا بيتحركوا بالتوازي (giftByName محتاج القائمة بس بعد
+     ما نعرف المجموعة)، وكل طلب له مهلته من غير إعادة تلقائية،
+     والمساعدات (نماذج/مبيعات/ألوان) لها سباق ببديل فاضي، فمفيش
+     حالة «جارٍ التحميل» بلا نهاية: يا نتيجة يا خطأ + إعادة. */
+  var rid = ++AP.rid;
+  AP.busy = true; AP.err = ''; AP.res = null; AP.slug = slug; paintApr();
+  var deadline = Date.now() + 15000;
+  var left = function () { return Math.max(1000, deadline - Date.now()); };
+  var giP, giftsP;
+  try { giP = apiPost('/api/giftinfo', { slug: slug }, false, { timeoutMs: 8000, noRetry: true }); }
+  catch (e) { giP = Promise.resolve(null); }
+  try { giftsP = aprRace(getGifts(), 10000, null); }
+  catch (e2) { giftsP = Promise.resolve(null); }
+  var work = Promise.all([giP, giftsP]).then(function (z0) {
+    var gi = z0[0];
     if (!gi || !gi.ok || !gi.collection) throw new Error(t('ap_bad'));
-    var g = giftByName(gi.collection); if (!g) throw new Error(t('ap_bad'));
+    var g = giftByName(gi.collection);
+    // القائمة نفسها ما وصلتش (فشل/مهلة) غير رابط غلط: خطأ صريح
+    if (!g) throw new Error(S.cache.gifts ? t('ap_bad') : t('error'));
     var model = gi.model || '', bd = gi.backdrop || '', sym = gi.symbol || '', num = String(slug).split('-').pop();
-    return Promise.all([Gifts.models(g.id).catch(function () { return []; }), Gifts.salesRows(g, 'all').catch(function () { return { rows: [] }; }), model && bd ? apiPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }) : Promise.resolve(null), gmColors()]).then(function (z) {
+    var rem = left(), gsP = null;
+    if (model && bd) {
+      try { gsP = apiPost('/api/gs', { kind: 'search', collection: g.name, models: [model], backdrops: [bd], symbols: [], number: '' }, false, { timeoutMs: Math.min(10000, rem), noRetry: true }); }
+      catch (e3) { gsP = null; }
+    }
+    return Promise.all([
+      aprRace(Gifts.models(g.id), rem, []),
+      aprRace(Gifts.salesRows(g, 'all'), rem, { rows: [] }),
+      gsP ? aprRace(gsP, rem, null) : Promise.resolve(null),
+      aprRace(gmColors(), rem, { b: {}, m: {} })
+    ]).then(function (z) {
       var mc = z[3] || {}, ck = gmNorm(g.name), bk2 = String(bd).toLowerCase(), cscore = gmColorMatch(mc, ck, model, bk2);
       var mfv = 0; (z[0] || []).forEach(function (m) { if (m.name === model && m.floor > 0) mfv = m.floor; });
       var sr = (z[1] && z[1].rows) || [], csAll = sr.filter(function (x) { return x[4] === model && String(x[5]).toLowerCase() === bd.toLowerCase() && x[1] > 0; }), cs = csAll.slice(0, 5), ms = sr.filter(function (x) { return x[4] === model && x[1] > 0; }).slice(0, 8);
@@ -3791,9 +3840,20 @@ function aprRun(slug) {
       if (csv > 0) { est = csv; basis = 'ap_b_cs'; } else if (cmb > 0) { est = cmb; basis = 'ap_b_cmb'; } else if (msv > 0) { est = msv; basis = 'ap_b_ms'; } else if (mfv > 0) { est = mfv; basis = 'ap_b_mf'; } else if (g.floor > 0) { est = g.floor; basis = 'ap_b_cf'; }
       var s10b = [], used = {}, addS = function (arr, lv) { arr.forEach(function (x) { var k = x[7] + '|' + x[0]; if (s10b.length < 10 && !used[k]) { used[k] = 1; s10b.push({ x: x, lv: lv }); } }); };
       addS(sr.filter(function (x) { return x[7] === slug && x[1] > 0; }), 0); addS(csAll, 1); addS(sr.filter(function (x) { return x[4] === model && x[1] > 0; }), 2);
+      if (rid !== AP.rid) return; // تشغيل أحدث بدأ: النتيجة دي ما تكتبش فوقه
       var rec = aprRec(c10, mAll, list, est, cmb); AP.res = { rec: rec, s10b: s10b, s10: c10, g: g, slug: slug, num: num, model: model, bd: bd, sym: sym, cf: g.floor, mf: mfv, cmb: cmb, cs: csv, csn: cs.length, ms: msv, msn: ms.length, est: est, basis: basis, list: list.slice(0, 10), cscore: cscore };
     });
-  }).catch(function (e) { AP.err = String(e && e.message || t('ap_bad')); }).then(function () { AP.busy = false; if (S.view && S.view.type === 'apr') paintApr(); });
+  });
+  Promise.race([work, new Promise(function (res, rej) {
+    setTimeout(function () { rej(new Error(t('error'))); }, 15000);
+  })]).catch(function (e) {
+    if (rid !== AP.rid) return;
+    AP.err = String(e && e.message || t('ap_bad')); AP.res = null;
+  }).then(function () {
+    if (rid !== AP.rid) return; // AP.busy بتاعة التشغيل الأحدث
+    AP.busy = false;
+    if (S.view && S.view.type === 'apr') paintApr();
+  });
 }
 /* ---- حالة البيانات ---- */
 var STAT_FILES = [['floors.json', 'st_floors', 'updated'], ['see.json', 'st_see', 'u'], ['top.json', 'st_top', 'u'], ['opps.json', 'st_opps', 'u'], ['mcolor.json', 'st_colors', 'u'], ['stickers.json', 'st_stk', 'u'], ['stocks.json', 'st_stocks', 'u'], ['news.json', 'st_news', 'd']];
@@ -7634,23 +7694,46 @@ function intro() {
 /* ---------- boot ---------- */
 applyTheme();
 try { if (tg) { tg.ready(); tg.expand(); tg.BackButton.onClick(back); } } catch (e) {}
-render();
-langPick(intro);
-// رابط من إشعار الجروب: startapp=g_<اسم الهدية>
+/* v169: start_param بيتقرأ ويتفسّر قبل أول رسم. قبل كده البوت كان
+   بيرسم التاب الافتراضي ويشغّل الانترو وبعدين يوجّه، ففتحة زرار
+   «افتح في التطبيق» (n_<slug>) كانت بترسم قائمة الهدايا وفيديو
+   الانترو فوق صفحة التقييم وهي مستنية getGifts من غير مهلة —
+   تعليق/كراش في تيليجرام. دلوقتي الرابط العميق بيضبط الشاشة
+   الأولى نفسها: n_ ← تقييم مباشرة بالـslug في الخانة، c_ ← عملة
+   مباشرة، g_ ← تاب الهدايا مرة واحدة لحد ما الهدية تتفتح.
+   منتقي اللغة أول مرة بيظهر زي ما هو، بس من غير فيديو انترو على
+   رابط عميق (وما بيتسجلش إنه اتشاف، فالفتحة العادية الجاية
+   بتشوفه). */
+var bootRoute = null;
 try {
   var sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
-  if (/^g_/.test(sp)) { var gn = decodeURIComponent(sp.slice(2)); S.tab = 'gifts'; render(); getGifts().then(function () { openGiftByName(gn); }); }
+  // رابط من إشعار الجروب: startapp=g_<اسم الهدية>
+  if (/^g_/.test(sp)) { var gn = decodeURIComponent(sp.slice(2)); if (gn) bootRoute = { kind: 'g', name: gn }; }
   // زرار "افتح في التطبيق" في كارت البوت: startapp=n_<slug> (مثال n_PlushPepe-1234) ← تسعير الهدية دي مباشرة
   else if (/^n_/.test(sp)) {
     var nm = decodeURIComponent(sp.slice(2)).match(/^([A-Za-z0-9_]+-\d+)$/);
-    if (nm) { S.tab = 'gifts'; render(); getGifts().then(function () { go({ type: 'apr' }); aprRun(nm[1]); }); }
+    if (nm) bootRoute = { kind: 'n', slug: nm[1] };
   }
   // زرار "افتح العملة" في تنبيه pump العملات: startapp=c_<coingecko id> (مثال c_the-open-network)
   else if (/^c_/.test(sp)) {
     var cid = decodeURIComponent(sp.slice(2)).match(/^([a-z0-9][a-z0-9._-]{0,80})$/i);
-    if (cid) { S.tab = 'crypto'; render(); go({ type: 'coin', id: cid[1].toLowerCase() }); }
+    if (cid) bootRoute = { kind: 'c', id: cid[1].toLowerCase() };
   }
-} catch (e) {}
+} catch (e) { bootRoute = null; }
+if (bootRoute) {
+  if (bootRoute.kind === 'n') { S.tab = 'gifts'; S.view = { type: 'apr' }; AP.slug = bootRoute.slug; AP.busy = true; }
+  else if (bootRoute.kind === 'g') { S.tab = 'gifts'; }
+  else { S.tab = 'crypto'; S.view = { type: 'coin', id: bootRoute.id }; }
+}
+render();
+langPick(bootRoute ? function () { introCover(); } : intro);
+if (bootRoute && bootRoute.kind === 'n') {
+  // aprRun بيجيب قائمة الهدايا بالتوازي مع giftinfo وبمهلة شاملة؛
+  // فشل القائمة بيطلع خطأ + إعادة محاولة بدل تعليق «جارٍ التحميل»
+  aprRun(bootRoute.slug);
+} else if (bootRoute && bootRoute.kind === 'g') {
+  getGifts().then(function () { openGiftByName(bootRoute.name); }).catch(function () {});
+}
 // تحديث تلقائي لقائمة العملات كل دقيقة
 setInterval(function () {
   if (document.hidden || S.tab !== 'crypto' || S.view || !$('#list')) return;
@@ -7677,7 +7760,9 @@ setInterval(function () {
       } else if (!S.c.map) paintLivePrices();
     }).catch(function () { liveFails++; }).then(function () { liveBusy = false; });
 }, 5000);
-ensureNumbersPoll();
+// v169: على رابط عميق بنأجل بدء بول الأرقام 10 ثواني عشان أول
+// شاشة (تقييم/عملة/هدية) ما تتنافسش معاه؛ الفتحة العادية زي ما هي
+setTimeout(ensureNumbersPoll, bootRoute ? 10000 : 0);
 // خطافات تحقق v145 (نفس فكرة Gifts._t): دوال نقية للهارنس من غير أسرار/حالة مستخدم
 window.ARBTON_LIVE_TAPE = { mergeTapeSales: mergeTapeSales, colstatsTotalsFrom: colstatsTotalsFrom, colstatsExpired: colstatsExpired, colstatsCovTxt: colstatsCovTxt, tapePollShouldRun: tapeViewVisible, applyTapeFloorsTo: applyTapeFloorsTo, tapeFloorEntries: tapeFloorEntries, tapeOffersNorm: tapeOffersNorm, tapeLastUpdate: tapeLastUpdate, tapePartialTxt: tapePartialTxt, tapeOldestPollAt: tapeOldestPollAt, tapeFreshEnough: tapeFreshEnough, floorsLabelTxt: floorsLabelTxt, liveFloorApply: liveFloorApply, volStaleAt: volStaleAt, rerenderForData: rerenderForData, craftedPick: craftedPick, salesWindowPartial: salesWindowPartial, numbersTickShouldRun: numbersTickShouldRun, diagOn: diagOn, floorAsOfTxt: floorAsOfTxt, volAtTxt: volAtTxt, salesNote: salesNote, supplyAsofTxt: supplyAsofTxt };
 })();
