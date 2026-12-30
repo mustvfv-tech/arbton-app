@@ -399,15 +399,19 @@
      h/*.json لقطات غير منتظمة: وسيط الفجوة ~1.6 ساعة تاريخيًا
      و~4-8 ساعات في آخر أيام (فحص 2026-12-29: Creamy Bowl كلها
      12 لقطة، و24H لأي هدية فيها ~3 لقطات + النقطة الحية). */
+  /* v159: أهداف أكثف (24H كل 5 دقايق زي باكيتات floorhist) عشان
+     التاريخ الكثيف يبان خطًا حيًا زي المنافس، مش 48 نقطة. الهدف
+     سقف بس: adaptiveStep عمره ما ينزل تحت إيقاع المصدر الفعلي،
+     فاللقطات الشحيحة بتفضل على خطوتها الخشنة الصادقة. */
   const CHART_RANGES = {
-    '24H': [86400, 1800], '1D': [86400, 1800],
-    '3D': [259200, 3600],
-    '7D': [604800, 7200], '1W': [604800, 7200],
-    '1M': [2592000, 21600], '3M': [7776000, 86400],
-    '6M': [15552000, 172800], '1Y': [31536000, 259200],
-    'All': [0, 86400]
+    '24H': [86400, 300], '1D': [86400, 300],
+    '3D': [259200, 900],
+    '7D': [604800, 1800], '1W': [604800, 1800],
+    '1M': [2592000, 7200], '3M': [7776000, 21600],
+    '6M': [15552000, 43200], '1Y': [31536000, 86400],
+    'All': [0, 43200]
   };
-  const STEP_LADDER = [900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400, 172800, 259200, 604800];
+  const STEP_LADDER = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400, 172800, 259200, 604800];
   function medianGap(pts) {
     if (!pts || pts.length < 3) return 0;
     const gaps = [];
@@ -425,13 +429,13 @@
     // بيهرس تاريخها كله في 4 شموع، فالهدف بيتنزّل لحد span/96
     // (بس عمره ما ينزل تحت إيقاع المصدر نفسه)
     let tgt = target || 86400;
-    if (pts && pts.length > 1) tgt = Math.min(tgt, Math.max(900, (pts[pts.length - 1].t - pts[0].t) / 96));
+    if (pts && pts.length > 1) tgt = Math.min(tgt, Math.max(60, (pts[pts.length - 1].t - pts[0].t) / 288));
     let want = Math.max(tgt, medianGap(pts) * 0.9);
     let step = STEP_LADDER[STEP_LADDER.length - 1];
     for (let i = 0; i < STEP_LADDER.length; i++) if (STEP_LADDER[i] >= want) { step = STEP_LADDER[i]; break; }
     if (pts && pts.length > 1) {
       const span = pts[pts.length - 1].t - pts[0].t;
-      while (span / step > 240) {
+      while (span / step > 720) {
         const nx = STEP_LADDER[STEP_LADDER.indexOf(step) + 1];
         if (!nx) break;
         step = nx;
@@ -499,12 +503,36 @@
   function toOHLC(pts, tf, carry) {
     const out = []; let cur = null, prevClose = null;
     pts.forEach(function (p) {
+      // v159: علامة قطع floorhist (gap/none) بتقفل الشمعة وتصفّر
+      // الـcarry، فالافتتاح بعدها من سعرها هي مش من إغلاق قبل
+      // الفجوة، وwithGaps بيحط whitespace مكانها فيقطع الخط.
+      if (!p || !(p.v > 0) || !isFinite(p.v)) {
+        if (cur) { out.push(cur); cur = null; }
+        prevClose = null;
+        if (p && isFinite(p.t)) out.push({ time: bucketKey(p.t, tf), brk: 1 });
+        return;
+      }
       const k = bucketKey(p.t, tf);
+      // v159: نقطة باكيت floorhist شايلة open/low/high
+      // الحقيقيين جوه الباكيت: افتتاح الشمعة من open بتاعها
+      // (مش carry من إغلاق قبلها ولا إغلاقها هي)، والقمم/
+      // القيعان من extremes الباكيت — كلها أسعار مرصودة
+      const pOpen = isFinite(p.open) && p.open > 0 ? p.open : null;
+      const pHigh = Math.max(p.v, pOpen || 0,
+        isFinite(p.high) && p.high > 0 ? p.high : 0);
+      const pLow = Math.min(p.v, pOpen || Infinity,
+        isFinite(p.low) && p.low > 0 ? p.low : Infinity);
       if (!cur || cur.time !== k) {
         if (cur) { prevClose = cur.close; out.push(cur); }
-        const o = carry && prevClose != null ? prevClose : p.v;
-        cur = { time: k, open: o, high: Math.max(o, p.v), low: Math.min(o, p.v), close: p.v };
-      } else { cur.high = Math.max(cur.high, p.v); cur.low = Math.min(cur.low, p.v); cur.close = p.v; }
+        const o = pOpen != null ? pOpen
+          : carry && prevClose != null ? prevClose : p.v;
+        cur = { time: k, open: o, high: Math.max(o, pHigh),
+          low: Math.min(o, pLow), close: p.v };
+      } else {
+        cur.high = Math.max(cur.high, pHigh);
+        cur.low = Math.min(cur.low, pLow);
+        cur.close = p.v;
+      }
     });
     if (cur) out.push(cur);
     return out;
@@ -555,14 +583,31 @@
      بين أول وآخر شمعة بيتحط whitespace {time} فالمكتبة بتقطع الخط
      والمساحة عنده. سقف عدد عشان فجوة سنين بخطوة صغيرة متولّعش DOM. */
   function withGaps(candles, step) {
-    if (!candles || candles.length < 2 || !(step > 0)) return candles || [];
-    const out = [candles[0]];
-    for (let i = 1; i < candles.length; i++) {
-      const prev = candles[i - 1].time, cur = candles[i].time;
+    if (!candles || !candles.length) return candles || [];
+    // v159: علامات القطع {time,brk} بتبقى whitespace صريحة، وأي
+    // وقت مكرر (قطع وسعر في نفس الـbucket) بيتحسم لصالح السعر،
+    // فالأوقات طالعة strictly increasing زي ما المكتبة بتطلب.
+    const clean = [];
+    candles.forEach(function (c) {
+      if (!c || !isFinite(c.time)) return;
+      const priced = isFinite(c.close) && c.close > 0;
+      const last = clean[clean.length - 1];
+      if (last && c.time <= last.time) {
+        if (c.time === last.time && priced && !(isFinite(last.close) && last.close > 0)) {
+          clean[clean.length - 1] = c;
+        }
+        return;
+      }
+      clean.push(priced ? c : { time: c.time });
+    });
+    if (clean.length < 2 || !(step > 0)) return clean;
+    const out = [clean[0]];
+    for (let i = 1; i < clean.length; i++) {
+      const prev = clean[i - 1].time, cur = clean[i].time;
       if (cur - prev > step * 1.5) {
         for (let t = prev + step; t < cur && out.length < 4000; t += step) out.push({ time: t });
       }
-      out.push(candles[i]);
+      out.push(clean[i]);
     }
     return out;
   }
@@ -581,10 +626,18 @@
     const now = nowSec || Math.floor(Date.now() / 1000);
     let v = null, atMs = null, partial = false;
     if (model) {
-      if (market && market !== 'all') return null;
       const lm = g._lmf && g._lmf[model];
-      if (!lm || !isFinite(lm.floor) || !(lm.floor > 0) || !lm.at) return null;
-      v = lm.floor; atMs = lm.at; partial = !!lm.partial;
+      if (!lm || !lm.at) return null;
+      if (market && market !== 'all') {
+        // v159: سوق موديل بعينه بس لو floorhist أعلنه (المستدعي
+        // بيتحقق) وسعره الحي موجود في نفس البحث الحي _lmf.mk
+        const mv = lm.mk && lm.mk[market];
+        if (!isFinite(mv) || !(mv > 0)) return null;
+        v = mv; atMs = lm.at; partial = !!lm.partial;
+      } else {
+        if (!isFinite(lm.floor) || !(lm.floor > 0)) return null;
+        v = lm.floor; atMs = lm.at; partial = !!lm.partial;
+      }
     } else if (market && market !== 'all') {
       if (CHART_MARKETS.indexOf(market) < 0) return null;
       const m = g.markets && g.markets[market];
@@ -597,6 +650,293 @@
     const t = Math.floor((+atMs || 0) / 1000);
     if (!t || t > now + 120) return null;
     return { t: t, v: v, live: 1, partial: partial ? 1 : 0 };
+  }
+  /* ---------- v159: تاريخ فلور كثيف POST /api/floorhist ----------
+     العقد: {ok, agg:'close', bucketSec, range, from, to,
+     points:[{t(sec), price|null (إغلاق الباكيت), open, low,
+     high, openAt, closeAt, state:ok|gap|none,
+     quality:ok|partial|exact, saturated, n, gaps, nones,
+     partials}], meta:{markets, partial, stale, asOf, since,
+     enabled}, coverage:{n,gaps,nones,partials,
+     windowOpen:{t,price}|null, windowClose:{t,price}|null,
+     changePct:number|null}, truncated}.
+     windowOpen/Close هما طرفا النافذة الخام من السيرفر:
+     الافتتاح هو السعر الواقف عند from (ممكن يكون قبلها
+     carried-forward) والإغلاق آخر سعر مرصود جوه النافذة،
+     وchangePct نسبتهما — أو null لو أي طرف مش مثبت
+     (none/gap واقف هناك). دي أساس نسبة الهيدر، مش إغلاق
+     أول باكيت (اللي ممكن يبدأ قبل from أصلًا وopen/openAt
+     بتوعه جوه النافذة).
+     أي شكل ناقص/معطّل/فاضي = null والمستدعي يرجع للقطات h/*.json
+     + النقطة الحية زي v158 بالظبط. مفيش interpolation أبدًا:
+     gap/none علامة قطع، والسعر جوه span الـnone المؤكد بيتمسح،
+     وجوه gap اللقطة القديمة الحقيقية بتفضل والعلامة بتفضل. */
+  function recTsSec(x) {
+    let t = +(x && (x.t != null ? x.t : x.time != null ? x.time : x.ts));
+    if (!isFinite(t) || t <= 0) return null;
+    if (t > 1e12) t = Math.floor(t / 1000); // مللي متنكرة في صورة ثواني
+    return Math.floor(t);
+  }
+  function recorderPoints(rec, nowSec) {
+    if (!rec || typeof rec !== 'object') return null;
+    const body = rec.data && typeof rec.data === 'object' ? rec.data : rec;
+    const meta = body.meta && typeof body.meta === 'object' ? body.meta : {};
+    if (body.ok === false || body.enabled === false || meta.enabled === false) return null;
+    if (body.known === false || meta.known === false) return null;
+    if (!Array.isArray(body.points) || !body.points.length) return null;
+    const now = nowSec || Math.floor(Date.now() / 1000);
+    const out = [];
+    let partial = !!(meta.partial || body.truncated || meta.truncated ||
+      (body.coverage && body.coverage.truncated));
+    body.points.forEach(function (x) {
+      if (!x || typeof x !== 'object') return;
+      const t = recTsSec(x);
+      if (!t || t > now + 120) return; // وقت مستقبلي = فاسد، يتسقط
+      const price = x.price != null ? +x.price : (x.v != null ? +x.v : null);
+      let state = typeof x.state === 'string' ? x.state.toLowerCase() : '';
+      const gaps = +x.gaps || 0, nones = +x.nones || 0, partials = +x.partials || 0;
+      if (gaps > 0 || partials > 0) partial = true;
+      if (x.quality === 'partial') partial = true;
+      if (x.saturated && x.quality !== 'exact') partial = true;
+      if (price != null && isFinite(price) && price > 0) {
+        // v159: price إغلاق الباكيت، وopen/low/high/openAt/
+        // closeAt أسعار وأوقات حقيقية جوه الباكيت — بتتحفظ
+        // زي ما هي (خصوصًا أول باكيت: أساس النسبة الاحتياطي
+        // وشمعته بيتبنوا على open/openAt مش على الإغلاق).
+        // قيمة فاسدة/مستقبلية بتتسقط لوحدها، مش النقطة كلها
+        const pt = { t: t, v: price, rec: 1,
+          partial: (x.quality === 'partial' || gaps > 0 || partials > 0) ? 1 : 0 };
+        const bOpen = +x.open, bLow = +x.low, bHigh = +x.high;
+        if (isFinite(bOpen) && bOpen > 0) pt.open = bOpen;
+        if (isFinite(bLow) && bLow > 0) pt.low = bLow;
+        if (isFinite(bHigh) && bHigh > 0) pt.high = bHigh;
+        const openAt = recTsSec({ t: x.openAt });
+        const closeAt = recTsSec({ t: x.closeAt });
+        if (openAt && openAt <= now + 120) pt.openAt = openAt;
+        if (closeAt && closeAt <= now + 120) pt.closeAt = closeAt;
+        out.push(pt);
+        return;
+      }
+      if (price != null && !(price > 0)) {
+        // price:0/سالب مش إثبات غياب: قطع gap جزئي بصراحة
+        partial = true;
+        out.push({ t: t, v: null, brk: 1, state: 'gap', rec: 1 });
+        return;
+      }
+      // price:null — none مؤكد بس لو nones>0 ومفيش gaps، وإلا gap
+      if (state !== 'gap' && state !== 'none') state = (nones > 0 && gaps === 0) ? 'none' : 'gap';
+      if (state === 'gap') partial = true;
+      out.push({ t: t, v: null, brk: 1, state: state, rec: 1 });
+    });
+    if (!out.length) return null;
+    out.sort(function (a, b) { return a.t - b.t; });
+    // نفس الثانية: القطع يكسب السعر (الغياب المؤكد أحدث معرفة)
+    const dedup = [];
+    out.forEach(function (p) {
+      const last = dedup[dedup.length - 1];
+      if (last && last.t === p.t) { if (p.brk && !last.brk) dedup[dedup.length - 1] = p; return; }
+      dedup.push(p);
+    });
+    const cov = body.coverage && typeof body.coverage === 'object' ? body.coverage : {};
+    if ((+cov.gaps || 0) > 0 || (+cov.partials || 0) > 0) partial = true;
+    if (typeof cov.ratio === 'number' && cov.ratio < 0.999) partial = true;
+    const asOf = recTsSec({ t: meta.asOf != null ? meta.asOf : meta.lastObservedAt });
+    const since = recTsSec({ t: meta.since });
+    const markets = Array.isArray(meta.markets)
+      ? meta.markets.filter(function (m) { return m === 'all' || CHART_MARKETS.indexOf(m) >= 0; })
+      : [];
+    // طرفا النافذة الخام من coverage: سعر موجب ووقت سليم
+    // مش مستقبلي، والافتتاح قبل الإغلاق أو معاه. changePct
+    // بتتاخد من السيرفر بس لو متسقة مع الطرفين (تقريب
+    // السيرفر 4 خانات)؛ لو ناقصة/متناقضة بتتحسب من
+    // الطرفين نفسهم، ولو طرف ناقص النسبة null بصراحة —
+    // عمرها ما تبقى صفر مفبرك
+    const winEnd = function (e) {
+      if (!e || typeof e !== 'object') return null;
+      const et = recTsSec(e), ep = +e.price;
+      if (!et || et > now + 120 || !isFinite(ep) || !(ep > 0)) return null;
+      return { t: et, price: ep };
+    };
+    let windowOpen = winEnd(cov.windowOpen);
+    let windowClose = winEnd(cov.windowClose);
+    if (windowOpen && windowClose && windowOpen.t > windowClose.t) {
+      windowOpen = null; windowClose = null;
+    }
+    let changePct = null;
+    if (windowOpen && windowClose) {
+      const rawPct = (windowClose.price - windowOpen.price) /
+        windowOpen.price * 100;
+      const srvPct = cov.changePct != null ? +cov.changePct : null;
+      changePct = (srvPct != null && isFinite(srvPct) &&
+        Math.abs(srvPct - rawPct) <= 0.01) ? srvPct : rawPct;
+    }
+    const bucketSec = Math.floor(+body.bucketSec);
+    return {
+      points: dedup,
+      priced: dedup.filter(function (p) { return p.v > 0; }).length,
+      breaks: dedup.filter(function (p) { return p.brk; }).length,
+      partial: partial ? 1 : 0,
+      stale: (meta.stale || (asOf && now - asOf > 600)) ? 1 : 0,
+      asOf: asOf, since: since, markets: markets,
+      truncated: (body.truncated || meta.truncated || cov.truncated) ? 1 : 0,
+      windowOpen: windowOpen, windowClose: windowClose,
+      changePct: changePct,
+      range: typeof body.range === 'string' && body.range
+        ? body.range.toUpperCase() : null,
+      bucketSec: isFinite(bucketSec) && bucketSec > 0 ? bucketSec : null
+    };
+  }
+  /* دمج لقطات قديمة + كثيف + حي. الأولوية عند نفس الثانية:
+     حي > كثيف (سعر أو قطع) > لقطة. سعر قديم جوه span none
+     (بين علامة none والسعر الكثيف اللي بعدها) بيتمسح لأنه
+     بيكذّب الغياب المؤكد؛ جوه gap بيبقى لأنه لقطة حقيقية. */
+  function mergeFloorPoints(oldPts, recPts, live) {
+    const breaks = (recPts || []).filter(function (p) { return p.brk; });
+    const inNoneSpan = function (t) {
+      let state = null;
+      for (let i = 0; i < (recPts || []).length; i++) {
+        const p = recPts[i];
+        if (p.t > t) break;
+        if (p.brk) state = p.state;
+        else if (p.t < t) state = null;
+      }
+      return state === 'none';
+    };
+    const byT = {};
+    const put = function (p, prio) {
+      if (!p || !isFinite(p.t)) return;
+      const cur = byT[p.t];
+      if (!cur || prio >= cur.prio) byT[p.t] = { p: p, prio: prio };
+    };
+    (oldPts || []).forEach(function (p) {
+      if (p && p.v > 0 && breaks.length && inNoneSpan(p.t)) return;
+      put(p, 1);
+    });
+    (recPts || []).forEach(function (p) { put(p, 2); });
+    if (live && live.v > 0) put(live, 3);
+    return Object.keys(byT).map(function (k) { return byT[k].p; })
+      .sort(function (a, b) { return a.t - b.t; });
+  }
+  /* ---------- v159: مبيعات حية في salesRows ----------
+     ملفات sales/<gift>.json واقفة من 26 ديسمبر، فتاب المبيعات
+     كان بيعرض قديم كأنه أحدث حاجة. الترتيب دلوقتي (blocker 1):
+     الأول POST /api/sales {collection, model, limit:200} —
+     السيرفر بيدمج tape الحي + المسجّلة لكل مجموعة/موديل ويرجع
+     coverage صادقة — وصفوفه بتندمج فوق ملف المبيعات المحلي
+     (عمق أقدم من صفحة الـ200) من غير تكرار، وصف /api/sales
+     يكسب عند التطابق (slug/رقم+وقت+سعر متقرب+سوق موحّد).
+     فشل /api/sales (سيرفر قديم/معطّل/شبكة) = fallback لدمج
+     POST /api/tape {collection, limit:100} فوق الملف زي قبل
+     كده بالظبط. فشل الاتنين = صفوف الملف بس، موسومة بوقت
+     أحدث عملية فيها وبإن الحي مش متاح — عمرها ما تتلبس حية.
+     برّه تيليجرام (مفيش initData) مفيش نداء أصلًا ونفس الوسم.
+     كاش 15 ثانية للنجاح و30 للفشل + دمج طلبات متزامنة،
+     /api/sales لكل مجموعة+موديل وtape لكل مجموعة. */
+  const TAPE_SALES_CACHE = {};
+  const SALES_API_CACHE = {};
+  function tapeMarketKey(m) {
+    m = String(m || '').toLowerCase();
+    if (m === 'telegram') return 'tg';
+    if (m === 'getgems' || m === 'on-chain' || m === 'onchain') return 'onchain';
+    return m;
+  }
+  function tapeSaleRow(x, colName) {
+    if (!x || typeof x !== 'object' || !(+x.price > 0)) return null;
+    if (colName && norm(x.col || x.collection || '') !== norm(colName)) return null;
+    let ts = +(x.soldAt != null ? x.soldAt : x.ts);
+    if (!isFinite(ts) || ts <= 0) return null;
+    if (ts > 1e12) ts = Math.floor(ts / 1000);
+    ts = Math.floor(ts);
+    if (ts > Math.floor(Date.now() / 1000) + 120) return null;
+    let num = x.num;
+    if (num == null && x.slug) {
+      const tail = String(x.slug).split('-').pop();
+      if (/^\d+$/.test(tail)) num = +tail;
+    }
+    const row = [ts, +x.price, tapeMarketKey(x.market),
+      num == null ? null : +num, x.model || '', x.backdrop || '',
+      x.symbol || '', x.slug || ''];
+    // /api/sales بيوسم src: tape|recorded؛ /api/tape صفوفه حية
+    // وsrc بتاعها see-ws لو جاية من الـWS union
+    row.src = typeof x.src === 'string' && x.src ? x.src : 'tape';
+    row.tape = row.src === 'recorded' ? 0 : 1;
+    row.seenAt = recTsSec({ t: x.seenAt });
+    return row;
+  }
+  function saleRowKeys(r) {
+    const pk = (Math.round(r[1] * 1000) / 1000).toFixed(3);
+    const mk = tapeMarketKey(r[2]), ks = [];
+    if (r[7]) ks.push('slug|' + norm(r[7]) + '|' + r[0] + '|' + pk + '|' + mk);
+    if (r[3] != null) ks.push('num|' + r[3] + '|' + r[0] + '|' + pk + '|' + mk);
+    if (!ks.length) ks.push('x|' + norm(r[4] || '') + '|' + r[0] + '|' + pk + '|' + mk);
+    return ks;
+  }
+  function mergeSaleRows(fileRows, liveRows) {
+    const seen = {}, out = [], liveAdded = [];
+    const add = function (r, isLive) {
+      if (!r || !(r[1] > 0) || !(r[0] > 0)) return;
+      const ks = saleRowKeys(r);
+      for (let i = 0; i < ks.length; i++) if (seen[ks[i]]) return;
+      if (!isLive) {
+        // مراية see-WS: نفس slug+سوق+سعر ووقت في حدود 120 ثانية
+        // من صف حي see-ws = نفس العملية مختومة بفرق ثواني (نفس
+        // قاعدة السيرفر)، مش عملية تانية
+        for (let i = 0; i < liveAdded.length; i++) {
+          const o = liveAdded[i];
+          if (o.src === 'see-ws' && r[7] && norm(o[7]) === norm(r[7]) &&
+              tapeMarketKey(o[2]) === tapeMarketKey(r[2]) &&
+              Math.round(o[1] * 1000) === Math.round(r[1] * 1000) &&
+              Math.abs(o[0] - r[0]) <= 120) return;
+        }
+      }
+      ks.forEach(function (k) { seen[k] = 1; });
+      out.push(r);
+      if (isLive) liveAdded.push(r);
+    };
+    (liveRows || []).forEach(function (r) { add(r, 1); }); // الحي الأول: بيكسب التطابق
+    (fileRows || []).forEach(function (r) { add(r, 0); });
+    out.sort(function (a, b) { return b[0] - a[0] || (b.seenAt || 0) - (a.seenAt || 0); });
+    return out;
+  }
+  function liveSalesPost(path, body) {
+    const cfg = window.CONFIG || {};
+    const initData = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData;
+    if (!cfg.API_URL || !initData) return Promise.resolve(null);
+    body.initData = initData;
+    const url = String(cfg.API_URL).replace(/\/$/, '') + path;
+    const opts = { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body) };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) opts.signal = AbortSignal.timeout(8000);
+    return fetch(url, opts).then(function (r) { return r.json(); })
+      .then(function (j) {
+        return j && j.ok && Array.isArray(j.sales) ? j : null;
+      }).catch(function () { return null; });
+  }
+  function cachedLiveSales(cache, key, path, body) {
+    const cfg = window.CONFIG || {};
+    const initData = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData;
+    if (!cfg.API_URL || !initData) return Promise.resolve(null); // برّه تيليجرام: من غير كاش سلبي
+    const c = cache[key];
+    const nowMs = Date.now();
+    if (c && c.p) return c.p;
+    if (c && nowMs - c.at < (c.data ? 15000 : 30000)) return Promise.resolve(c.data);
+    const p = liveSalesPost(path, body).then(function (data) {
+      cache[key] = { at: Date.now(), data: data, p: null };
+      return data;
+    });
+    cache[key] = { at: nowMs, data: c ? c.data : null, p: p };
+    return p;
+  }
+  // الأساسي: /api/sales بمجموعة+موديل، صفحة 200 (سقف السيرفر)
+  function salesApiFetch(colName, model) {
+    return cachedLiveSales(SALES_API_CACHE,
+      norm(colName) + '|' + norm(model || ''), '/api/sales',
+      { collection: colName, model: model || '', limit: 200 });
+  }
+  // الـfallback: /api/tape بمجموعة بس، صفحة 100 (سقف السيرفر)
+  function tapeSalesFetch(colName) {
+    return cachedLiveSales(TAPE_SALES_CACHE, norm(colName), '/api/tape',
+      { collection: colName, limit: 100 });
   }
   function salesPoints(sj, market, model) {
     return sj.s.filter(function (x) { return x[1] > 0 && (market === 'all' || mkey(x[2]) === market) && (!model || x[4] === model); })
@@ -1137,28 +1477,39 @@
       const r = CHART_RANGES[o.tf] || CHART_RANGES['1M'], now = Math.floor(Date.now() / 1000), from = r[0] ? now - r[0] : 0;
       const cut = pts => pts.filter(p => p.t >= from);
       const stepFor = pts => adaptiveStep(pts, r[1]);
-      /* v155 meta إضافية للواجهة: chg/base/baseAt/baseSkipped من
-         chartBase (نسبة من أول سعر مستقر، مش من سبايك الاكتشاف)،
-         rawChg/first/peak/trough الخام للإعلان، step/medianGap/
-         rawPoints لكثافة المصدر الحقيقية، from/windowSec لمعرفة
-         إن المدى أقدم من أول تداول (هدية أصغر من المدى).
-         الواجهة لازم تعرض meta.chg وتلوّن بيها، مش first->last. */
+      /* v159 (مصطفى): نسبة التغيّر من أول نقطة مسعّرة في المدى
+         المعروض لآخر نقطة فيه، زي المنافس بالظبط (17.50→25.00 =
+         +42.86% في 24H) — مش من أول سعر مستقر بعد سبايك بداية.
+         في وضع الفلور مع floorhist الأساس هو coverage.
+         windowOpen (السعر الواقف عند from، ممكن carried من
+         قبلها) والنسبة coverage.changePct لحد windowClose —
+         مش إغلاق أول باكيت، لأن الباكيت ممكن يبدأ قبل from
+         وإغلاقه سعر من نص النافذة. من غير طرفي coverage
+         الأساس open أول باكيت بوقته openAt، ومن غيره أول
+         نقطة مسعّرة زي ما هي. نقطة واحدة = chg null والواجهة
+         تقولها بصراحة من غير خط مسطح مزيف. peak/trough للإعلان. */
       const meta = { availableFrom: null, lastAt: null, lastIsLive: 0, liveAt: null, partial: 0, markets: ['all'], points: 0, mode: o.mode, market: o.market || 'all', model: o.model || '',
         tf: o.tf, from: from, windowSec: r[0], step: null, medianGap: 0, rawPoints: 0,
         chg: null, rawChg: null, base: null, baseAt: null, baseSkipped: 0,
-        first: null, firstAt: null, last: null, peak: null, peakAt: null, trough: null, troughAt: null };
+        first: null, firstAt: null, last: null, peak: null, peakAt: null, trough: null, troughAt: null,
+        recorder: 0, recPoints: 0, recBreaks: 0, recFrom: null, recAsOf: null,
+        recPartial: 0, recStale: 0, recTruncated: 0, endBreak: 0, endState: null, breakAt: null,
+        windowOpen: null, windowClose: null, changePct: null, chgSource: null,
+        salePts: [] };
       const finish = function (candles, step, breakGaps, rawPts) {
         const out = breakGaps ? withGaps(candles, step) : candles;
         const real = candles.filter(function (x) { return isFinite(x.close) && x.close > 0; });
         meta.points = real.length;
         meta.step = step;
         if (rawPts) {
-          meta.rawPoints = rawPts.length;
-          meta.medianGap = medianGap(rawPts);
-          const b = chartBase(rawPts);
+          const priced = rawPts.filter(function (p) { return p && p.v > 0 && isFinite(p.v); });
+          meta.rawPoints = priced.length;
+          meta.medianGap = medianGap(priced);
+          const b = chartBase(priced);
           if (b) {
-            meta.chg = b.chg; meta.rawChg = b.rawChg;
-            meta.base = b.base; meta.baseAt = b.baseAt; meta.baseSkipped = b.skipped;
+            // v159: أول نقطة في المدى هي الأساس، من غير تخطي
+            meta.chg = b.rawChg; meta.rawChg = b.rawChg;
+            meta.base = b.first; meta.baseAt = b.firstAt; meta.baseSkipped = 0;
             meta.first = b.first; meta.firstAt = b.firstAt; meta.last = b.last;
             meta.peak = b.peak; meta.peakAt = b.peakAt;
             meta.trough = b.trough; meta.troughAt = b.troughAt;
@@ -1178,43 +1529,187 @@
         return finish(c, (o.tf === '1Y' || o.tf === 'All') ? 604800 : 86400, true, raw);
       }
       if (o.mode === 'floor') {
+        // v160: نقط مبيعات فعلية overlay فوق شارت الفلور (ذهبية
+        // في الواجهة)، من نفس salesRows بتاعة وضع المبيعات
+        // وبنفس الموديل والسوق المختارين، وبالاتّوازي مع تاريخ
+        // الفلور عشان ما تزودش زمن الفتح. فشلها = مفيش نقط بس،
+        // شارت الفلور نفسه ما بيقعش بيها أبدًا. النقط دي عرض
+        // بس: مش بتدخل meta.chg/النسبة ولا availableFrom/lastAt
+        // ولا أي رقم هيدر — النسبة من الفلور لوحده زي ما هي.
+        // o.salePts === false استثناء صريح لمستهلك مش بيرسم
+        // شارت هدية (تاريخ قيمة المحفظة لكل عنصر) عشان ما
+        // يدفعش جلب مبيعات لكل عنصر على الفاضي
+        const saleP = o.salePts === false ? Promise.resolve(null)
+          : G.salesRows(g, o.market || 'all', o.model)
+            .catch(function () { return null; });
         const h = await G.hist(g);
         const full = h ? floorPoints(h, o.market, o.model) : [];
-        meta.markets = h ? floorMarkets(h, o.model) : ['all'];
-        // مفيش سلسلة مسجلة في أي سوق: المنتقي «كل الأسواق» بس (فاضي
-        // بصراحة أو نقطة حية)، مش قائمة فاضية تسيب منتقي قديم عارض
-        // أسواق ميتة وتمنع الرجوع لـ«الكل» في الواجهة
+        // v159: الكثيف من /api/floorhist لو وصل سليم، وإلا نفس
+        // مسار v158 (لقطات h/*.json + نقطة حية) من غير أي فرق
+        const rec = o.recorder ? recorderPoints(o.recorder, now) : null;
+        const oldMarkets = h ? floorMarkets(h, o.model) : [];
+        const mkSet = {};
+        oldMarkets.concat(rec ? rec.markets : []).forEach(function (m) { mkSet[m] = 1; });
+        if (rec || oldMarkets.length) mkSet.all = 1;
+        meta.markets = ['all'].concat(CHART_MARKETS).filter(function (m) { return mkSet[m]; });
         if (!meta.markets.length) meta.markets = ['all'];
         if (full.length) { meta.availableFrom = full[0].t; meta.lastAt = full[full.length - 1].t; }
-        const pts = cut(full);
-        // النقطة الحية في آخر الشارت بوقتها الحقيقي: بتندمج في
-        // آخر شمعة لو نفس الـbucket، أو تعمل شمعة أخيرة لو أحدث.
-        // أقدم من آخر نقطة تاريخ = ما بتتضافش (مفيش رجوع بالزمن)،
-        // وساعتها آخر نقطة لقطة قديمة وبتتسمى بوقتها في الواجهة.
-        // ولو هي أحدث نقطة معروفة بس برّه المدى المختار، lastAt
-        // العالمي بياخد وقتها (المدى الأوسع اللي يشملها ما يتعطّلش).
+        // قصّ الباكيتات مش زي قصّ النقاط: t بتاع الباكيت
+        // بدايته المصطفة، فأول باكيت في النافذة ممكن يبدأ
+        // قبل from وopenAt/closeAt بتوعه جوهها — ده بيتحفظ
+        // (شمعته وأساسه من النافذة)، واللي بيقع بس هو
+        // الباكيت المنتهي كله قبل from
+        const recCut = rec ? rec.points.filter(function (p) {
+          if (p.t >= from) return true;
+          if (p.openAt != null && p.openAt >= from) return true;
+          if (p.closeAt != null && p.closeAt >= from) return true;
+          return !!(rec.bucketSec && p.t + rec.bucketSec > from);
+        }) : [];
+        if (rec) {
+          meta.recorder = 1;
+          meta.recPoints = rec.priced; meta.recBreaks = rec.breaks;
+          meta.recFrom = rec.since; meta.recAsOf = rec.asOf;
+          meta.recPartial = rec.partial; meta.recStale = rec.stale;
+          meta.recTruncated = rec.truncated;
+          meta.windowOpen = rec.windowOpen;
+          meta.windowClose = rec.windowClose;
+          meta.changePct = rec.changePct;
+          const recFirst = rec.since || (rec.points.length ? rec.points[0].t : null);
+          if (recFirst && (meta.availableFrom == null || recFirst < meta.availableFrom)) meta.availableFrom = recFirst;
+          const recPriced = rec.points.filter(function (p) { return p.v > 0; });
+          if (recPriced.length) {
+            const rpLast = recPriced[recPriced.length - 1];
+            const rt = rpLast.closeAt != null ? rpLast.closeAt : rpLast.t;
+            if (meta.lastAt == null || rt > meta.lastAt) { meta.lastAt = rt; meta.lastIsLive = 0; }
+          }
+        }
         const live = liveFloorPoint(g, o.market, o.model, now);
-        if (live && (meta.lastAt == null || live.t > meta.lastAt)) {
-          meta.lastAt = live.t; meta.lastIsLive = 1; meta.partial = live.partial;
+        if (live && (meta.lastAt == null || live.t >= meta.lastAt)) {
+          meta.lastAt = live.t; meta.lastIsLive = 1;
           if (meta.availableFrom == null) meta.availableFrom = live.t;
         }
-        if (live && live.t >= from && (!pts.length || live.t > pts[pts.length - 1].t)) {
-          pts.push(live); meta.liveAt = live.t; meta.partial = live.partial;
-        } else if (live && pts.length && live.t === pts[pts.length - 1].t) {
-          // نفس لحظة آخر لقطة: الحي يكسب القيمة، من غير نقطة مكررة
-          pts[pts.length - 1] = live; meta.liveAt = live.t; meta.partial = live.partial;
+        // الحي أقدم من آخر نقطة مسعّرة معروفة ما بيتحطش في النص:
+        // وقته وقت أقدم سوق مساهم، فنسبته لوقت قديم تزوير للخط
+        const knownPriced = cut(full).concat(recCut.filter(function (p) { return p.v > 0; }));
+        const lastKnownT = knownPriced.length
+          ? Math.max.apply(null, knownPriced.map(function (p) {
+              return p.closeAt != null ? p.closeAt : p.t;
+            })) : null;
+        const liveIn = live && live.t >= from &&
+          (lastKnownT == null || live.t >= lastKnownT) ? live : null;
+        const pts = mergeFloorPoints(cut(full), recCut, liveIn);
+        const pricedPts = pts.filter(function (p) { return p.v > 0; });
+        const lastPt = pts.length ? pts[pts.length - 1] : null;
+        if (lastPt && lastPt.brk) {
+          // السلسلة منتهية بقطع مؤكد ومفيش حي بعده: الهيدر «—»
+          // في الواجهة، وآخر سعر مسعّر تاريخي بس مش حالي
+          meta.endBreak = 1; meta.endState = lastPt.state || 'gap';
+          meta.breakAt = lastPt.t; meta.lastIsLive = 0;
+        } else if (live && pricedPts.length &&
+            pricedPts[pricedPts.length - 1].t === live.t && pricedPts[pricedPts.length - 1].live) {
+          meta.liveAt = live.t; meta.partial = live.partial;
         }
-        const step = stepFor(pts);
-        return finish(toOHLC(pts, step, true), step, true, pts);
+        const step = stepFor(pricedPts);
+        const out = finish(toOHLC(pts, step, true), step, true, pts);
+        /* نسبة الهيدر (meta.chg — app.js بيقراها في الهيدر
+           واللون والتصدير وخط الأساس):
+           1) coverage.windowOpen/windowClose/changePct من
+              السيرفر هي الأساس لما الطرفين مثبتين ومدى الرد
+              هو المدى المعروض، ولو النقطة الحية المعروضة
+              أحدث من windowClose النسبة بتتحسب من
+              windowOpen لحد الحي نفسه فالهيدر ما يقولش سعر
+              ونسبة من لحظتين مختلفتين.
+           2) من غير طرفي coverage: open أول باكيت معروض
+              بوقته openAt (إغلاقه سعر من نص الباكيت).
+           3) غير كده finish سابها أول→آخر نقطة مسعّرة.
+           لقطة قديمة معروضة قبل أول باكيت كثيف أو بعد آخره
+           (غير الحي) بتكسر افتراض الطرفين، فبنرجع لأول
+           المعروض فعلًا. قطع منتهي أو شمعة واحدة = مفيش
+           نسبة طرفين، والهيدر بيقول «—» بصراحة. */
+        if (!meta.endBreak && meta.points >= 2 && pricedPts.length) {
+          const firstPt = pricedPts[0];
+          const lastPt2 = pricedPts[pricedPts.length - 1];
+          const recPricedIn = recCut.filter(function (p) { return p.v > 0; });
+          const firstRecAt = recPricedIn.length
+            ? (recPricedIn[0].openAt != null ? recPricedIn[0].openAt : recPricedIn[0].t)
+            : null;
+          const lastRecPt = recPricedIn.length
+            ? recPricedIn[recPricedIn.length - 1] : null;
+          const lastRecAt = lastRecPt
+            ? (lastRecPt.closeAt != null ? lastRecPt.closeAt : lastRecPt.t)
+            : null;
+          const snapOutside = pricedPts.some(function (p) {
+            if (p.rec || p.live) return false;
+            if (firstRecAt != null && p.t < firstRecAt) return true;
+            if (lastRecAt != null && p.t > lastRecAt) return true;
+            return false;
+          });
+          const wantRange = o.tf === '1D' ? '24H'
+            : o.tf === '1W' ? '7D' : String(o.tf || '').toUpperCase();
+          const wo = rec && rec.windowOpen, wc = rec && rec.windowClose;
+          if (wo && wc && rec.changePct != null && !snapOutside &&
+              (!rec.range || rec.range === wantRange) &&
+              wc.t >= from &&
+              (wo.t < wc.t || (liveIn && liveIn.t > wo.t))) {
+            const liveNewer = !!(liveIn && lastPt2.live &&
+              liveIn.t > wc.t);
+            meta.base = wo.price; meta.baseAt = wo.t;
+            meta.first = wo.price; meta.firstAt = wo.t;
+            meta.last = liveNewer ? liveIn.v : wc.price;
+            meta.chg = liveNewer
+              ? (liveIn.v - wo.price) / wo.price * 100
+              : rec.changePct;
+            meta.rawChg = meta.chg;
+            meta.chgSource = liveNewer ? 'coverage+live' : 'coverage';
+          } else if (firstPt.rec && firstPt.open > 0 &&
+              (firstPt.openAt == null || firstPt.openAt < lastPt2.t ||
+               pricedPts.length > 1)) {
+            meta.base = firstPt.open;
+            meta.baseAt = firstPt.openAt != null ? firstPt.openAt : firstPt.t;
+            meta.first = firstPt.open; meta.firstAt = meta.baseAt;
+            meta.last = lastPt2.v;
+            meta.chg = (lastPt2.v - firstPt.open) / firstPt.open * 100;
+            meta.rawChg = meta.chg;
+            meta.chgSource = 'bucket-open';
+          }
+        }
+        // v160: تركيب نقط المبيعات بعد ما النسبة اتحسبت خلاص
+        // من الفلور لوحده — ترتيب مقصود عشان يبقى واضح إنها
+        // برّه الحساب. جوه المدى المعروض بس، سعر موجب ووقت
+        // سليم مش مستقبلي، وطالعة تصاعديًا للرسم.
+        // سقف انتظار 1.5 ثانية: مصدر مبيعات بطيء ما يعطّلش
+        // شارت الفلور، ونقطه بتظهر في الرسم الجاي من الكاش
+        // (تحديث الـ60 ثانية) بدل ما الشارت يقف عليه
+        const sr2 = await Promise.race([saleP,
+          new Promise(function (res) { setTimeout(function () { res(null); }, 1500); })]);
+        meta.salePts = ((sr2 && sr2.rows) || [])
+          .filter(function (x) {
+            return x && x[1] > 0 && isFinite(x[1]) &&
+              x[0] >= from && x[0] <= now + 120;
+          })
+          .map(function (x) { return { t: x[0], v: x[1] }; })
+          .sort(function (a, b) { return a.t - b.t; });
+        return out;
       }
-      const s = await G.sales(g);
-      if (!s) { const empty = []; empty.meta = meta; return empty; }
-      const fullSales = salesPoints(s, o.model ? 'all' : o.market, o.model);
+      // v159: وضع المبيعات من نفس صفوف salesRows المدمجة
+      // (tape حي فوق ملف المبيعات) مش من الملف القديم لوحده
+      const sr = await G.salesRows(g, 'all', o.model);
+      const allRows = sr.rows || [];
+      const wantMk = o.model || !o.market || o.market === 'all' ? 'all' : tapeMarketKey(o.market);
+      const fullSales = allRows
+        .filter(function (x) { return x[1] > 0 && (wantMk === 'all' || tapeMarketKey(x[2]) === wantMk); })
+        .map(function (x) { return { t: x[0], v: x[1] }; })
+        .sort(function (a, b) { return a.t - b.t; });
       if (fullSales.length) { meta.availableFrom = fullSales[0].t; meta.lastAt = fullSales[fullSales.length - 1].t; }
-      // منتقي المبيعات: أسواق الشارت اللي ليها مبيعات مسجلة فعلًا،
+      if (sr.tapeOk && sr.tapeAsOf && (meta.lastAt == null || sr.tapeAsOf > meta.lastAt)) {
+        // أحدث مشاهدة حية حتى لو آخر عملية أقدم: المدى ما يتعطّلش غلط
+        meta.recAsOf = sr.tapeAsOf;
+      }
+      meta.recPartial = sr.tapePartial ? 1 : 0;
+      // منتقي المبيعات: أسواق الشارت اللي ليها مبيعات فعلًا،
       // والموديل «كل الأسواق» بس في كل الأوضاع (زي تاريخ فلوره)
       meta.markets = o.model ? ['all'] : ['all'].concat(CHART_MARKETS.filter(function (m) {
-        return s.s.some(function (x) { return x[1] > 0 && mkey(x[2]) === m && (!o.model || x[4] === o.model); });
+        return allRows.some(function (x) { return x[1] > 0 && tapeMarketKey(x[2]) === m; });
       }));
       const pts = cut(fullSales);
       const step = stepFor(pts);
@@ -1223,10 +1718,97 @@
       return finish(toOHLC(pts, step, false), step, false, pts);
     },
     salesRows: async function (g, market, model) {
-      const s = await G.sales(g);
-      if (!s || !Array.isArray(s.s)) return { rows: [], all: 0, since: null };
-      const rows = s.s.filter(function (x) { return (market === 'all' || mkey(x[2]) === market) && (!model || x[4] === model); });
-      return { rows: rows, all: rows.length, since: rows.length ? rows[rows.length - 1][0] : null };
+      const colName = g.official || g.name;
+      // الأساسي /api/sales بالتوازي مع ملف المبيعات (عمق أقدم
+      // من صفحة الـ200)؛ الـtape fallback بس لو الأساسي فشل،
+      // فمش بندفع نداءه ولا حدّه لما الأساسي شغّال
+      const z = await Promise.all([
+        G.sales(g).catch(function () { return null; }),
+        salesApiFetch(colName, model)
+      ]);
+      const s = z[0], primary = z[1];
+      const tape = primary ? null : await tapeSalesFetch(colName);
+      const live = primary || tape;
+      const fileAll = s && Array.isArray(s.s) ? s.s : [];
+      const liveAll = live ? live.sales.map(function (x) { return tapeSaleRow(x, colName); })
+        .filter(Boolean) : [];
+      const wantMk = market && market !== 'all' ? tapeMarketKey(market) : 'all';
+      const pass = function (r) {
+        return (wantMk === 'all' || tapeMarketKey(r[2]) === wantMk) &&
+          (!model || r[4] === model);
+      };
+      const rows = mergeSaleRows(fileAll.filter(pass), liveAll.filter(pass));
+      const fileRows = fileAll.filter(pass);
+      // وسم التغطية من مصدر الحي نفسه: /api/sales coverage
+      // {tape,recorded,merged,returned,truncated,recordedOk,
+      // partial,tapeLastPollAt,tapeSaturated,tape:{sales:{…}}}
+      // أو /api/tape coverage.sales + degraded في الـfallback
+      const pcov = primary && primary.coverage && typeof primary.coverage === 'object'
+        ? primary.coverage : {};
+      const cov = primary
+        ? (pcov.tape && pcov.tape.sales ? pcov.tape.sales : {})
+        : (tape && tape.coverage && tape.coverage.sales ? tape.coverage.sales : {});
+      const dg = live && live.degraded ? live.degraded : {};
+      let tapePartial = 0;
+      if (primary) {
+        if (pcov.partial || pcov.truncated || primary.hasMore) tapePartial = 1;
+        if (pcov.recordedOk === false) tapePartial = 1; // رجل المسجّلة وقعت عند السيرفر
+        if (pcov.tapeSaturated) tapePartial = 1; // مجموعة مشبعة: الحي ناقص محتمل
+      }
+      if (live) {
+        if (+cov.total > 0 && +cov.polled < +cov.total) tapePartial = 1;
+        if (+cov.saturatedCols > 0) tapePartial = 1;
+        if (tape && tape.hasMore) tapePartial = 1; // صفحة الـ100 مليانة: فجوة محتملة قبل أقدمها
+        if (dg.loading) tapePartial = 1;
+        if (typeof dg.rateFactor === 'number' && dg.rateFactor > 0 && dg.rateFactor < 1) tapePartial = 1;
+        const backoff = recTsSec({ t: dg.historyBackoffUntil != null
+          ? dg.historyBackoffUntil : pcov.historyBackoffUntil });
+        if (backoff && backoff * 1000 > Date.now()) tapePartial = 1;
+        const ws = dg.seeWs;
+        if (ws && ws.enabled && (!ws.connected ||
+            (ws.lastEventAgeSec != null && ws.lastEventAgeSec > 180) ||
+            (ws.disabledKinds && ws.disabledKinds.indexOf('sale') >= 0))) tapePartial = 1;
+      }
+      let tapeAsOf = null;
+      liveAll.forEach(function (r) {
+        if (r.tape && r.seenAt && (tapeAsOf == null || r.seenAt > tapeAsOf)) tapeAsOf = r.seenAt;
+      });
+      // مفيش صف حي بوقت مشاهدة: آخر بول للمجموعة عند السيرفر
+      // هو وقت الفحص الحي الصادق، مش وقت الرد
+      if (tapeAsOf == null && primary) tapeAsOf = recTsSec({ t: pcov.tapeLastPollAt });
+      const fileSorted = fileRows.slice().sort(function (a, b) { return b[0] - a[0]; });
+      return {
+        rows: rows, all: rows.length,
+        since: rows.length ? rows[rows.length - 1][0] : null,
+        newest: rows.length ? rows[0][0] : null,
+        source: primary ? 'sales' : tape ? 'tape' : 'file',
+        salesOk: primary ? 1 : 0,
+        salesN: primary ? liveAll.filter(pass).length : 0,
+        tapeOk: live ? 1 : 0,
+        tapeN: rows.filter(function (r) { return r.tape; }).length,
+        tapeAsOf: tapeAsOf,
+        tapeOldestPoll: live ? recTsSec({ t: cov.oldestPollAt }) : null,
+        tapeLastPollAt: primary ? recTsSec({ t: pcov.tapeLastPollAt }) : null,
+        tapePartial: tapePartial,
+        tapePolled: +cov.polled || 0, tapeTotal: +cov.total || 0,
+        coverage: primary ? {
+          tape: +pcov.tape || 0, recorded: +pcov.recorded || 0,
+          merged: +pcov.merged || 0, returned: +pcov.returned || 0,
+          truncated: pcov.truncated ? 1 : 0,
+          recordedOk: pcov.recordedOk == null ? null : pcov.recordedOk ? 1 : 0,
+          partial: pcov.partial ? 1 : 0,
+          newestAt: recTsSec({ t: pcov.newestAt }),
+          oldestReturnedAt: recTsSec({ t: pcov.oldestReturnedAt }),
+          tapeSaturated: pcov.tapeSaturated == null ? null : pcov.tapeSaturated ? 1 : 0
+        } : null,
+        truncated: primary && (pcov.truncated || primary.hasMore) ? 1 : 0,
+        recordedOk: primary
+          ? (pcov.recordedOk == null ? null : pcov.recordedOk ? 1 : 0) : null,
+        fileN: fileRows.length,
+        fileNewest: fileSorted.length ? fileSorted[0][0] : null,
+        partial: (tapePartial || fileAll.length >= 800 ||
+          (primary && +pcov.recorded >= 800)) ? 1 : 0
+      };
     },
     volume: function (rows) { return volumeStats(rows); },
     chart: function (gid, model, tf, floor) {
@@ -1235,7 +1817,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS, CHART_RANGES: CHART_RANGES, chartBase: chartBase, adaptiveStep: adaptiveStep, medianGap: medianGap }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS, CHART_RANGES: CHART_RANGES, chartBase: chartBase, adaptiveStep: adaptiveStep, medianGap: medianGap, recorderPoints: recorderPoints, mergeFloorPoints: mergeFloorPoints, tapeSaleRow: tapeSaleRow, mergeSaleRows: mergeSaleRows, tapeMarketKey: tapeMarketKey, salesApiFetch: salesApiFetch, tapeSalesFetch: tapeSalesFetch }
   };
   window.Gifts = G;
   window.Crypto = Crypto;
