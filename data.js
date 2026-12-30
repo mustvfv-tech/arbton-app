@@ -657,25 +657,91 @@
      high, openAt, closeAt, state:ok|gap|none,
      quality:ok|partial|exact, saturated, n, gaps, nones,
      partials}], meta:{markets, partial, stale, asOf, since,
-     enabled}, coverage:{n,gaps,nones,partials,
+     enabled, backfill}, coverage:{n,gaps,nones,partials,
      windowOpen:{t,price}|null, windowClose:{t,price}|null,
      changePct:number|null}, truncated}.
-     windowOpen/Close هما طرفا النافذة الخام من السيرفر:
-     الافتتاح هو السعر الواقف عند from (ممكن يكون قبلها
-     carried-forward) والإغلاق آخر سعر مرصود جوه النافذة،
-     وchangePct نسبتهما — أو null لو أي طرف مش مثبت
-     (none/gap واقف هناك). دي أساس نسبة الهيدر، مش إغلاق
-     أول باكيت (اللي ممكن يبدأ قبل from أصلًا وopen/openAt
-     بتوعه جوه النافذة).
-     أي شكل ناقص/معطّل/فاضي = null والمستدعي يرجع للقطات h/*.json
-     + النقطة الحية زي v158 بالظبط. مفيش interpolation أبدًا:
-     gap/none علامة قطع، والسعر جوه span الـnone المؤكد بيتمسح،
-     وجوه gap اللقطة القديمة الحقيقية بتفضل والعلامة بتفضل. */
+     windowOpen/Close هما طرفا النافذة الخام من السيرفر وبيتحفظوا
+     في meta للتشخيص بس؛ نسبة الهيدر من v162 من أول نقطة مسعّرة
+     معروضة فعلًا لآخر نقطة معروضة (قاعدة مصطفى)، مش من طرف
+     carried-forward قبل المدى ولا من open أول باكيت.
+     v162: backfill تاريخ الموديل — السيرفر ممكن يرد points
+     قليلة/فاضية مع meta.backfill معلّقة وهو بيملأ التاريخ في
+     الخلفية. الشكل النضيف اللي بيطلع من هنا دايمًا
+     {pending:0|1, status, retryAfterSec} مهما كان شكل الرد
+     (boolean/string/object في meta أو body أو coverage)،
+     والرد الفاضي المعلّق ما بيضيعش: بيطلع rec فاضي شايل
+     backfill عشان الواجهة تعيد الجلب مرة واحدة بعد المهلة.
+     أي شكل ناقص/معطّل/فاضي من غير backfill معلّق = null
+     والمستدعي يرجع للقطات h/*.json + النقطة الحية زي v158
+     بالظبط. مفيش interpolation أبدًا: gap/none علامة قطع،
+     والسعر جوه span الـnone المؤكد بيتمسح، وجوه gap اللقطة
+     القديمة الحقيقية بتفضل والعلامة بتفضل. */
   function recTsSec(x) {
     let t = +(x && (x.t != null ? x.t : x.time != null ? x.time : x.ts));
     if (!isFinite(t) || t <= 0) return null;
     if (t > 1e12) t = Math.floor(t / 1000); // مللي متنكرة في صورة ثواني
     return Math.floor(t);
+  }
+  /* v162: تطبيع حالة backfill لأي شكل رد من السيرفر لشكل
+     واحد نضيف {pending:0|1, status:string|null,
+     retryAfterSec:number|null}. المعلّق بس هو اللي يحرّك
+     إعادة جلب في الواجهة؛ أي حالة منتهية/مجهولة = مش معلّق
+     ومفيش إعادة جلب على تخمين. */
+  function backfillMeta(rec) {
+    const clean = { pending: 0, status: null, retryAfterSec: null };
+    if (!rec || typeof rec !== 'object') return clean;
+    const body = rec.data && typeof rec.data === 'object' ? rec.data : rec;
+    const meta = body.meta && typeof body.meta === 'object' ? body.meta : {};
+    const cov = body.coverage && typeof body.coverage === 'object' ? body.coverage : {};
+    const raw = meta.backfill != null ? meta.backfill
+      : body.backfill != null ? body.backfill
+      : cov.backfill != null ? cov.backfill
+      : meta.backfillPending != null ? meta.backfillPending
+      : body.backfillPending != null ? body.backfillPending
+      : meta.pending != null ? meta.pending
+      : body.pending != null ? body.pending
+      : cov.pending;
+    if (raw == null || raw === false) return clean;
+    const waiting = ['pending', 'running', 'queued', 'started',
+      'in_progress', 'in-progress', 'loading', 'backfilling'];
+    let status = null, retry = null, pending = false;
+    if (raw === true || raw === 1) {
+      pending = true; status = 'pending';
+    } else if (typeof raw === 'string') {
+      status = raw.toLowerCase();
+      pending = waiting.indexOf(status) >= 0;
+    } else if (typeof raw === 'object') {
+      if (typeof raw.status === 'string') status = raw.status.toLowerCase();
+      else if (typeof raw.state === 'string') status = raw.state.toLowerCase();
+      pending = raw.pending === true || raw.pending === 1 ||
+        raw.running === true || raw.running === 1 ||
+        (status != null && waiting.indexOf(status) >= 0);
+      const sec = raw.retryAfterSec != null ? +raw.retryAfterSec
+        : raw.retry_after_sec != null ? +raw.retry_after_sec
+        : raw.retryAfter != null ? +raw.retryAfter
+        : raw.retry_after != null ? +raw.retry_after
+        : raw.etaSec != null ? +raw.etaSec
+        : raw.eta_sec != null ? +raw.eta_sec
+        : raw.afterSec != null ? +raw.afterSec : null;
+      if (sec != null && isFinite(sec) && sec > 0) retry = sec;
+      else if (+raw.retryAfterMs > 0) retry = +raw.retryAfterMs / 1000;
+    } else {
+      return clean;
+    }
+    if (retry == null) {
+      // المهلة ممكن تيجي أخت للحالة مش جواها
+      const sib = meta.retryAfterSec != null ? +meta.retryAfterSec
+        : body.retryAfterSec != null ? +body.retryAfterSec
+        : meta.retry_after != null ? +meta.retry_after
+        : body.retry_after != null ? +body.retry_after : null;
+      if (sib != null && isFinite(sib) && sib > 0) retry = sib;
+    }
+    if (pending && !status) status = 'pending';
+    if (status && waiting.indexOf(status) < 0 &&
+        ['done', 'complete', 'completed', 'ready', 'idle', 'none'].indexOf(status) < 0) {
+      status = pending ? 'pending' : null;
+    }
+    return { pending: pending ? 1 : 0, status: status, retryAfterSec: retry };
   }
   function recorderPoints(rec, nowSec) {
     if (!rec || typeof rec !== 'object') return null;
@@ -683,12 +749,17 @@
     const meta = body.meta && typeof body.meta === 'object' ? body.meta : {};
     if (body.ok === false || body.enabled === false || meta.enabled === false) return null;
     if (body.known === false || meta.known === false) return null;
-    if (!Array.isArray(body.points) || !body.points.length) return null;
+    const backfill = backfillMeta(body);
+    const rawPoints = Array.isArray(body.points) ? body.points : [];
+    // فاضي من غير backfill معلّق = مفيش كثيف، زي v161 بالظبط.
+    // فاضي ومعلّق = rec فاضي شايل الحالة، عشان إعادة الجلب
+    // الواحدة في الواجهة ما تضيعش مع الرد الفاضي
+    if (!rawPoints.length && !backfill.pending) return null;
     const now = nowSec || Math.floor(Date.now() / 1000);
     const out = [];
     let partial = !!(meta.partial || body.truncated || meta.truncated ||
       (body.coverage && body.coverage.truncated));
-    body.points.forEach(function (x) {
+    rawPoints.forEach(function (x) {
       if (!x || typeof x !== 'object') return;
       const t = recTsSec(x);
       if (!t || t > now + 120) return; // وقت مستقبلي = فاسد، يتسقط
@@ -728,7 +799,7 @@
       if (state === 'gap') partial = true;
       out.push({ t: t, v: null, brk: 1, state: state, rec: 1 });
     });
-    if (!out.length) return null;
+    if (!out.length && !backfill.pending) return null;
     out.sort(function (a, b) { return a.t - b.t; });
     // نفس الثانية: القطع يكسب السعر (الغياب المؤكد أحدث معرفة)
     const dedup = [];
@@ -775,12 +846,14 @@
       points: dedup,
       priced: dedup.filter(function (p) { return p.v > 0; }).length,
       breaks: dedup.filter(function (p) { return p.brk; }).length,
-      partial: partial ? 1 : 0,
+      // backfill معلّق = التاريخ لسه ناقص بصراحة (partial)
+      partial: (partial || backfill.pending) ? 1 : 0,
       stale: (meta.stale || (asOf && now - asOf > 600)) ? 1 : 0,
       asOf: asOf, since: since, markets: markets,
       truncated: (body.truncated || meta.truncated || cov.truncated) ? 1 : 0,
       windowOpen: windowOpen, windowClose: windowClose,
       changePct: changePct,
+      backfill: backfill,
       range: typeof body.range === 'string' && body.range
         ? body.range.toUpperCase() : null,
       bucketSec: isFinite(bucketSec) && bucketSec > 0 ? bucketSec : null
@@ -1477,17 +1550,14 @@
       const r = CHART_RANGES[o.tf] || CHART_RANGES['1M'], now = Math.floor(Date.now() / 1000), from = r[0] ? now - r[0] : 0;
       const cut = pts => pts.filter(p => p.t >= from);
       const stepFor = pts => adaptiveStep(pts, r[1]);
-      /* v159 (مصطفى): نسبة التغيّر من أول نقطة مسعّرة في المدى
-         المعروض لآخر نقطة فيه، زي المنافس بالظبط (17.50→25.00 =
-         +42.86% في 24H) — مش من أول سعر مستقر بعد سبايك بداية.
-         في وضع الفلور مع floorhist الأساس هو coverage.
-         windowOpen (السعر الواقف عند from، ممكن carried من
-         قبلها) والنسبة coverage.changePct لحد windowClose —
-         مش إغلاق أول باكيت، لأن الباكيت ممكن يبدأ قبل from
-         وإغلاقه سعر من نص النافذة. من غير طرفي coverage
-         الأساس open أول باكيت بوقته openAt، ومن غيره أول
-         نقطة مسعّرة زي ما هي. نقطة واحدة = chg null والواجهة
-         تقولها بصراحة من غير خط مسطح مزيف. peak/trough للإعلان. */
+      /* v159/v162 (مصطفى): نسبة التغيّر من أول نقطة مسعّرة
+         معروضة فعلًا في المدى لآخر نقطة معروضة فيه، زي
+         المنافس بالظبط (17.50→25.00 = +42.86% في 24H) — مش
+         من أول سعر مستقر بعد سبايك بداية، ومش من
+         coverage.windowOpen الواقف قبل المدى، ومش من open
+         أول باكيت: الأساس هو أول نقطة في الخط نفسه.
+         نقطة واحدة أو قطع منتهي = chg null والواجهة تقولها
+         بصراحة من غير خط مسطح مزيف. peak/trough للإعلان. */
       const meta = { availableFrom: null, lastAt: null, lastIsLive: 0, liveAt: null, partial: 0, markets: ['all'], points: 0, mode: o.mode, market: o.market || 'all', model: o.model || '',
         tf: o.tf, from: from, windowSec: r[0], step: null, medianGap: 0, rawPoints: 0,
         chg: null, rawChg: null, base: null, baseAt: null, baseSkipped: 0,
@@ -1495,7 +1565,7 @@
         recorder: 0, recPoints: 0, recBreaks: 0, recFrom: null, recAsOf: null,
         recPartial: 0, recStale: 0, recTruncated: 0, endBreak: 0, endState: null, breakAt: null,
         windowOpen: null, windowClose: null, changePct: null, chgSource: null,
-        salePts: [] };
+        backfill: { pending: 0, status: null, retryAfterSec: null } };
       const finish = function (candles, step, breakGaps, rawPts) {
         const out = breakGaps ? withGaps(candles, step) : candles;
         const real = candles.filter(function (x) { return isFinite(x.close) && x.close > 0; });
@@ -1529,19 +1599,10 @@
         return finish(c, (o.tf === '1Y' || o.tf === 'All') ? 604800 : 86400, true, raw);
       }
       if (o.mode === 'floor') {
-        // v160: نقط مبيعات فعلية overlay فوق شارت الفلور (ذهبية
-        // في الواجهة)، من نفس salesRows بتاعة وضع المبيعات
-        // وبنفس الموديل والسوق المختارين، وبالاتّوازي مع تاريخ
-        // الفلور عشان ما تزودش زمن الفتح. فشلها = مفيش نقط بس،
-        // شارت الفلور نفسه ما بيقعش بيها أبدًا. النقط دي عرض
-        // بس: مش بتدخل meta.chg/النسبة ولا availableFrom/lastAt
-        // ولا أي رقم هيدر — النسبة من الفلور لوحده زي ما هي.
-        // o.salePts === false استثناء صريح لمستهلك مش بيرسم
-        // شارت هدية (تاريخ قيمة المحفظة لكل عنصر) عشان ما
-        // يدفعش جلب مبيعات لكل عنصر على الفاضي
-        const saleP = o.salePts === false ? Promise.resolve(null)
-          : G.salesRows(g, o.market || 'all', o.model)
-            .catch(function () { return null; });
+        // v162: مفيش جلب مبيعات في وضع الفلور خالص — النقط
+        // الذهبية اتشالت من الرسم في v161، فالجلب اللي كان
+        // بيغذيها بقى تكلفة وانتظار على الفاضي. المبيعات
+        // بتتجلب في وضع المبيعات بس (تحت).
         const h = await G.hist(g);
         const full = h ? floorPoints(h, o.market, o.model) : [];
         // v159: الكثيف من /api/floorhist لو وصل سليم، وإلا نفس
@@ -1574,6 +1635,7 @@
           meta.windowOpen = rec.windowOpen;
           meta.windowClose = rec.windowClose;
           meta.changePct = rec.changePct;
+          meta.backfill = rec.backfill;
           const recFirst = rec.since || (rec.points.length ? rec.points[0].t : null);
           if (recFirst && (meta.availableFrom == null || recFirst < meta.availableFrom)) meta.availableFrom = recFirst;
           const recPriced = rec.points.filter(function (p) { return p.v > 0; });
@@ -1611,84 +1673,31 @@
         }
         const step = stepFor(pricedPts);
         const out = finish(toOHLC(pts, step, true), step, true, pts);
-        /* نسبة الهيدر (meta.chg — app.js بيقراها في الهيدر
-           واللون والتصدير وخط الأساس):
-           1) coverage.windowOpen/windowClose/changePct من
-              السيرفر هي الأساس لما الطرفين مثبتين ومدى الرد
-              هو المدى المعروض، ولو النقطة الحية المعروضة
-              أحدث من windowClose النسبة بتتحسب من
-              windowOpen لحد الحي نفسه فالهيدر ما يقولش سعر
-              ونسبة من لحظتين مختلفتين.
-           2) من غير طرفي coverage: open أول باكيت معروض
-              بوقته openAt (إغلاقه سعر من نص الباكيت).
-           3) غير كده finish سابها أول→آخر نقطة مسعّرة.
-           لقطة قديمة معروضة قبل أول باكيت كثيف أو بعد آخره
-           (غير الحي) بتكسر افتراض الطرفين، فبنرجع لأول
-           المعروض فعلًا. قطع منتهي أو شمعة واحدة = مفيش
-           نسبة طرفين، والهيدر بيقول «—» بصراحة. */
-        if (!meta.endBreak && meta.points >= 2 && pricedPts.length) {
+        /* v162 نسبة الهيدر (meta.chg — app.js بيقراها في
+           الهيدر واللون والتصدير وخط الأساس): أول نقطة
+           مسعّرة معروضة فعلًا في المدى → آخر نقطة معروضة،
+           وبس. مفيش أساس من قبل المدى (coverage.windowOpen
+           بيتحفظ في meta للتشخيص ومش بيحرّك الرقم) ومفيش
+           open أول باكيت: الرقم لازم يطابق أول الخط اللي
+           العين شايفاه. وقت أول نقطة هو وقت إغلاقها
+           الحقيقي closeAt لو باكيت كثيف، وإلا وقتها.
+           قطع منتهي أو شمعة/نقطة واحدة = chg null بصراحة،
+           والهيدر بيقول «—» بدل نسبة من لحظة مش حالية. */
+        if (pricedPts.length) {
           const firstPt = pricedPts[0];
           const lastPt2 = pricedPts[pricedPts.length - 1];
-          const recPricedIn = recCut.filter(function (p) { return p.v > 0; });
-          const firstRecAt = recPricedIn.length
-            ? (recPricedIn[0].openAt != null ? recPricedIn[0].openAt : recPricedIn[0].t)
-            : null;
-          const lastRecPt = recPricedIn.length
-            ? recPricedIn[recPricedIn.length - 1] : null;
-          const lastRecAt = lastRecPt
-            ? (lastRecPt.closeAt != null ? lastRecPt.closeAt : lastRecPt.t)
-            : null;
-          const snapOutside = pricedPts.some(function (p) {
-            if (p.rec || p.live) return false;
-            if (firstRecAt != null && p.t < firstRecAt) return true;
-            if (lastRecAt != null && p.t > lastRecAt) return true;
-            return false;
-          });
-          const wantRange = o.tf === '1D' ? '24H'
-            : o.tf === '1W' ? '7D' : String(o.tf || '').toUpperCase();
-          const wo = rec && rec.windowOpen, wc = rec && rec.windowClose;
-          if (wo && wc && rec.changePct != null && !snapOutside &&
-              (!rec.range || rec.range === wantRange) &&
-              wc.t >= from &&
-              (wo.t < wc.t || (liveIn && liveIn.t > wo.t))) {
-            const liveNewer = !!(liveIn && lastPt2.live &&
-              liveIn.t > wc.t);
-            meta.base = wo.price; meta.baseAt = wo.t;
-            meta.first = wo.price; meta.firstAt = wo.t;
-            meta.last = liveNewer ? liveIn.v : wc.price;
-            meta.chg = liveNewer
-              ? (liveIn.v - wo.price) / wo.price * 100
-              : rec.changePct;
+          meta.base = firstPt.v;
+          meta.baseAt = firstPt.closeAt != null ? firstPt.closeAt : firstPt.t;
+          meta.first = firstPt.v; meta.firstAt = meta.baseAt;
+          meta.last = lastPt2.v;
+          if (!meta.endBreak && meta.points >= 2 && pricedPts.length >= 2) {
+            meta.chg = (lastPt2.v - firstPt.v) / firstPt.v * 100;
             meta.rawChg = meta.chg;
-            meta.chgSource = liveNewer ? 'coverage+live' : 'coverage';
-          } else if (firstPt.rec && firstPt.open > 0 &&
-              (firstPt.openAt == null || firstPt.openAt < lastPt2.t ||
-               pricedPts.length > 1)) {
-            meta.base = firstPt.open;
-            meta.baseAt = firstPt.openAt != null ? firstPt.openAt : firstPt.t;
-            meta.first = firstPt.open; meta.firstAt = meta.baseAt;
-            meta.last = lastPt2.v;
-            meta.chg = (lastPt2.v - firstPt.open) / firstPt.open * 100;
-            meta.rawChg = meta.chg;
-            meta.chgSource = 'bucket-open';
+            meta.chgSource = 'first-point';
+          } else {
+            meta.chg = null; meta.rawChg = null; meta.chgSource = null;
           }
         }
-        // v160: تركيب نقط المبيعات بعد ما النسبة اتحسبت خلاص
-        // من الفلور لوحده — ترتيب مقصود عشان يبقى واضح إنها
-        // برّه الحساب. جوه المدى المعروض بس، سعر موجب ووقت
-        // سليم مش مستقبلي، وطالعة تصاعديًا للرسم.
-        // سقف انتظار 1.5 ثانية: مصدر مبيعات بطيء ما يعطّلش
-        // شارت الفلور، ونقطه بتظهر في الرسم الجاي من الكاش
-        // (تحديث الـ60 ثانية) بدل ما الشارت يقف عليه
-        const sr2 = await Promise.race([saleP,
-          new Promise(function (res) { setTimeout(function () { res(null); }, 1500); })]);
-        meta.salePts = ((sr2 && sr2.rows) || [])
-          .filter(function (x) {
-            return x && x[1] > 0 && isFinite(x[1]) &&
-              x[0] >= from && x[0] <= now + 120;
-          })
-          .map(function (x) { return { t: x[0], v: x[1] }; })
-          .sort(function (a, b) { return a.t - b.t; });
         return out;
       }
       // v159: وضع المبيعات من نفس صفوف salesRows المدمجة
@@ -1817,7 +1826,7 @@
       const g = (G._list || []).find(function (x) { return x.id === gid; });
       return Promise.resolve(g ? toCandles(g.points, tf) : []);
     },
-    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS, CHART_RANGES: CHART_RANGES, chartBase: chartBase, adaptiveStep: adaptiveStep, medianGap: medianGap, recorderPoints: recorderPoints, mergeFloorPoints: mergeFloorPoints, tapeSaleRow: tapeSaleRow, mergeSaleRows: mergeSaleRows, tapeMarketKey: tapeMarketKey, salesApiFetch: salesApiFetch, tapeSalesFetch: tapeSalesFetch }
+    _t: { toOHLC: toOHLC, floorPoints: floorPoints, floorMarkets: floorMarkets, withGaps: withGaps, liveFloorPoint: liveFloorPoint, salesPoints: salesPoints, volumeStats: volumeStats, bucketKey: bucketKey, dataBase: dataBase, nameMap: nameMap, norm: norm, extractCollections: extractCollections, extractModels: extractModels, buildGifts: buildGifts, toCandles: toCandles, findRate: findRate, supplySeedOf: supplySeedOf, snapDecision: snapDecision, payloadAtMs: payloadAtMs, DS_FRESH_MS: DS_FRESH_MS, DS_WAIT_MS: DS_WAIT_MS, CHART_MARKETS: CHART_MARKETS, CHART_RANGES: CHART_RANGES, chartBase: chartBase, adaptiveStep: adaptiveStep, medianGap: medianGap, recorderPoints: recorderPoints, backfillMeta: backfillMeta, mergeFloorPoints: mergeFloorPoints, tapeSaleRow: tapeSaleRow, mergeSaleRows: mergeSaleRows, tapeMarketKey: tapeMarketKey, salesApiFetch: salesApiFetch, tapeSalesFetch: tapeSalesFetch }
   };
   window.Gifts = G;
   window.Crypto = Crypto;

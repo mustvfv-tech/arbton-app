@@ -851,17 +851,15 @@ function chartStats(data) {
   if (!n) return null;
   return { first: first, last: last, n: n, chg: n > 1 && first > 0 ? (last - first) / first * 100 : null };
 }
-/* v159: نسبة التغيّر المعروضة من meta.chg بتاعة data.js —
-   في وضع الفلور دي coverage.changePct من السيرفر
-   (windowOpen الواقف عند بداية المدى → windowClose، أو
-   لحد النقطة الحية لو أحدث)، واحتياطيًا open أول باكيت،
-   وبعدين أول→آخر نقطة مسعّرة في المدى زي المنافس
-   (17.50→25.00 = +42.86%). meta موجودة وchg بتاعها null
-   يعني النسبة مش مثبتة (نقطة واحدة/قطع منتهي): الهيدر
-   «—» وممنوع نبعث نسبة أول→آخر إغلاق من وراها. من غير
-   meta أصلًا (عملات/محفظة) بنرجع لأول→آخر إغلاق زي
-   v154 بالظبط. اللون والتصدير والهيدر كلهم من هنا فمفيش
-   سطح بيقول رقم وسطح تاني. */
+/* v159/v162: نسبة التغيّر المعروضة من meta.chg بتاعة
+   data.js — أول نقطة مسعّرة معروضة فعلًا في المدى → آخر
+   نقطة معروضة، زي المنافس (17.50→25.00 = +42.86%).
+   meta موجودة وchg بتاعها null يعني النسبة مش مثبتة
+   (نقطة واحدة/قطع منتهي): الهيدر «—» وممنوع نبعث نسبة
+   أول→آخر إغلاق من وراها. من غير meta أصلًا
+   (عملات/محفظة) بنرجع لأول→آخر إغلاق زي v154 بالظبط.
+   اللون والتصدير والهيدر كلهم من هنا فمفيش سطح بيقول
+   رقم وسطح تاني. */
 function chartChg(data, meta) {
   var m = meta || (data && data.meta);
   if (m && 'chg' in m) {
@@ -1309,7 +1307,9 @@ function chartPage(cfg) {
       '<div class="dhead ghead"><button class="ib" data-act="back">' + ICON.back + '</button>' +
       (cfg.imgHtml || '<img class="lg ' + (cfg.sq ? 'sq' : '') + '" src="' + esc(cfg.img) + '">') +
       '<div class="dt"><div class="dn">' + esc(cfg.title) + '</div>' + (cfg.sub ? '<div class="ds">' + esc(cfg.sub) + '</div>' : '') + '</div>' +
-      '<div class="gch-px" id="gpx"><div id="cpprice" class="gch-price">…</div><div id="cpchg" class="gch-chg"></div></div>' +
+      // v162: النسبة تحت السعر على طول وبمكان محجوز من أول
+      // رسم («—») عشان تبان بوضوح ومفيش قفزة تخطيط لما توصل
+      '<div class="gch-px" id="gpx"><div id="cpprice" class="gch-price">…</div><div id="cpchg" class="gch-chg"><span class="gch-pct flat">—</span></div></div>' +
       '</div>' +
       '<div class="tabs2 gtabs">' + tabs + '<span class="grow"></span>' + actions + '</div>' +
       '<div id="cpbody"></div>';
@@ -1545,15 +1545,16 @@ function giftChartMetaUi(data, meta) {
   if (priceEl && chgEl) {
     if (stats && !(meta && meta.endBreak)) {
       priceEl.innerHTML = st.cur === 'usd' ? '$' + fmtPrice(stats.last) : GEM + fmtPrice(stats.last);
-      // v159: النسبة من meta.chg — coverage.changePct
-      // (windowOpen→windowClose) في وضع الفلور الكثيف،
-      // واللون من إشارة نفس الرقم. سلسلة منتهية بقطع
-      // (مفيش عروض/مش معروف) سعرها «—» مش آخر قديم.
+      // v162: النسبة من meta.chg — أول نقطة معروضة → آخر
+      // نقطة معروضة، واللون من إشارة نفس الرقم. سلسلة
+      // منتهية بقطع (مفيش عروض/مش معروف) سعرها «—» مش
+      // آخر قديم.
       var headChg = chartChg(data, meta);
       if (headChg != null) {
         var chgR = Math.round(headChg * 100) / 100;
+        // v162: سهم اتجاه + إشارة، تحت السعر وبخط كبير واضح
         chgEl.innerHTML = '<span class="gch-pct ' + (chgR > 0 ? 'up' : chgR < 0 ? 'down' : 'flat') + '">' +
-          (chgR > 0 ? '+' : '') + chgR.toFixed(2) + '%</span>';
+          (chgR > 0 ? '▲ +' : chgR < 0 ? '▼ ' : '') + chgR.toFixed(2) + '%</span>';
       } else {
         chgEl.innerHTML = '<span class="gch-pct flat">—</span>';
       }
@@ -1640,7 +1641,8 @@ function drawCP() {
   if (S.cp && S.cp.giftChart) {
     var priceEl = $('#cpprice'), chgEl = $('#cpchg');
     if (priceEl) priceEl.textContent = '…';
-    if (chgEl) chgEl.innerHTML = '';
+    // مكان النسبة تحت السعر محجوز «—» أثناء التحميل، مش فاضي
+    if (chgEl) chgEl.innerHTML = '<span class="gch-pct flat">—</span>';
     // نوتة الـmeta القديمة (أقصر من المدى/وقت حي أو لقطة) بتاعة
     // المدى اللي فات، فبتتمسح مع الهيدر وترجع من meta الجلب الجديد
     var noteEl = $('#cpnote');
@@ -1714,7 +1716,7 @@ function drawCP() {
     if (S.cp && S.cp.giftChart) {
       var priceEl = $('#cpprice'), chgEl = $('#cpchg');
       if (priceEl) priceEl.textContent = '—';
-      if (chgEl) chgEl.innerHTML = '';
+      if (chgEl) chgEl.innerHTML = '<span class="gch-pct flat">—</span>';
     }
   });
 }
@@ -5241,8 +5243,14 @@ function renderVolTab(g, model) {
    فشل تاني = 5 دقايق للمفتاح ده. رد ok فاضي (points:[])
    مش فشل ومفيش تهدئة ولا كاش سلبي: النقطة ممكن تتسجل بعد
    طلب الـdemand على طول، فالفتح/التحديث الجاي بيطلب تاني.
-   وفي كل الحالات الشارت بيرجع للقطات + الحي من غير ما يقع.
-   كاش نجاح 30 ثانية لكل مفتاح ودمج طلبات متزامنة. */
+   v162: رد شايل backfill معلّق (meta.backfill/pending،
+   التطبيع في data.js backfillMeta) بيترجع زي ما هو حتى لو
+   points فاضية — الحالة نفسها هي المعلومة — ومبيتحطش في
+   كاش الـ30 ثانية أبدًا، وإلا إعادة الجلب الواحدة بعد
+   المهلة كانت هتقرأ نفس الرد المعلّق من الكاش ومتشوفش
+   التاريخ اللي اتملأ. وفي كل الحالات الشارت بيرجع
+   للقطات + الحي من غير ما يقع. كاش نجاح 30 ثانية لكل
+   مفتاح ودمج طلبات متزامنة. */
 var FH = { cache: {}, cool: {} };
 function floorHistFetch(g, model, market, tf) {
   if (!apiOn()) return Promise.resolve(null);
@@ -5260,6 +5268,13 @@ function floorHistFetch(g, model, market, tf) {
     .then(function (r) {
       if (r && r.ok && Array.isArray(r.points)) {
         delete FH.cool[key];
+        var bf = Gifts._t && Gifts._t.backfillMeta
+          ? Gifts._t.backfillMeta(r) : null;
+        if (bf && bf.pending) {
+          // معلّق: يترجع حتى لو فاضي، ومن غير كاش 30 ثانية
+          FH.cache[key] = { at: 0, data: null, p: null };
+          return r;
+        }
         var data = r.points.length ? r : null; // ok فاضي: لا تهدئة ولا كاش سلبي
         FH.cache[key] = { at: data ? Date.now() : 0, data: data, p: null };
         return data;
@@ -5284,8 +5299,16 @@ function floorHistFetch(g, model, market, tf) {
 }
 function giftChartCfg(g, o) {
   var modes = ['floor', 'sales'].concat(!o.isModel && g.points && g.points.length > 1 ? ['frag'] : []);
+  // v162: إعادة جلب واحدة بعد backfill معلّق، لكل سوق+مدى
+  // في صفحة الموديل دي — المفتاح بيتحجز وقت الجدولة، فلو
+  // الرد التاني لسه معلّق مفيش حلقة إعادة جلب، والتبديل
+  // لمدى/سوق تاني له فرصته الواحدة بتاعته
+  var backfillRefetched = {};
   return {
-    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>', title: o.name,
+    imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(o.isModel ? o.model : '') + '">' + gImg(g, o.isModel ? o.model : null, 'lg sq') + '</span>',
+    // v162: هيدر صفحة الموديل اسم الموديل بس، مش الهدية+الموديل
+    // (اسم الهدية لسه في Overview وفي نص المشاركة زي ما هو)
+    title: o.isModel ? o.model : o.name,
     // الندرة بتتوصل للهيدر فعلًا (كانت بتتحسب في vGift وتضيع هنا)
     sub: o.isModel ? (o.rarity || '') : (g.supply ? fmtBig(g.supply) : ''),
     price: o.floor != null ? gv(o.floor) : t('no_listings_yet'), chg: o.floor != null ? o.chg : null,
@@ -5341,6 +5364,34 @@ function giftChartCfg(g, o) {
         .then(function (z) {
           seriesStarted = true;
           return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf, recorder: z[1] });
+        })
+        .then(function (data) {
+          // v162: شارت موديل وmeta.backfill معلّق = السيرفر
+          // بيملأ تاريخ الموديل في الخلفية. بنرسم اللي وصل
+          // دلوقتي زي ما هو، وبعد مهلة الرد (retryAfterSec
+          // محصورة 3–30 ثانية، وغيابها 8) بنعيد الجلب مرة
+          // واحدة بس لنفس السوق+المدى لو المستخدم لسه على
+          // نفس الصفحة والوضع والسوق والمدى — التاريخ
+          // المملي يبان من غير ما يقفل ويفتح. الرد المعلّق
+          // مش في كاش floorHistFetch، فإعادة الجلب شبكة فعلًا
+          var bf = data && data.meta && data.meta.backfill;
+          if (o.isModel && bf && bf.pending) {
+            var bfKey = wantMarket + '|' + tf;
+            if (!backfillRefetched[bfKey]) {
+              backfillRefetched[bfKey] = 1;
+              var waitSec = +bf.retryAfterSec;
+              if (!isFinite(waitSec) || waitSec <= 0) waitSec = 8;
+              waitSec = Math.min(30, Math.max(3, waitSec));
+              setTimeout(function () {
+                if (!S.cp || !S.cp.giftChart || S.cp.gid !== g.id || S.cp.fname !== wantFname) return;
+                if (!S.cpState || S.cpState.tab !== 'price') return;
+                if (S.cpState.mode !== wantMode || S.cpState.market !== wantMarket || S.cpState.tf !== tf) return;
+                if (!$('#chart')) return;
+                drawCP();
+              }, waitSec * 1000);
+            }
+          }
+          return data;
         });
     },
     emptyMsg: function (st) { return st.mode === 'floor' ? t('no_floor_hist') : st.mode === 'frag' ? t('no_history') : t('no_sales'); },
@@ -5462,7 +5513,7 @@ function vGift(tok) {
       var cardInfo = { title: g.name, sub: isModel ? mdl : '', g: g, model: isModel ? mdl : null, price: floor, chg: floor != null ? chg : null, rows: cardRows };
       if (Gifts.mode === 'live') { var cfgG = giftChartCfg(g, { name: name, floor: floor, chg: chg, isModel: isModel, model: mdl, ov: ov, ovAsync: ovAsync, rarity: rar == null ? '' : (typeof rar === 'string' ? rar : (Math.round(rar) / 10) + '%') }); cfgG.card = cardInfo; return chartPage(cfgG); }
       chartPage({
-        imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(isModel ? S.view.model : '') + '">' + gImg(g, isModel ? S.view.model : null, 'lg sq') + '</span>', title: name, price: floor != null ? gv(floor) : t('no_listings_yet'), chg: floor != null ? chg : null, tfs: GTFS, tf: '1d', fname: g.name,
+        imgHtml: '<span data-act="aniview" data-col="' + esc(g.name) + '" data-model="' + esc(isModel ? S.view.model : '') + '">' + gImg(g, isModel ? S.view.model : null, 'lg sq') + '</span>', title: isModel ? mdl : name, price: floor != null ? gv(floor) : t('no_listings_yet'), chg: floor != null ? chg : null, tfs: GTFS, tf: '1d', fname: g.name,
         // وضع اللقطات (مش giftChart): priceTxt لهيدر التصدير زي giftChartCfg
         priceTxt: floor != null ? (S.cur === 'gem' ? '💎 ' + nf(floor, 2) : '$' + nf(floor * Gifts.tonUsd, 2)) : '',
         fetch: function (tf) { return Gifts.chart(g.id, S.view.model || '', tf, floor); },
@@ -5651,7 +5702,7 @@ function pfSeries(tf) {
   var list = Object.keys(keys).map(function (k) { return keys[k]; });
   return Promise.all(list.map(function (x) {
     // v160: تاريخ قيمة المحفظة مش شارت هدية — من غير نقط مبيعات
-    return Gifts.series(x.g, { mode: 'floor', market: 'all', model: x.model || undefined, tf: cfg[0], salePts: false }).then(function (r) { return r && r.length ? r : (x.model ? Gifts.series(x.g, { mode: 'floor', market: 'all', tf: cfg[0], salePts: false }) : []); }).catch(function () { return []; });
+    return Gifts.series(x.g, { mode: 'floor', market: 'all', model: x.model || undefined, tf: cfg[0] }).then(function (r) { return r && r.length ? r : (x.model ? Gifts.series(x.g, { mode: 'floor', market: 'all', tf: cfg[0] }) : []); }).catch(function () { return []; });
   })).then(function (all) {
     var from = cfg[1] ? Math.floor(Date.now() / 1000) - cfg[1] : 0, times = {};
     all = all.map(function (a2) { return (a2 || []).filter(function (p) { return p.time >= from; }); });
