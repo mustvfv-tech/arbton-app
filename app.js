@@ -163,7 +163,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=164" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=164';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=165" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=165';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {
@@ -4813,7 +4813,7 @@ function renderSalesTab(g, model) {
       box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div>' + (st.market === 'all' ? shareHtml(r.rows, st, r.rows) : '') + '<div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
         r.rows.slice(0, n).map(function (x) {
           var mdl = x[4] || model || '';
-          return '<div class="srow ss" data-act="nft" data-v="' + esc(x[7]) + '"><span class="sd">' + fmtDate(x[0]) + '</span><b>' + gv(x[1]) + '</b><span>' + esc(mktName(x[2] === 'telegram' ? 'tg' : x[2])) + '</span><span class="sg">' + gsTile(g.name, mdl, x[5], 'sm') + '<span class="sn">' + (x[3] != null ? '#' + x[3] : '') + (mdl ? '<br>' + esc(mdl) : '') + (x[5] ? '<br><small>' + esc(x[5]) + '</small>' : '') + '</span></span></div>';
+          return '<div class="srow ss" data-act="nft" data-v="' + esc(x[7]) + '"><span class="sd rel" title="' + esc(fmtDate(x[0])) + '">' + esc(relTimeTxt(x[0]) || fmtDate(x[0])) + '</span><b>' + gv(x[1]) + '</b><span>' + esc(mktName(x[2] === 'telegram' ? 'tg' : x[2])) + '</span><span class="sg">' + gsTile(g.name, mdl, x[5], 'sm') + '<span class="sn">' + (x[3] != null ? '#' + x[3] : '') + (mdl ? '<br>' + esc(mdl) : '') + (x[5] ? '<br><small>' + esc(x[5]) + '</small>' : '') + '</span></span></div>';
         }).join('') + '</div>' + (r.rows.length > n ? '<div class="empty" style="padding:12px"><button class="btn ghost" data-act="smore">' + t('show_more') + '</button></div>' : '');
       applyBd(); bdColors().then(applyBd);
     });
@@ -5395,6 +5395,213 @@ function renderVolTab(g, model) {
     });
   };
 }
+/* ---------- v165: وقت نسبي للمبيعات + أعلى/أدنى تاريخي ----------
+   الوقت النسبي لصفوف تاب المبيعات وصف «آخر عملية بيع» بس:
+   «30 minutes ago» / «منذ ٣٠ دقيقة» (أرقام عربية مشرقية في
+   العربي، وصيغ جمع صحيحة ar/ru) / «30 минут назад»، دقائق/
+   ساعات/أيام، وأقل من دقيقة «just now». التاريخ المضبوط
+   بيضل في title. باقي fmtDate في التطبيق زي ما هي.
+   الأعلى/الأدنى في Overview (هدية وموديل) زي المنافس:
+   تسمية + سعر GEM أخضر/أحمر + تاريخ «27 Dec 2026»،
+   والتسمية بتقول «منذ {تاريخ بداية البيانات}» لما البداية
+   معروفة عشان «تاريخي» ما تبقاش ادعاء أقدم من تسجيلنا.
+   الدمج من 3 أرجل، وكل رجل غايبة/فاسدة بتتسقط لوحدها:
+   (أ) meta.extremes من /api/floorhist 6M كل الأسواق
+   {high:{price,t},low:{price,t},since,n,basis:'exact'} —
+   بتتستهلك دفاعيًا وممكن تكون غايبة خالص لحد ما الباك إند
+   يضيفها؛ (ب) سلسلة Gifts.series 6M فلور كل الأسواق:
+   meta.extHigh/extLow من data.js (إغلاقات بعد تخطي طبعات
+   الاكتشاف القيادية بعدد chartBase skipped نفسه)، ولو
+   الميتا دي غايبة بنحسب من إغلاقات الشموع بنفس chartBase؛
+   meta.peak/trough الخام ممنوع يتقرأ هنا لأنه شايل طبعة
+   الاكتشاف (Creamy ‏1100)؛ (ج) الفلور الحي الحالي، وده
+   بيوسّع جانب تاريخي معروف بس: لو جانب القمة التاريخي
+   غايب أو اتسقط كاكتشاف، الحي ما بيتحوّلش «أعلى تاريخي»
+   من عنده (القمة الحقيقية مجهولة ساعتها، فالصف بيتحذف).
+   حارس الاكتشاف لرجل الباك إند بس (رجل السلسلة مستقرّة
+   أصلًا بـchartBase، والحي حالي): قمة باك إند أكبر من
+   10× المرجع (الفلور الحي، وإلا قمة السلسلة المستقرّة)
+   ووقتها في أول 48 ساعة من بداية تسجيل الباك إند نفسه
+   (since بتاعه، وإلا بداية السلسلة) بتتسقط كطبعة اكتشاف،
+   وبالمثل قاع أصغر من المرجع/10 في نفس النافذة. قمة
+   حقيقية قديمة بعد انهيار (مش قيادية) بتفضل، وقمة قيادية
+   مستدامة بترجع من رجل السلسلة لأن chartBase ما بيتخطاش
+   مستوى مستدام. مفيش رجل تاريخ = مفيش صفوف (الحي لوحده
+   هو الفلور نفسه، مش «تاريخي»)، وجانب من غير مرشح صالح
+   بيتحذف، وقمة أصغر من قاع = بيانات متناقضة = مفيش صفوف.
+   مفيش رقم مخترع أبدًا. */
+function relDigits(n) {
+  var s = String(n);
+  if (S.lang !== 'ar') return s;
+  return s.replace(/[0-9]/g, function (d) {
+    return '٠١٢٣٤٥٦٧٨٩'[+d];
+  });
+}
+function relFormKey(unit, n) {
+  if (S.lang === 'ar') {
+    if (n === 1) return 'rel_' + unit + '_one';
+    if (n === 2) return 'rel_' + unit + '_two';
+    if (n >= 3 && n <= 10) return 'rel_' + unit + '_few';
+    if (unit === 'day' && n >= 100) return 'rel_day_big';
+    return 'rel_' + unit;
+  }
+  if (S.lang === 'ru') {
+    var d10 = n % 10, d100 = n % 100;
+    if (d10 === 1 && d100 !== 11) return 'rel_' + unit + '_one';
+    if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) {
+      return 'rel_' + unit + '_few';
+    }
+    return 'rel_' + unit;
+  }
+  return n === 1 ? 'rel_' + unit + '_one' : 'rel_' + unit;
+}
+function relTimeTxt(ts, nowSec) {
+  var t0 = +ts;
+  if (!isFinite(t0) || t0 <= 0) return '';
+  if (t0 > 1e12) t0 = Math.floor(t0 / 1000);
+  var now = nowSec != null ? +nowSec : Math.floor(Date.now() / 1000);
+  var sec = now - t0;
+  // أقل من دقيقة، أو وقت مستقبلي بانحراف ساعة: «دلوقتي»
+  if (!(sec >= 60)) return t('rel_now');
+  var n, unit;
+  if (sec < 3600) { n = Math.floor(sec / 60); unit = 'min'; }
+  else if (sec < 86400) { n = Math.floor(sec / 3600); unit = 'hour'; }
+  else { n = Math.floor(sec / 86400); unit = 'day'; }
+  return t(relFormKey(unit, n)).replace('{n}', relDigits(n));
+}
+function extDateTxt(ts) {
+  return new Date(ts * 1000).toLocaleDateString('en-GB', {
+    timeZone: 'Africa/Cairo', day: 'numeric', month: 'short',
+    year: 'numeric'
+  });
+}
+function extTs(v, now) {
+  var t0 = +v;
+  if (!isFinite(t0) || t0 <= 0) return null;
+  if (t0 > 1e12) t0 = Math.floor(t0 / 1000);
+  t0 = Math.floor(t0);
+  if (t0 > now + 120) return null;
+  return t0;
+}
+function extCand(price, ts, now, src) {
+  var p = +price, t0 = extTs(ts, now);
+  if (!isFinite(p) || !(p > 0) || t0 == null) return null;
+  return { price: p, t: t0, src: src };
+}
+function extBackendLeg(fh, now) {
+  var meta = fh && fh.meta && typeof fh.meta === 'object' ? fh.meta : null;
+  var ex = meta && meta.extremes && typeof meta.extremes === 'object'
+    ? meta.extremes : null;
+  if (!ex) return null;
+  if (ex.n != null && !(+ex.n >= 1)) return null;
+  var hi = ex.high && typeof ex.high === 'object'
+    ? extCand(ex.high.price, ex.high.t, now, 'backend') : null;
+  var lo = ex.low && typeof ex.low === 'object'
+    ? extCand(ex.low.price, ex.low.t, now, 'backend') : null;
+  if (!hi && !lo) return null;
+  return { high: hi, low: lo, since: extTs(ex.since, now) };
+}
+function extSeriesLeg(ser, now) {
+  if (!ser || typeof ser !== 'object') return null;
+  var meta = ser.meta && typeof ser.meta === 'object' ? ser.meta : {};
+  var since = extTs(meta.availableFrom, now);
+  var hi = extCand(meta.extHigh, meta.extHighAt, now, 'series');
+  var lo = extCand(meta.extLow, meta.extLowAt, now, 'series');
+  if (hi || lo) {
+    if (since == null) since = extTs(meta.extSince, now);
+    return { high: hi, low: lo, since: since };
+  }
+  // احتياطي لو data.js أقدم من meta.ext*: إغلاقات الشموع بس
+  // (high/low الشمعة ممكن يشيلوا طبعة اكتشاف جوه أول باكيت
+  // مستقر) وبنفس عدد تخطي chartBase للقياديين
+  var pts = [];
+  (Array.isArray(ser) ? ser : []).forEach(function (x) {
+    if (x && isFinite(x.time) && isFinite(x.close) && x.close > 0) {
+      pts.push({ t: Math.floor(x.time), v: +x.close });
+    }
+  });
+  if (!pts.length) return null;
+  pts.sort(function (a, b) { return a.t - b.t; });
+  var skipped = 0;
+  var cb = Gifts && Gifts._t && Gifts._t.chartBase;
+  if (cb) {
+    var b = cb(pts);
+    if (b && b.skipped > 0) skipped = Math.min(b.skipped, pts.length - 1);
+  }
+  pts.slice(skipped).forEach(function (p) {
+    var c = extCand(p.v, p.t, now, 'series');
+    if (!c) return;
+    if (!hi || c.price > hi.price) hi = c;
+    if (!lo || c.price < lo.price) lo = c;
+  });
+  if (!hi && !lo) return null;
+  if (since == null) since = extTs(pts[0].t, now);
+  return { high: hi, low: lo, since: since };
+}
+function extLiveCand(g, mdl) {
+  if (mdl) {
+    var lm = g && g._lmf && g._lmf[mdl];
+    return lm && lm.floor > 0 && lm.at
+      ? { price: lm.floor, t: Math.floor(lm.at / 1000) } : null;
+  }
+  return g && g.floorLive && g.floor > 0 && g.floorAt
+    ? { price: g.floor, t: Math.floor(g.floorAt / 1000) } : null;
+}
+function extOvRows(fh, ser, live, nowSec) {
+  var now = nowSec != null ? +nowSec : Math.floor(Date.now() / 1000);
+  var back = extBackendLeg(fh, now);
+  var sleg = extSeriesLeg(ser, now);
+  if (!back && !sleg) return [];
+  var since = null;
+  [back, sleg].forEach(function (l) {
+    if (l && l.since != null && (since == null || l.since < since)) {
+      since = l.since;
+    }
+  });
+  var liveC = live ? extCand(live.price, live.t, now, 'live') : null;
+  var refHi = liveC ? liveC.price
+    : (sleg && sleg.high ? sleg.high.price : null);
+  var refLo = liveC ? liveC.price
+    : (sleg && sleg.low ? sleg.low.price : null);
+  var backHi = back ? back.high : null;
+  var backLo = back ? back.low : null;
+  var backSince = back && back.since != null ? back.since : since;
+  var leading = function (c) {
+    return !!(c && backSince != null && c.t >= backSince - 120 &&
+      c.t - backSince <= 172800);
+  };
+  if (backHi && refHi && backHi.price > refHi * 10 && leading(backHi)) {
+    backHi = null;
+  }
+  if (backLo && refLo && backLo.price * 10 < refLo && leading(backLo)) {
+    backLo = null;
+  }
+  var pick = function (cands, isHigh) {
+    var best = null;
+    cands.forEach(function (c) {
+      if (!c) return;
+      if (!best || (isHigh ? c.price > best.price
+        : c.price < best.price)) best = c;
+    });
+    return best;
+  };
+  var hiHist = pick([backHi, sleg && sleg.high], true);
+  var loHist = pick([backLo, sleg && sleg.low], false);
+  var hi = hiHist ? pick([hiHist, liveC], true) : null;
+  var lo = loHist ? pick([loHist, liveC], false) : null;
+  if (hi && lo && hi.price < lo.price) return [];
+  var row = function (key, sinceKey, c, cls) {
+    var label = since != null
+      ? t(sinceKey).replace('{d}', extDateTxt(since)) : t(key);
+    return [label, '<span class="extv"><span class="' + cls + '">' +
+      GEM + nf(c.price, 2) + '</span> <small style="opacity:.6">' +
+      esc(extDateTxt(c.t)) + '</small></span>'];
+  };
+  var rows = [];
+  if (hi) rows.push(row('ath', 'ath_since', hi, 'up-t'));
+  if (lo) rows.push(row('atl', 'atl_since', lo, 'down-t'));
+  return rows;
+}
 /* v159: تاريخ فلور كثيف لكل الهدايا والموديلات من
    POST /api/floorhist لو متاح. التهدئة لكل مفتاح
    (مجموعة/موديل/سوق/مدى) لوحده (blocker 5) — فشل هدية أو
@@ -5643,31 +5850,55 @@ function vGift(tok) {
         // v157: حجم/مبيعات 24س و7أيام للمجموعة من colstats زي
         // الإحصائيات؛ المحلي (800 عملية) عيّنة موسومة بس، وللنموذج
         // مفيش colstats فالمحلي موسوم مسجّل/جزئي دايمًا
+        // v165: الأعلى/الأدنى التاريخي من floorhist ‏6M كل
+        // الأسواق (نفس floorHistFetch بديدوب/كاشه، فتبديل
+        // الشارت لـ6M بيعيد استخدام نفس الرد) + سلسلة 6M
+        // بالمسجّل جواها. سقف انتظار 4 ثواني عشان صفوف
+        // المبيعات/الحجم ما تتعطّلش ورا رجل الأطراف؛ اللي
+        // يوصل متأخر بيتحفظ في الكاش وبيبان في فتح Overview
+        // الجاي، وغيابه المرة دي حذف بصراحة مش رقم غلط.
+        var extP = floorHistFetch(g, mdl, 'all', '6M').then(function (fh) {
+          return Gifts.series(g, { mode: 'floor', market: 'all',
+            model: mdl, tf: '6M', recorder: fh })
+            .then(function (ser) { return { fh: fh, ser: ser }; })
+            .catch(function () { return { fh: fh, ser: null }; });
+        }).catch(function () { return { fh: null, ser: null }; });
+        var extCap = new Promise(function (res) {
+          setTimeout(function () { res({ fh: null, ser: null }); }, 4000);
+        });
         return Promise.all([Gifts.salesRows(g, 'all', mdl),
-          mdl ? Promise.resolve(null) : loadColStats()]).then(function (z) {
+          mdl ? Promise.resolve(null) : loadColStats(),
+          Promise.race([extP, extCap])]).then(function (z) {
           var r = z[0], cs = mdl ? null : colStatOf(g);
-          if (!r.rows.length && !cs) return [];
+          var ext = extOvRows(z[2].fh, z[2].ser, extLiveCand(g, mdl));
+          if (!r.rows.length && !cs && !ext.length) return [];
           var v = Gifts.volume(r.rows), out = [];
           if (r.rows.length) {
             var last = r.rows[0];
-            out.push([t('last_sale'), gv(last[1]) + ' <small style="opacity:.6">· ' + fmtDate(last[0]) + '</small>']);
+            out.push([t('last_sale'), gv(last[1]) +
+              ' <small style="opacity:.6" title="' +
+              esc(fmtDate(last[0])) + '">· ' +
+              esc(relTimeTxt(last[0]) || fmtDate(last[0])) + '</small>']);
           }
-          var volRow = function (labelKey, csVol, csN, local, winSec) {
-            if (csVol != null && csN != null) {
+          ext.forEach(function (row) { out.push(row); });
+          if (r.rows.length || cs) {
+            var volRow = function (labelKey, csVol, csN, local, winSec) {
+              if (csVol != null && csN != null) {
+                return [t(labelKey) + ' · ' + t('total_vol'),
+                  gvBig(+csVol) + ' <small style="opacity:.6">· ' + nf(+csN, 0) +
+                  (CS.data && CS.data.at ? ' · ' + esc(volAtTxt(CS.data.at)) : '') + '</small>'];
+              }
+              var lab = salesWindowPartial(r.rows, r.all, winSec) ? t('rec_partial') : t('recorded');
               return [t(labelKey) + ' · ' + t('total_vol'),
-                gvBig(+csVol) + ' <small style="opacity:.6">· ' + nf(+csN, 0) +
-                (CS.data && CS.data.at ? ' · ' + esc(volAtTxt(CS.data.at)) : '') + '</small>'];
+                gvBig(local.vol) + ' <small style="opacity:.6">· ' + local.n + ' · ' + esc(lab) + '</small>'];
+            };
+            out.push(volRow('w24', cs && cs.v1, cs && cs.c1, v.d1, 86400));
+            out.push(volRow('w7', cs && cs.v7, cs && cs.c7, v.d7, 604800));
+            if (v.d7.n) {
+              var lab7 = salesWindowPartial(r.rows, r.all, 604800) ? t('rec_partial') : t('recorded');
+              out.push([t('avg_price') + ' (' + t('w7') + ')', gv(v.d7.avg) + ' <small style="opacity:.6">· ' + esc(lab7) + '</small>'],
+                [t('hi') + ' / ' + t('lo') + ' (' + t('w7') + ')', gv(v.d7.hi) + ' / ' + gv(v.d7.lo) + ' <small style="opacity:.6">· ' + esc(lab7) + '</small>']);
             }
-            var lab = salesWindowPartial(r.rows, r.all, winSec) ? t('rec_partial') : t('recorded');
-            return [t(labelKey) + ' · ' + t('total_vol'),
-              gvBig(local.vol) + ' <small style="opacity:.6">· ' + local.n + ' · ' + esc(lab) + '</small>'];
-          };
-          out.push(volRow('w24', cs && cs.v1, cs && cs.c1, v.d1, 86400));
-          out.push(volRow('w7', cs && cs.v7, cs && cs.c7, v.d7, 604800));
-          if (v.d7.n) {
-            var lab7 = salesWindowPartial(r.rows, r.all, 604800) ? t('rec_partial') : t('recorded');
-            out.push([t('avg_price') + ' (' + t('w7') + ')', gv(v.d7.avg) + ' <small style="opacity:.6">· ' + esc(lab7) + '</small>'],
-              [t('hi') + ' / ' + t('lo') + ' (' + t('w7') + ')', gv(v.d7.hi) + ' / ' + gv(v.d7.lo) + ' <small style="opacity:.6">· ' + esc(lab7) + '</small>']);
           }
           return out;
         });

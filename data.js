@@ -1562,6 +1562,8 @@
         tf: o.tf, from: from, windowSec: r[0], step: null, medianGap: 0, rawPoints: 0,
         chg: null, rawChg: null, base: null, baseAt: null, baseSkipped: 0,
         first: null, firstAt: null, last: null, peak: null, peakAt: null, trough: null, troughAt: null,
+        extHigh: null, extHighAt: null, extLow: null, extLowAt: null,
+        extSince: null, extSkipped: 0, extN: 0,
         recorder: 0, recPoints: 0, recBreaks: 0, recFrom: null, recAsOf: null,
         recPartial: 0, recStale: 0, recTruncated: 0, endBreak: 0, endState: null, breakAt: null,
         windowOpen: null, windowClose: null, changePct: null, chgSource: null,
@@ -1583,6 +1585,30 @@
             meta.first = b.first; meta.firstAt = b.firstAt; meta.last = b.last;
             meta.peak = b.peak; meta.peakAt = b.peakAt;
             meta.trough = b.trough; meta.troughAt = b.troughAt;
+            /* v165: أطراف مستقرّة لصفوف الأعلى/الأدنى في
+               Overview: أقصى/أدنى إغلاق نقطة خام في المدى
+               بعد تخطي طبعات الاكتشاف القيادية بعدد
+               chartBase skipped نفسه (Creamy ‏1100 و28.56
+               برّه، فالأعلى بيبقى القمة المستقرّة الحقيقية
+               مش طبعة الاكتشاف). الإغلاق بس، مش open/high/
+               low الباكيت: أول باكيت مستقر ممكن يشيل طبعة
+               الاكتشاف جواه ووقتها جوه الباكيت مش معروف.
+               peak/trough فوق فضلوا خام للإعلان زي ما هم.
+               extSince أول نقطة مستقرّة في المدى، وبداية
+               البيانات العالمية availableFrom زي ما هي. */
+            const settled = priced.slice(b.skipped);
+            meta.extSkipped = b.skipped;
+            meta.extN = settled.length;
+            settled.forEach(function (p) {
+              const pt = p.closeAt != null ? p.closeAt : p.t;
+              if (meta.extSince == null) meta.extSince = pt;
+              if (meta.extHigh == null || p.v > meta.extHigh) {
+                meta.extHigh = p.v; meta.extHighAt = pt;
+              }
+              if (meta.extLow == null || p.v < meta.extLow) {
+                meta.extLow = p.v; meta.extLowAt = pt;
+              }
+            });
           }
         }
         // lastAt عالمي واتحسب قبل القصّ؛ ده بس احتياطي لو فرع نسيه

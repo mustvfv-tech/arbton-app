@@ -724,3 +724,9 @@ span.gh-th.gh-skel{width:48px;height:58px;border-radius:12px}
 .chset-mkt span{flex:1}
 .chset-mkt .gem{width:22px;height:22px;margin:0}
 .chset-check{flex:none!important;color:#0a84ff;font-weight:800}
+/* v165: قيمة الأعلى/الأدنى التاريخي في Overview (سعر GEM
+   أخضر/أحمر + تاريخه، من غير كسر سطر) ووقت مبيعات نسبي
+   باتجاه لغة الواجهة (العربي RTL، مش LTR بتاع التاريخ) */
+.kv .extv{white-space:nowrap;color:inherit}
+.kv .extv .up-t{color:var(--up)}.kv .extv .down-t{color:var(--down)}
+.srow .sd.rel{direction:inherit}
