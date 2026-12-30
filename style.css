@@ -232,8 +232,12 @@ img{display:block}
 .chart{position:relative}
 /* علامة ARBTON صغيرة تحت الشارت على الشمال (v154، كانت ضخمة في النص) */
 .chwm{position:absolute;left:10px;bottom:30px;font-size:12px;font-weight:800;letter-spacing:.4px;color:rgba(255,255,255,.38);pointer-events:none;z-index:2;display:flex;align-items:center;white-space:nowrap}
-.chwm .gem{width:1.05em;height:1.05em;opacity:.55;margin-inline-end:.25em;vertical-align:0}
-.tmwm .gem{width:1em;height:1em;vertical-align:-2px;margin-inline-end:3px}
+/* v163: لوجو ARBTON الشفاف جنب الاسم في علامة الشارت/الخريطة
+   بدل جوهرة GRAM (الجوهرة لسه للأسعار بس) */
+.brandlogo{width:auto;flex:none}
+.chwm .brandlogo{height:1.7em;opacity:.9;margin-inline-end:.35em}
+.tmwm{display:inline-flex;align-items:center}
+.tmwm .brandlogo{height:1.6em;margin-inline-end:.3em}
 .ds{font-size:12px;color:var(--muted,#8e8e93);margin-top:1px}
 /* نتايج البحث: كروت أصغر زي Gift Satellite */
 .gsr{gap:6px}
