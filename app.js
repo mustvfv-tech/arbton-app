@@ -896,6 +896,57 @@ function chartCandleOk(x) {
   return chartCloseOk(x) && isFinite(x.open) && x.open > 0 &&
     isFinite(x.high) && x.high > 0 && isFinite(x.low) && x.low > 0;
 }
+/* v161: شموع من إغلاقات حقيقية لما النقط مفيهاش OHLC
+   (لقطات الفلور القديمة): بنجمّع الإغلاقات المتتالية في
+   باكيتات زمنية، open أول إغلاق وhigh/low أقصى/أدنى
+   إغلاق وclose آخر إغلاق في الباكيت — كلها أرقام حقيقية
+   من السلسلة، مفيش قيمة مخترعة. من غير ده اختيار
+   «شموع» كان بيقع صامتًا لمساحة وشكله ما بيتغيرش.
+   الفجوة بتقفل الباكيت، وهدفنا حوالي 60 شمعة بالكتير. */
+function candleData(data) {
+  var rows = (data || []).filter(function (x) { return x && isFinite(x.time); });
+  if (rows.some(chartCandleOk) && rows.every(function (x) {
+    return !chartCloseOk(x) || chartCandleOk(x);
+  })) {
+    return rows.map(function (x) { return chartCandleOk(x) ? x : { time: x.time }; });
+  }
+  var real = rows.filter(chartCloseOk);
+  if (!real.length) return rows.map(function (x) { return { time: x.time }; });
+  var span = real[real.length - 1].time - real[0].time;
+  var bucket = Math.max(60, Math.ceil(span / 60 / 60) * 60);
+  var out = [], cur = null;
+  var flush = function () { if (cur) { out.push(cur); cur = null; } };
+  rows.forEach(function (x) {
+    if (!chartCloseOk(x)) { flush(); out.push({ time: x.time }); return; }
+    var k = Math.floor(x.time / bucket) * bucket;
+    if (cur && cur.time === k) {
+      cur.high = Math.max(cur.high, x.close);
+      cur.low = Math.min(cur.low, x.close);
+      cur.close = x.close;
+    } else {
+      flush();
+      cur = { time: k, open: x.close, high: x.close, low: x.close, close: x.close };
+    }
+  });
+  flush();
+  // أوقات طالعة strictly: باكيت بعد فجوة ممكن يصطدم
+  // بوقت فجوة/باكيت قبله. المسعّرة بتكسب الـwhitespace،
+  // وشمعتين في نفس الباكيت بيندمجوا — مفيش إغلاق حقيقي
+  // بيضيع في الـdedupe.
+  var byTime = {}, order = [];
+  out.forEach(function (x) {
+    var prev = byTime[x.time];
+    if (!prev) { byTime[x.time] = x; order.push(x.time); return; }
+    if (!chartCandleOk(prev) && chartCandleOk(x)) { byTime[x.time] = x; return; }
+    if (chartCandleOk(prev) && chartCandleOk(x)) {
+      prev.high = Math.max(prev.high, x.high);
+      prev.low = Math.min(prev.low, x.low);
+      prev.close = x.close;
+    }
+  });
+  order.sort(function (a, b) { return a - b; });
+  return order.map(function (tm) { return byTime[tm]; });
+}
 /* ---------- v155: إعدادات شارت الهدية/الموديل ----------
    النوع: line (مساحة مملوءة زي المرجع) / baseline / bar / candle.
    البيانات الإضافية: none / ma2 / ma6 / ma26 (متوسط متحرك 2/6 ساعة).
@@ -933,21 +984,30 @@ function giftTypeToSeries(type) {
    برضه (متوسط نقطة واحدة = السعر نفسه، خط مزيف فوق الشارت).
    مؤشرين ماشيين لقدام بس: O(n) مهما كبرت السلسلة. */
 function maSeries(data, windowSec) {
-  var out = [], queue = [], sum = 0, head = 0;
+  var out = [], queue = [], sum = 0, head = 0, seg = [];
   (data || []).forEach(function (x) {
     if (!x || !isFinite(x.time)) return;
     if (!chartCloseOk(x)) {
       // v159: القطع بيصفّر نافذة المتوسط، مفيش متوسط عبر فجوة
-      queue = []; sum = 0; head = 0;
+      queue = []; sum = 0; head = 0; seg = [];
       out.push({ time: x.time }); return;
     }
-    queue.push(x); sum += x.close;
+    queue.push(x); sum += x.close; seg.push(x.close);
     while (head < queue.length && queue[head].time <= x.time - windowSec) {
       sum -= queue[head].close; head++;
     }
     var n = queue.length - head;
     if (n >= 2) out.push({ time: x.time, value: sum / n });
-    else out.push({ time: x.time });
+    else if (seg.length >= 3) {
+      // v161: سلسلة لقطات متباعدة (فجوات أطول من النافذة)
+      // كانت بتخلي المتوسط يختفي خالص وشكله «مش شغال».
+      // بنرجع لمتوسط آخر إغلاقات حقيقية في نفس المقطع،
+      // وطول الذيل بيتناسب مع النافذة (2س: 4، 6س: 8)
+      // عشان الخطين ما يبقوش متطابقين في الشحيح.
+      var tail = seg.slice(windowSec > 7200 ? -8 : -4), ts = 0;
+      tail.forEach(function (v) { ts += v; });
+      out.push({ time: x.time, value: ts / tail.length });
+    } else out.push({ time: x.time });
   });
   return out;
 }
@@ -977,11 +1037,9 @@ function addSeries(chart, data, forced, opts) {
   var pts = (data || []).filter(function (x) { return x && isFinite(x.time); }).map(function (x) {
     return chartCloseOk(x) ? { time: x.time, value: x.close } : { time: x.time };
   });
-  if (st === 'candles' && (data || []).some(chartCandleOk)) {
+  if (st === 'candles') {
     s = chart.addCandlestickSeries(Object.assign({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, borderVisible: true, wickUpColor: up, wickDownColor: down }, scaleOpt, lastOpt));
-    s.setData((data || []).filter(function (x) { return x && isFinite(x.time); }).map(function (x) {
-      return chartCandleOk(x) ? x : { time: x.time };
-    }));
+    s.setData(candleData(data));
   } else if (st === 'baseline' && chart.addBaselineSeries && chartStats(data)) {
     // خط أساس عند أول سعر مستقر في المدى (meta.base عبر chartBasePrice،
     // وإلا أول قيمة): أخضر فوقها وأحمر تحتها.
@@ -992,7 +1050,7 @@ function addSeries(chart, data, forced, opts) {
       baseValue: { type: 'price', price: base },
       topLineColor: up, topFillColor1: 'rgba(34,197,94,.35)', topFillColor2: 'rgba(34,197,94,0)',
       bottomLineColor: down, bottomFillColor1: 'rgba(239,68,68,0)', bottomFillColor2: 'rgba(239,68,68,.35)',
-      lineWidth: 3, pointMarkersVisible: chartStats(data).n <= 15
+      lineWidth: 3, pointMarkersVisible: false
     }, scaleOpt, lastOpt));
     s.setData(pts);
     if (s.createPriceLine) {
@@ -1031,7 +1089,7 @@ function addSeries(chart, data, forced, opts) {
       lineColor: dir, lineWidth: 3,
       topColor: dir === up ? 'rgba(34,197,94,.35)' : 'rgba(239,68,68,.35)',
       bottomColor: dir === up ? 'rgba(34,197,94,0)' : 'rgba(239,68,68,0)',
-      pointMarkersVisible: chartStats(data) && chartStats(data).n <= 15
+      pointMarkersVisible: false
     }, scaleOpt, lastOpt));
     s.setData(pts);
   }
@@ -1060,59 +1118,8 @@ function addSeries(chart, data, forced, opts) {
   var ma = opts && opts.ma;
   if (ma === 'ma2' || ma === 'ma26') addMaLine(chart, data, 7200, '#f5b301', scaleOpt);
   if (ma === 'ma6' || ma === 'ma26') addMaLine(chart, data, 21600, '#38bdf8', scaleOpt);
-  // v160: نقط المبيعات الفعلية الذهبية فوق شارت الفلور
-  // (opts.salePts من meta.salePts). عرض بس — مش داخلة في
-  // نسبة الهيدر ولا لون الاتجاه ولا خط الأساس، وكل دول
-  // اتحسبوا فوق من سلسلة الفلور لوحدها قبل ما توصل هنا.
-  addSaleDots(chart, opts, scaleOpt, data);
-  return s;
-}
-/* v160: نقط مبيعات ذهبية من غير خط موصول (المبيعات أحداث
-   متقطعة، توصيلها خط مزيف). مبيعات نفس الثانية بتتلمّ في
-   نقطة واحدة بوسيط أسعارها عشان المكتبة بتطلب أوقات طالعة
-   strictly increasing؛ العدد الحقيقي في meta.salePts زي
-   ما هو للأسطورة وشرط النقطة الواحدة. من غير قصّ محور
-   (scaleOpt فاضي) النقط بتشارك في الـautoscale عشان تفضل
-   باينة، ومع القصّ بتحترمه زي المتوسطات بالظبط.
-   حارس الشاذ (BLOCK): اللي بيترسم بس مبيعة موجبة لحد
-   3× أعلى فلور معروض في السلسلة دي — مبيعة شاذة (غلطة
-   سعر/هدية نادرة أغلى بكتير) ما توسّعش المحور وتسطّح
-   الشارت كله. الفلترة على الرسم بس: meta.salePts بتفضل
-   كاملة زي ما هي، والفلترة قبل لمّ نفس الثانية عشان
-   مبيعة سليمة في نفس ثانية الشاذة ما تضيعش معاها. */
-function saleDotsPts(opts, data) {
-  var raw = (opts && opts.salePts) || [], byT = {}, order = [];
-  var maxFloor = 0;
-  (data || []).forEach(function (x) {
-    if (chartCloseOk(x) && x.close > maxFloor) maxFloor = x.close;
-  });
-  var cap = maxFloor * 3;
-  raw.forEach(function (p) {
-    if (!p || !isFinite(p.t) || !isFinite(p.v) || !(p.v > 0) || p.v > cap) return;
-    var t = Math.floor(p.t);
-    if (!byT[t]) { byT[t] = []; order.push(t); }
-    byT[t].push(p.v);
-  });
-  order.sort(function (a, b) { return a - b; });
-  return order.map(function (t) {
-    var vs = byT[t].slice().sort(function (a, b) { return a - b; });
-    var mid = Math.floor(vs.length / 2);
-    var v = vs.length % 2 ? vs[mid] : (vs[mid - 1] + vs[mid]) / 2;
-    return { time: t, value: v };
-  });
-}
-function addSaleDots(chart, opts, scaleOpt, data) {
-  var pts = saleDotsPts(opts, data);
-  if (!pts.length || !chart.addLineSeries) return null;
-  var s = chart.addLineSeries(Object.assign({
-    color: '#ffcf3f', lineWidth: 2, lineVisible: false,
-    pointMarkersVisible: true, pointMarkersRadius: 4,
-    priceLineVisible: false, lastValueVisible: false,
-    crosshairMarkerRadius: 6,
-    crosshairMarkerBackgroundColor: '#ffcf3f',
-    crosshairMarkerBorderColor: '#7a5b00'
-  }, scaleOpt || {}));
-  s.setData(pts);
+  // v161: مفيش نقط مبيعات فوق الشارت — خط فلور نضيف
+  // زي المرجع بالظبط (مصطفى رفض النقط الذهبية).
   return s;
 }
 function addMaLine(chart, data, windowSec, color, scaleOpt) {
@@ -1136,19 +1143,9 @@ function svgChartHtml(data, w, h, forced, opts) {
   // padR واسع كفاية لحبة/محور fmtPrice (ميكرو كوين 0.00001834 أو
   // هدية 12,345.67) من غير ما النص يطلع برّه الشارت
   var padR = 80, padB = 26, padT = 14, padL = 8;
-  // v160: نقط المبيعات الذهبية في بديل SVG زي المكتبة بالظبط
-  // (نفس حارس الشاذ: موجبة ولحد 3× أعلى فلور معروض)، ومدى
-  // الوقت/السعر بيوسع للمرسوم منها بس عشان ما تقعش برّه
-  // الشارت (خصوصًا فلور نقطة واحدة ومبيعات حواليه)
-  var salePts = saleDotsPts(opts, data);
   var t0 = real[0].time, t1 = real[real.length - 1].time;
-  salePts.forEach(function (p) {
-    if (p.time < t0) t0 = p.time;
-    if (p.time > t1) t1 = p.time;
-  });
   if (t1 <= t0) t1 = t0 + 3600;
-  var vals = real.map(function (x) { return x.close; })
-    .concat(salePts.map(function (p) { return p.value; }));
+  var vals = real.map(function (x) { return x.close; });
   var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
   if (hi <= lo) { hi = lo * 1.02 + 0.01; lo = lo * 0.98; }
   var padV = (hi - lo) * 0.12; hi += padV; lo -= padV;
@@ -1171,13 +1168,14 @@ function svgChartHtml(data, w, h, forced, opts) {
       var yTop = Y(x.close);
       return '<rect x="' + (X(x.time) - slotW / 2).toFixed(1) + '" y="' + yTop.toFixed(1) + '" width="' + slotW.toFixed(1) + '" height="' + Math.max(1, h - padB - yTop).toFixed(1) + '" fill="' + col + '"/>';
     }).join('');
-  } else if (forced === 'candles' && real.some(chartCandleOk)) {
-    paths = real.map(function (x) {
-      if (!chartCandleOk(x)) return '<circle cx="' + X(x.time).toFixed(1) + '" cy="' + Y(x.close).toFixed(1) + '" r="3" fill="' + dir + '"/>';
+  } else if (forced === 'candles') {
+    var cd = candleData(data).filter(chartCandleOk);
+    var cslot = cd.length > 1 ? Math.max(2, (w - padL - padR) / cd.length * 0.7) : 8;
+    paths = cd.map(function (x) {
       var col = x.close >= x.open ? '#22c55e' : '#ef4444', cx = X(x.time);
       var yO = Y(x.open), yC = Y(x.close);
       return '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + Y(x.high).toFixed(1) + '" y2="' + Y(x.low).toFixed(1) + '" stroke="' + col + '" stroke-width="1.5"/>' +
-        '<rect x="' + (cx - slotW / 2).toFixed(1) + '" y="' + Math.min(yO, yC).toFixed(1) + '" width="' + slotW.toFixed(1) + '" height="' + Math.max(1.5, Math.abs(yC - yO)).toFixed(1) + '" fill="' + col + '"/>';
+        '<rect x="' + (cx - cslot / 2).toFixed(1) + '" y="' + Math.min(yO, yC).toFixed(1) + '" width="' + cslot.toFixed(1) + '" height="' + Math.max(1.5, Math.abs(yC - yO)).toFixed(1) + '" fill="' + col + '"/>';
     }).join('');
   } else if (forced === 'baseline') {
     // مقاطع ملونة فوق/تحت الأساس المستقر + تعبئة خفيفة لحد خط الأساس
@@ -1216,13 +1214,6 @@ function svgChartHtml(data, w, h, forced, opts) {
   var maOpt = opts && opts.ma;
   if (maOpt === 'ma2' || maOpt === 'ma26') paths += maSvg(7200, '#f5b301');
   if (maOpt === 'ma6' || maOpt === 'ma26') paths += maSvg(21600, '#38bdf8');
-  // v160: النقط الذهبية فوق كل حاجة ما عدا حبة آخر سعر
-  if (salePts.length) {
-    paths += salePts.map(function (p) {
-      return '<circle cx="' + X(p.time).toFixed(1) + '" cy="' + Y(p.value).toFixed(1) +
-        '" r="4" fill="#ffcf3f" stroke="#7a5b00" stroke-width="1"/>';
-    }).join('');
-  }
   // المحور والحبة بـfmtPrice زي هيدر العملة: الميكرو كوين ما يبقاش
   // 0.00 في كل المحور (nf(v,2) كانت بتمسح سعره الحقيقي)
   var fmtV = function (v) { return fmtPrice(v); };
@@ -1478,6 +1469,21 @@ function openChartSettings() {
   S.chDraft = giftChartSettings();
   paintChartSettings();
 }
+/* v161: الاختيار بيتحفظ ويتطبق فورًا عند لمس الكارت،
+   مش مستني Done — مصطفى بدّل النوع ومشافش أي تغيير.
+   Done بيقفل الشيت بس. التطبيق من نفس الداتا المعروضة
+   من غير جلب جديد، ولو مفيش داتا الاختيار محفوظ لأول رسم. */
+function applyGiftChartSettings() {
+  var saved = saveGiftChartSettings(S.chDraft || giftChartSettings());
+  S.chDraft = saved;
+  if (S.cp && S.cp.giftChart && S.cpState && S.cpState.tab === 'price' &&
+      S.lastData && $('#chart')) {
+    var prevOpts = S.lastChartOpts || {};
+    makeChart($('#chart'), S.lastData, giftTypeToSeries(saved.type),
+      { ma: saved.ma, noLast: prevOpts.noLast });
+  }
+  return saved;
+}
 function paintCP() {
   var cfg = S.cp, st = S.cpState, body = $('#cpbody');
   killChart();
@@ -1609,10 +1615,6 @@ function giftChartMetaUi(data, meta) {
     notes.push(t('ch_rec_stale').replace('{t}', fmtDate(meta.recAsOf)));
   }
   if (meta.recPartial) notes.push(t('ch_rec_partial'));
-  // v160: أسطورة النقط الذهبية — مبيعات فعلية للعرض بس،
-  // مش محسوبة في نسبة التغيّر (النسبة من الفلور لوحده)
-  if (meta.salePts && meta.salePts.length && stats &&
-      (stats.n >= 2 || meta.salePts.length >= 2)) notes.push(t('ch_sale_dots'));
   // آخر نقطة معروفة بتتسمى بنوعها الحقيقي: حية (ولو جزئية) حتى لو
   // برّه المدى المعروض، ولقطة لو هي آخر نقطة مسجلة
   if (meta.liveAt) notes.push(t(meta.partial ? 'ch_partial_at' : 'ch_live_at').replace('{t}', fmtDate(meta.liveAt)));
@@ -1658,15 +1660,7 @@ function drawCP() {
     }
     if (data && data.length && S.cp.curToggle && S.cpState.cur === 'usd') {
       var converted = data.map(function (p) { var r = {}; for (var k in p) r[k] = p[k]; ['open', 'high', 'low', 'close', 'value'].forEach(function (f) { if (typeof r[f] === 'number') r[f] *= Gifts.tonUsd; }); return r; });
-      // v160: نقط المبيعات بتتحول مع السلسلة لنفس العملة،
-      // على نسخة من meta عشان الأصلية تفضل GRAM للرسم الجاي
-      if (meta && meta.salePts && meta.salePts.length) {
-        var metaUsd = {}; for (var mk2 in meta) metaUsd[mk2] = meta[mk2];
-        metaUsd.salePts = meta.salePts.map(function (p) {
-          return { t: p.t, v: p.v * Gifts.tonUsd };
-        });
-        converted.meta = metaUsd;
-      } else converted.meta = meta;
+      converted.meta = meta;
       data = converted;
     }
     var stats = chartStats(data);
@@ -1682,11 +1676,7 @@ function drawCP() {
     }
     // v159: نقطة واحدة في المدى = رسالة صادقة بسعرها ووقتها،
     // مش خط مسطح مزيف ولا نسبة مخترعة (الهيدر بيقول «—»).
-    // v160: لو فيه نقطتين مبيعات فعلية أو أكتر في المدى
-    // الشارت بيترسم بالنقط الذهبية حوالين نقطة الفلور بدل
-    // الرسالة، والنسبة تفضل «—» لأن المبيعات مش فلور
-    var nSalePts = meta && meta.salePts ? meta.salePts.length : 0;
-    if (S.cp.giftChart && stats.n < 2 && nSalePts < 2) {
+    if (S.cp.giftChart && stats.n < 2) {
       S.lastData = null;
       var oneT = meta && meta.firstAt ? meta.firstAt : null;
       var oneP = S.cpState.cur === 'usd' ? '$' + fmtPrice(stats.last) : GEM + fmtPrice(stats.last);
@@ -1704,8 +1694,7 @@ function drawCP() {
       : (stats.n <= 15 && !S.cpState.style && (S.cp.curToggle || S.cp.sparse) ? 'dots'
         : S.cpState.style === 'line' ? 'area' : S.cp.forceStyle);
     makeChart($('#chart'), data, forced,
-      gset ? { ma: gset.ma, noLast: !!(meta && meta.endBreak),
-        salePts: data.meta && data.meta.salePts ? data.meta.salePts : [] } : null);
+      gset ? { ma: gset.ma, noLast: !!(meta && meta.endBreak) } : null);
     // نوتة قصّ المحور (v141) بتتضاف على نوتة الصفحة، مش بتمسحها: القمة الفعلية معلنة
     var clipTxt = chartClipNoteTxt(chartRobustRange(data));
     if (sparse || clipTxt) {
@@ -6207,22 +6196,12 @@ var A = {
   chmkt: function () { openGiftMarketSheet(); },
   chmktpick: function (v) { closeModal(); S.cpState.market = v; S.cpState.sn = 40; paintCP(); },
   chset: function () { openChartSettings(); },
-  chsettype: function (v) { if (!S.chDraft) S.chDraft = giftChartSettings(); S.chDraft.type = v; paintChartSettings(); },
-  chsetma: function (v) { if (!S.chDraft) S.chDraft = giftChartSettings(); S.chDraft.ma = v; paintChartSettings(); },
+  chsettype: function (v) { if (!S.chDraft) S.chDraft = giftChartSettings(); S.chDraft.type = v; applyGiftChartSettings(); paintChartSettings(); },
+  chsetma: function (v) { if (!S.chDraft) S.chDraft = giftChartSettings(); S.chDraft.ma = v; applyGiftChartSettings(); paintChartSettings(); },
   chsetdone: function () {
-    var saved = saveGiftChartSettings(S.chDraft || giftChartSettings());
+    applyGiftChartSettings();
     S.chDraft = null;
     closeModal();
-    // تطبيق فوري على الشارت المعروض من نفس الداتا، من غير جلب جديد.
-    // لو مفيش داتا معروضة (فاضي/بيحمّل) الاختيار محفوظ وبيتطبق
-    // على أول رسم جاي.
-    if (S.cp && S.cp.giftChart && S.cpState && S.cpState.tab === 'price' && S.lastData && $('#chart')) {
-      // v160: نقط المبيعات وحالة آخر سعر بيتنقلوا من opts
-      // الرسم الحالي، تغيير النوع/المتوسط ما يمسحهمش
-      var prevOpts = S.lastChartOpts || {};
-      makeChart($('#chart'), S.lastData, giftTypeToSeries(saved.type),
-        { ma: saved.ma, noLast: prevOpts.noLast, salePts: prevOpts.salePts || [] });
-    }
   },
   shp: function (v) { if ($('#gsshare')) { gsS().shp = v; gsShare(); } else { S.cpState.shp = v; paintCP(); } },
   smore: function () { S.cpState.sn = (S.cpState.sn || 40) + 40; paintCP(); },
