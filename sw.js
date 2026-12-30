@@ -2,7 +2,7 @@
    - الأصول المرقّمة: من الكاش أولًا (هي ثابتة بحكم الترقيم، والتحديث بييجي برقم جديد)
    - index.html و config.js: من الشبكة أولًا (هم اللي بيحملوا أرقام الإصدارات)
    - أي طلب برّه دومين التطبيق (APIs والداتا): ملناش دعوة بيه خالص */
-var CACHE = 'arbton-static-v167';
+var CACHE = 'arbton-static-v168';
 
 self.addEventListener('install', function (e) {
   self.skipWaiting();

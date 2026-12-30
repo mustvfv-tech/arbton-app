@@ -188,7 +188,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=167" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=167';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=168" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=168';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {
@@ -6407,7 +6407,7 @@ function vSettings() {
     '<button class="promo" data-act="grp" style="background:linear-gradient(135deg,var(--card),#7c4a1b55)"><span class="si" style="background:#f97316">' + ICON.users + '</span><b>' + t('to_group') + '</b><small>' + t('to_group_sub') + '</small></button>' +
     '<button class="promo" data-act="chn" style="background:linear-gradient(135deg,var(--card),#1b3f7c55)"><span class="si" style="background:#3b82f6">' + ICON.mega + '</span><b>' + t('to_channel') + '</b><small>' + t('to_channel_sub') + '</small></button></div>' +
     (diagOn() ? '<div style="text-align:center;margin-top:10px"><button class="chip" data-act="diag">' + t('diagnostics') + '</button> <button class="chip" data-act="stat">📊 ' + t('st_title') + '</button></div>' : '') +
-    '<div class="attr">' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>NFT: <a href="https://opensea.io" target="_blank" rel="noopener" style="color:var(--accent)">OpenSea</a><br>Powered by <a href="https://www.coingecko.com" target="_blank" rel="noopener" style="color:var(--accent)">CoinGecko</a><br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '</div>';
+    '<div class="attr">' + t('data_credit') + ': TG Gifts (tggifts.com) · Baltic Assets (balticassets.eu) — CC BY 4.0<br>NFT: <a href="https://opensea.io" target="_blank" rel="noopener" style="color:var(--accent)">OpenSea</a><br>Powered by <a href="https://www.coingecko.com" target="_blank" rel="noopener" style="color:var(--accent)">CoinGecko</a><br>Charts: TradingView Lightweight Charts™<br>' + esc(CONFIG.BRAND) + ' v' + esc(CONFIG.VERSION) + '<br>Thanks to <a href="https://t.me/GiftChanges" target="_blank" rel="noopener" style="color:var(--accent)">@GiftChanges</a> for this API</div>';
 }
 
 /* ---------- actions ---------- */
