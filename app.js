@@ -53,9 +53,15 @@ var TF_LABEL = { '1D': '24H', '24H': '24H', '3D': '3D', '1W': '7D', '7D': '7D', 
 var TF_SEC = { '1D': 86400, '24H': 86400, '3D': 259200, '1W': 604800, '7D': 604800, '1M': 2592000, '3M': 7776000, '6M': 15552000, '1Y': 31536000, 'All': 0 };
 // أسواق شارت الهدايا اللي ليها تاريخ فعلي (GetGems تاريخه ميت، برّه المنتقي)
 var MKT = ['all', 'portals', 'mrkt', 'tg'];
-var MKT_LABEL = { portals: 'Portals', mrkt: 'MRKT', getgems: 'GetGems', tg: 'Telegram' };
+var MKT_LABEL = { portals: 'Portals', mrkt: 'MRKT', getgems: 'GetGems', onchain: 'GetGems', tg: 'Telegram' };
 function mktName(k) { return k === 'all' ? t('all_markets') : (MKT_LABEL[k] || k); }
-function fmtDate(ts) { return new Date(ts * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+// v159: كل أوقات الشارت والمبيعات بتوقيت القاهرة صراحة، مش توقيت جهاز المستخدم
+function fmtDate(ts) { return new Date(ts * 1000).toLocaleString('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+function cairoAxisTxt(ts, spanSec) {
+  var d = new Date(ts * 1000);
+  if (spanSec > 3 * 86400) return d.toLocaleDateString('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: 'short' });
+  return d.toLocaleTimeString('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
 var CTFS = ['5m', '15m', '1h', '4h', '1d', '1w', '1M', '1Y'];
 var langGuess = ['ar', 'ru'].indexOf(U.language_code) >= 0 ? U.language_code : 'en';
 
@@ -686,7 +692,16 @@ function apiPost(path, body, bulk, opts) {
     });
   }).then(function (x) {
     var r = x.j;
-    if (x.soft) return r && r.ok === false ? r : { ok: false, error: 'rate_limited' };
+    // v159 blocker 5: Retry-After بييجي هيدر بس من السيرفر
+    // (rateLimited) وكان بيضيع هنا، فالمستدعي (floorhist)
+    // ماكانش بيشوفه أبدًا. بنمرّره على الرد نفسه بنفس الاسمين
+    // اللي المستدعين بيقروهم، من غير ما نغيّر شكل النجاح
+    if (x.ra > 0 && r && typeof r === 'object' && !Array.isArray(r)) {
+      r.retry_after = x.ra;
+      r.retryAfter = x.ra;
+    }
+    if (x.soft) return r && r.ok === false ? r
+      : { ok: false, error: 'rate_limited', retry_after: x.ra || 0, retryAfter: x.ra || 0 };
     if (gsP) {
       // فشل جزئي (سوق واحد واقع) مش بيعتبر فشل: القاطع بيعدّ بس لما الطلب كله يفشل
       var bad = !r || !r.ok;
@@ -829,15 +844,22 @@ function chartStats(data) {
   if (!n) return null;
   return { first: first, last: last, n: n, chg: n > 1 && first > 0 ? (last - first) / first * 100 : null };
 }
-/* v155 تكامل: نسبة التغيّر المعروضة من meta.chg بتاعة data.js
-   لما موجودة — دي محسوبة من أول سعر مستقر (chartBase) فسبايك
-   اكتشاف هدية جديدة (Creamy: 1100 ثم 28.56 ثم ~9) ما يطلعش
-   -99.17% في الهيدر. من غير meta (عملات/محفظة/مصدر قديم)
-   بنرجع لأول→آخر إغلاق زي v154 بالظبط. اللون والتصدير
-   والهيدر كلهم من هنا فمفيش سطح بيقول رقم وسطح تاني. */
+/* v159: نسبة التغيّر المعروضة من meta.chg بتاعة data.js —
+   في وضع الفلور دي coverage.changePct من السيرفر
+   (windowOpen الواقف عند بداية المدى → windowClose، أو
+   لحد النقطة الحية لو أحدث)، واحتياطيًا open أول باكيت،
+   وبعدين أول→آخر نقطة مسعّرة في المدى زي المنافس
+   (17.50→25.00 = +42.86%). meta موجودة وchg بتاعها null
+   يعني النسبة مش مثبتة (نقطة واحدة/قطع منتهي): الهيدر
+   «—» وممنوع نبعث نسبة أول→آخر إغلاق من وراها. من غير
+   meta أصلًا (عملات/محفظة) بنرجع لأول→آخر إغلاق زي
+   v154 بالظبط. اللون والتصدير والهيدر كلهم من هنا فمفيش
+   سطح بيقول رقم وسطح تاني. */
 function chartChg(data, meta) {
   var m = meta || (data && data.meta);
-  if (m && typeof m.chg === 'number' && isFinite(m.chg)) return m.chg;
+  if (m && 'chg' in m) {
+    return typeof m.chg === 'number' && isFinite(m.chg) ? m.chg : null;
+  }
   var st = chartStats(data);
   return st ? st.chg : null;
 }
@@ -907,7 +929,11 @@ function maSeries(data, windowSec) {
   var out = [], queue = [], sum = 0, head = 0;
   (data || []).forEach(function (x) {
     if (!x || !isFinite(x.time)) return;
-    if (!chartCloseOk(x)) { out.push({ time: x.time }); return; }
+    if (!chartCloseOk(x)) {
+      // v159: القطع بيصفّر نافذة المتوسط، مفيش متوسط عبر فجوة
+      queue = []; sum = 0; head = 0;
+      out.push({ time: x.time }); return;
+    }
     queue.push(x); sum += x.close;
     while (head < queue.length && queue[head].time <= x.time - windowSec) {
       sum -= queue[head].close; head++;
@@ -939,7 +965,8 @@ function addSeries(chart, data, forced, opts) {
     }
   } : {};
   // خط آخر سعر المتقطع + حبة السعر على المحور اليمين، بلون اتجاه المدى
-  var lastOpt = { priceLineVisible: false, lastValueVisible: true };
+  // v159: سلسلة منتهية بقطع ملهاش حبة/خط آخر سعر (مش حالي)
+  var lastOpt = { priceLineVisible: false, lastValueVisible: !(opts && opts.noLast) };
   var pts = (data || []).filter(function (x) { return x && isFinite(x.time); }).map(function (x) {
     return chartCloseOk(x) ? { time: x.time, value: x.close } : { time: x.time };
   });
@@ -1002,7 +1029,7 @@ function addSeries(chart, data, forced, opts) {
     s.setData(pts);
   }
   var stats = chartStats(data);
-  if (stats && s.createPriceLine) {
+  if (stats && s.createPriceLine && !(opts && opts.noLast)) {
     try {
       s.createPriceLine({
         price: stats.last, color: dir, lineWidth: 1,
@@ -1127,21 +1154,17 @@ function svgChartHtml(data, w, h, forced, opts) {
     return '<line x1="' + padL + '" x2="' + (w - padR) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="rgba(255,255,255,.08)"/>' +
       '<text x="' + (w - padR + 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#9aa3b2" font-size="11">' + fmtV(v) + '</text>';
   }).join('');
-  var fmtT = function (tm) {
-    var d = new Date(tm * 1000);
-    return (t1 - t0 > 3 * 86400)
-      ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
-      : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  };
+  var fmtT = function (tm) { return cairoAxisTxt(tm, t1 - t0); };
   var times = [t0, t0 + (t1 - t0) / 2, t1].map(function (tm, i) {
     return '<text x="' + X(tm).toFixed(1) + '" y="' + (h - 8) + '" fill="#9aa3b2" font-size="11" text-anchor="' + (i === 0 ? 'start' : i === 2 ? 'end' : 'middle') + '">' + fmtT(tm) + '</text>';
   }).join('');
   var ly = Y(stats.last);
-  return '<svg class="svgchart" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img">' + grid + paths +
+  var lastTag = (opts && opts.noLast) ? '' :
     '<line x1="' + padL + '" x2="' + (w - padR) + '" y1="' + ly.toFixed(1) + '" y2="' + ly.toFixed(1) + '" stroke="' + dir + '" stroke-dasharray="5 5"/>' +
     '<rect x="' + (w - padR + 2) + '" y="' + (ly - 11).toFixed(1) + '" width="' + (padR - 4) + '" height="22" rx="6" fill="' + dir + '"/>' +
-    '<text x="' + (w - padR / 2) + '" y="' + (ly + 4).toFixed(1) + '" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">' + fmtV(stats.last) + '</text>' +
-    times + '</svg>';
+    '<text x="' + (w - padR / 2) + '" y="' + (ly + 4).toFixed(1) + '" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">' + fmtV(stats.last) + '</text>';
+  return '<svg class="svgchart" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img">' + grid + paths +
+    lastTag + times + '</svg>';
 }
 function makeChart(box, data, forced, opts) {
   killChart();
@@ -1161,13 +1184,22 @@ function makeChart(box, data, forced, opts) {
   }
   box.innerHTML = '';
   var dark = giftDark || S.theme !== 'light';
+  // v159: محور الوقت بتوقيت القاهرة (المكتبة افتراضيًا UTC/جهاز)
+  var realPts = (data || []).filter(chartCloseOk);
+  var spanSec = realPts.length > 1 ? realPts[realPts.length - 1].time - realPts[0].time : 0;
   var chart = LightweightCharts.createChart(box, {
     width: box.clientWidth, height: box.clientHeight,
     // v155: شارت الهدية/الموديل أسود صريح زي المرجع، مش شفاف فوق كارت كحلي
     layout: { background: { color: giftDark ? '#000000' : 'transparent' }, textColor: dark ? '#9aa3b2' : '#333', fontSize: 12 },
     grid: { vertLines: { color: dark ? 'rgba(255,255,255,.05)' : '#e2e2ea' }, horzLines: { color: dark ? 'rgba(255,255,255,.07)' : '#e2e2ea' } },
     rightPriceScale: { borderVisible: false },
-    timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
+    localization: {
+      timeFormatter: function (ts) { return fmtDate(ts); }
+    },
+    timeScale: {
+      borderVisible: false, timeVisible: true, secondsVisible: false,
+      tickMarkFormatter: function (ts) { return cairoAxisTxt(ts, spanSec); }
+    },
     crosshair: { horzLine: { labelVisible: true }, vertLine: { labelVisible: true } },
     watermark: { visible: false }
   });
@@ -1294,7 +1326,7 @@ function giftCtlHtml() {
       return '<button class="chip2 ' + (st.mode === m ? 'on' : '') + '" data-act="cpmode" data-v="' + m + '">' + t('mode_' + m) + '</button>';
     }).join('') + '</div>';
   }
-  if (cfg.isModel && st.mode === 'floor') h += '<div class="note gch-note">' + esc(t('ch_model_all')) + '</div>';
+  if (cfg.isModel && st.mode === 'floor') h += '<div class="note gch-note" id="gchmodelnote">' + esc(t('ch_model_all')) + '</div>';
   return h;
 }
 function bindGiftCtl() {
@@ -1428,11 +1460,12 @@ function giftChartMetaUi(data, meta) {
   var cfg = S.cp, st = S.cpState, stats = chartStats(data);
   var priceEl = $('#cpprice'), chgEl = $('#cpchg');
   if (priceEl && chgEl) {
-    if (stats) {
+    if (stats && !(meta && meta.endBreak)) {
       priceEl.innerHTML = st.cur === 'usd' ? '$' + fmtPrice(stats.last) : GEM + fmtPrice(stats.last);
-      // نسبة المدى نص ملون تحت السعر زي المرجع، من غير حبة ملونة.
-      // v155: من meta.chg (أول سعر مستقر) لما موجودة، فسبايك
-      // اكتشاف هدية جديدة ما يطلعش -99%؛ اللون من إشارة نفس الرقم
+      // v159: النسبة من meta.chg — coverage.changePct
+      // (windowOpen→windowClose) في وضع الفلور الكثيف،
+      // واللون من إشارة نفس الرقم. سلسلة منتهية بقطع
+      // (مفيش عروض/مش معروف) سعرها «—» مش آخر قديم.
       var headChg = chartChg(data, meta);
       if (headChg != null) {
         var chgR = Math.round(headChg * 100) / 100;
@@ -1450,7 +1483,8 @@ function giftChartMetaUi(data, meta) {
   // مسجلة — الاتنين من meta الحقيقي، ومفيش حبة من غير وقت
   var agoEl = $('#cpago');
   if (agoEl) {
-    var agoTs = meta && (meta.liveAt || meta.lastAt);
+    var agoTs = meta && Math.max(meta.liveAt || 0, meta.lastAt || 0,
+      meta.recAsOf || 0, meta.breakAt || 0) || null;
     var agoTxt = agoTs ? chartAgoTxt(agoTs) : '';
     if (agoTxt) {
       agoEl.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(agoTxt);
@@ -1465,11 +1499,11 @@ function giftChartMetaUi(data, meta) {
   // حالات المدى من meta العالمية (availableFrom/lastAt قبل قصّ
   // المدى): مفيش نقطة في النافذة = معطّل حتى لو المدى الحالي فاضي،
   // والبيانات أقصر من المدى = موسوم «أقصر» بدل ما يبان كامل
+  // أحدث معرفة فعلية: آخر سعر أو آخر فحص كثيف أو قطع مؤكد
+  var knownAt = Math.max(meta.lastAt || 0, meta.recAsOf || 0, meta.breakAt || 0) || null;
   document.querySelectorAll('.granges .tf').forEach(function (b) {
     var sec = TF_SEC[b.dataset.v] || 0;
-    // lastAt فاضي = مفيش نقطة حقيقية أصلًا في أي مدى، فكل مدى محدود
-    // فاضي وبيتعطّل (All بس اللي يفضل مفتوح كمخرج)، مش يفضل مفعّل
-    var empty = sec > 0 && (meta.lastAt == null || meta.lastAt < now - sec);
+    var empty = sec > 0 && (knownAt == null || knownAt < now - sec);
     var short = sec > 0 && meta.availableFrom != null && meta.availableFrom > now - sec + 3600;
     // المدى المختار حاليًا ما يتعطّلش وهو مختار (شريط v155 مفيهوش
     // All كمخرج): الفاضي بيبان من رسالة الشارت نفسه
@@ -1487,26 +1521,27 @@ function giftChartMetaUi(data, meta) {
   var notes = [];
   var base = typeof cfg.note === 'function' ? cfg.note(st) : (cfg.note || '');
   if (base) notes.push(base);
-  // v155: لو النسبة اتحسبت من أول سعر مستقر وتخطت سبايك بداية،
-  // بنعلن الأساس وقمة البداية بنفس عملة العرض — الرقم الخام
-  // (rawChg) مش بيختفي، والقمة لسه مرسومة/معلنة في قصّ المحور
-  if (meta.baseSkipped > 0 && meta.base != null && meta.peak != null) {
-    var noteMul = st.cur === 'usd' ? (Gifts.tonUsd || 1) : 1;
-    var noteFmt = function (v) {
-      var x = v * noteMul;
-      return (st.cur === 'usd' ? '$' : '💎 ') + nf(x, x >= 100 ? 0 : 2);
-    };
-    notes.push(t('ch_settled_base')
-      .replace('{base}', noteFmt(meta.base))
-      .replace('{peak}', noteFmt(meta.peak)));
-  }
   if (meta.availableFrom) notes.push(t('ch_since').replace('{d}', fmtDate(meta.availableFrom)));
   var sec2 = TF_SEC[st.tf] || 0;
   if (sec2 > 0 && meta.availableFrom != null && meta.availableFrom > now - sec2 + 3600) notes.push(t('ch_short'));
+  // v159: وسم التاريخ الكثيف — جزئي/قديم/منتهي بقطع، بوقته
+  if (meta.endBreak && meta.breakAt) {
+    notes.push(t(meta.endState === 'none' ? 'ch_rec_none' : 'ch_rec_gap')
+      .replace('{t}', fmtDate(meta.breakAt)));
+  } else if (meta.recStale && meta.recAsOf) {
+    notes.push(t('ch_rec_stale').replace('{t}', fmtDate(meta.recAsOf)));
+  }
+  if (meta.recPartial) notes.push(t('ch_rec_partial'));
   // آخر نقطة معروفة بتتسمى بنوعها الحقيقي: حية (ولو جزئية) حتى لو
   // برّه المدى المعروض، ولقطة لو هي آخر نقطة مسجلة
   if (meta.liveAt) notes.push(t(meta.partial ? 'ch_partial_at' : 'ch_live_at').replace('{t}', fmtDate(meta.liveAt)));
-  else if (meta.lastAt) notes.push(t(meta.lastIsLive ? (meta.partial ? 'ch_partial_at' : 'ch_live_at') : 'ch_snap_at').replace('{t}', fmtDate(meta.lastAt)));
+  else if (meta.lastAt && !meta.endBreak) notes.push(t(meta.lastIsLive ? (meta.partial ? 'ch_partial_at' : 'ch_live_at') : 'ch_snap_at').replace('{t}', fmtDate(meta.lastAt)));
+  // نوتة الموديل بتتبدل لو الكثيف أعلن أسواق بعينها للموديل
+  var mn = $('#gchmodelnote');
+  if (mn && cfg.isModel) {
+    mn.textContent = meta.markets && meta.markets.length > 1
+      ? t('ch_model_markets') : t('ch_model_all');
+  }
   var nt = $('#cpnote');
   if (nt) { nt.style.display = notes.length ? '' : 'none'; nt.textContent = notes.join(' · '); }
 }
@@ -1555,6 +1590,16 @@ function drawCP() {
       $('#chart').innerHTML = '<div class="empty">' + esc(msg) + '</div>';
       return;
     }
+    // v159: نقطة واحدة في المدى = رسالة صادقة بسعرها ووقتها،
+    // مش خط مسطح مزيف ولا نسبة مخترعة (الهيدر بيقول «—»)
+    if (S.cp.giftChart && stats.n < 2) {
+      S.lastData = null;
+      var oneT = meta && meta.firstAt ? meta.firstAt : null;
+      var oneP = S.cpState.cur === 'usd' ? '$' + fmtPrice(stats.last) : GEM + fmtPrice(stats.last);
+      $('#chart').innerHTML = '<div class="empty">' + esc(t('ch_one_point')
+        .replace('{p}', oneP).replace('{t}', oneT ? fmtDate(oneT) : '—')) + '</div>';
+      return;
+    }
     // v155: نوع شارت الهدية/الموديل والمتوسطات من إعدادات الشارت
     // المحفوظة. المبيعات القليلة بتتعلن بنوتة few_pts زي ما هي،
     // والنقط بتظهر على المساحة نفسها (pointMarkersVisible ≤15).
@@ -1563,7 +1608,8 @@ function drawCP() {
     var forced = S.cp.giftChart ? giftTypeToSeries(gset.type)
       : (stats.n <= 15 && !S.cpState.style && (S.cp.curToggle || S.cp.sparse) ? 'dots'
         : S.cpState.style === 'line' ? 'area' : S.cp.forceStyle);
-    makeChart($('#chart'), data, forced, gset ? { ma: gset.ma } : null);
+    makeChart($('#chart'), data, forced,
+      gset ? { ma: gset.ma, noLast: !!(meta && meta.endBreak) } : null);
     // نوتة قصّ المحور (v141) بتتضاف على نوتة الصفحة، مش بتمسحها: القمة الفعلية معلنة
     var clipTxt = chartClipNoteTxt(chartRobustRange(data));
     if (sparse || clipTxt) {
@@ -1955,10 +2001,18 @@ function floorSnapAt() {
 }
 function floorTimeTxt(ms) {
   if (!ms) return '';
-  var d = new Date(ms), p = function (n) { return ('0' + n).slice(-2); };
-  var today = new Date();
-  var sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
-  return (sameDay ? '' : p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ') + p(d.getHours()) + ':' + p(d.getMinutes());
+  // v159: بتوقيت القاهرة دايمًا (كان توقيت الجهاز)
+  try {
+    var fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    var parts = function (x) {
+      var o = {};
+      fmt.formatToParts(new Date(x)).forEach(function (p) { o[p.type] = p.value; });
+      return o;
+    };
+    var a = parts(ms), b = parts(Date.now());
+    var sameDay = a.day === b.day && a.month === b.month && a.year === b.year;
+    return (sameDay ? '' : a.day + '/' + a.month + ' ') + a.hour + ':' + a.minute;
+  } catch (e) { return ''; }
 }
 // نص مصدر الفلور المعروض: حي بوقته، أو لقطة floors.json بوقتها، أو جزئي
 function floorAsOfTxt(g) {
@@ -4458,7 +4512,27 @@ function paintModels(g) {
 /* ---------- شارت الهدية الحي: مبيعات فعلية / فلور (لكل سوق) + تابات المبيعات والفوليوم ---------- */
 function salesNote(r) {
   var s = t('sales_note').replace('{n}', r.all).replace('{d}', r.since ? fmtDate(r.since) : '—');
-  if (r.all >= 800) s += ' · ' + t('rec_partial');
+  // v159: وسم صدق المبيعات — حي من /api/sales (أو tape في
+  // الـfallback) بوقت أحدث مشاهدة/آخر بول وتغطيته لو جزئية
+  // (polled/total، صفحة مقصوصة، رجل مسجّلة واقعة)، أو
+  // مسجّلة بس بوقت أحدث عملية في الملف
+  if (r.tapeOk) {
+    var at = r.tapeAsOf || r.tapeLastPollAt || r.tapeOldestPoll;
+    if (at) s += ' · ' + t('tape_live_at').replace('{t}', fmtDate(at));
+    if (r.tapePartial) {
+      s += ' · ' + t('tape_partial');
+      if (r.tapeTotal > 0) s += ' · ' + t('sales_cov')
+        .replace('{a}', r.tapePolled).replace('{b}', r.tapeTotal);
+    }
+    if (r.truncated) {
+      s += ' · ' + t('sales_truncated')
+        .replace('{n}', (r.coverage && r.coverage.returned) || r.salesN || 200);
+    }
+    if (r.recordedOk === 0) s += ' · ' + t('sales_recorded_fail');
+  } else if (r.fileNewest) {
+    s += ' · ' + t('sales_snap_only').replace('{t}', fmtDate(r.fileNewest));
+  }
+  if (r.fileN >= 800) s += ' · ' + t('rec_partial');
   return s;
 }
 function shareHtml(rows, st, allRows) {
@@ -4482,7 +4556,11 @@ function renderSalesTab(g, model) {
   return function (box, st, alive) {
     Gifts.salesRows(g, st.market, model).then(function (r) {
       if (!alive()) return;
-      if (!r.rows.length) { box.innerHTML = '<div class="empty">' + t('no_sales') + '</div>'; return; }
+      if (!r.rows.length) {
+        box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div>' +
+          '<div class="empty">' + t('no_sales') + '</div>';
+        return;
+      }
       var n = st.sn || 40;
       box.innerHTML = '<div class="note">' + esc(salesNote(r)) + '</div>' + (st.market === 'all' ? shareHtml(r.rows, st, r.rows) : '') + '<div class="stbl"><div class="srow ss sh"><span>' + t('date') + '</span><span>' + t('price') + '</span><span>' + t('market') + '</span><span>' + t('gift_no') + '</span></div>' +
         r.rows.slice(0, n).map(function (x) {
@@ -5069,6 +5147,56 @@ function renderVolTab(g, model) {
     });
   };
 }
+/* v159: تاريخ فلور كثيف لكل الهدايا والموديلات من
+   POST /api/floorhist لو متاح. التهدئة لكل مفتاح
+   (مجموعة/موديل/سوق/مدى) لوحده (blocker 5) — فشل هدية أو
+   موديل ما بيقفلش الكثيف على الباقيين: معطّل = 30 دقيقة
+   للمفتاح ده، rate_limited = Retry-After اللي apiPost
+   بيمرّره من الهيدر (سقف 15 دقيقة، وغيابه = دقيقتين)، أي
+   فشل تاني = 5 دقايق للمفتاح ده. رد ok فاضي (points:[])
+   مش فشل ومفيش تهدئة ولا كاش سلبي: النقطة ممكن تتسجل بعد
+   طلب الـdemand على طول، فالفتح/التحديث الجاي بيطلب تاني.
+   وفي كل الحالات الشارت بيرجع للقطات + الحي من غير ما يقع.
+   كاش نجاح 30 ثانية لكل مفتاح ودمج طلبات متزامنة. */
+var FH = { cache: {}, cool: {} };
+function floorHistFetch(g, model, market, tf) {
+  if (!apiOn()) return Promise.resolve(null);
+  var range = tf === '1D' ? '24H' : tf === '1W' ? '7D' : tf;
+  if (['24H', '3D', '7D', '1M', '3M', '6M'].indexOf(range) < 0) return Promise.resolve(null);
+  var col = g.official || g.name;
+  var key = col + '|' + (model || '') + '|' + market + '|' + range;
+  if (Date.now() < (FH.cool[key] || 0)) return Promise.resolve(null);
+  var c = FH.cache[key];
+  if (c && c.p) return c.p;
+  if (c && c.data && Date.now() - c.at < 30000) return Promise.resolve(c.data);
+  var body = { collection: col, market: market, range: range };
+  if (model) body.model = model;
+  var p = apiPost('/api/floorhist', body, false, { timeoutMs: 8000, noRetry: true })
+    .then(function (r) {
+      if (r && r.ok && Array.isArray(r.points)) {
+        delete FH.cool[key];
+        var data = r.points.length ? r : null; // ok فاضي: لا تهدئة ولا كاش سلبي
+        FH.cache[key] = { at: data ? Date.now() : 0, data: data, p: null };
+        return data;
+      }
+      var err = String((r && r.error) || '');
+      var coolMs;
+      if (err.indexOf('disabled') >= 0 || err === 'not_enabled') coolMs = 1800000;
+      else if (err === 'rate_limited') {
+        var ra = +(r && (r.retry_after || r.retryAfter)) || 120;
+        coolMs = Math.min(900, Math.max(1, ra)) * 1000;
+      } else coolMs = 300000;
+      FH.cool[key] = Date.now() + coolMs;
+      FH.cache[key] = { at: 0, data: null, p: null }; // التهدئة هي الحارس، مش كاش 30ث
+      return null;
+    }).catch(function () {
+      FH.cool[key] = Date.now() + 300000;
+      FH.cache[key] = { at: 0, data: null, p: null };
+      return null;
+    });
+  FH.cache[key] = { at: c ? c.at : 0, data: c ? c.data : null, p: p };
+  return p;
+}
 function giftChartCfg(g, o) {
   var modes = ['floor', 'sales'].concat(!o.isModel && g.points && g.points.length > 1 ? ['frag'] : []);
   return {
@@ -5119,10 +5247,16 @@ function giftChartCfg(g, o) {
         drawCP();
       });
       var cap = new Promise(function (res) { setTimeout(res, 8000); });
-      return Promise.race([liveP, cap]).then(function () {
-        seriesStarted = true;
-        return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf });
-      });
+      // v159: الكثيف بالتوازي مع الحي، بس انتظار الشارت له سقف
+      // 3.5 ثانية — لو اتأخر بنرسم باللقطات والحي، ووصوله
+      // المتأخر بيتحفظ في الكاش للرسم الجاي (تحديث الـ60 ثانية)
+      var fhP = floorHistFetch(g, o.model, st.market, tf);
+      var fhCap = new Promise(function (res) { setTimeout(function () { res(null); }, 3500); });
+      return Promise.all([Promise.race([liveP, cap]), Promise.race([fhP, fhCap])])
+        .then(function (z) {
+          seriesStarted = true;
+          return Gifts.series(g, { mode: st.mode, market: st.market, model: o.model, tf: tf, recorder: z[1] });
+        });
     },
     emptyMsg: function (st) { return st.mode === 'floor' ? t('no_floor_hist') : st.mode === 'frag' ? t('no_history') : t('no_sales'); },
     note: function (st) { return st.mode === 'floor' ? (o.isModel ? t('model_floor_note') : t('floor_note')) : st.mode === 'frag' ? t('daily_note') : ''; },
