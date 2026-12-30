@@ -651,11 +651,24 @@ span.gh-th.gh-skel{width:48px;height:58px;border-radius:12px}
 .dhead.ghead .dt{flex:1;min-width:0;text-align:left}
 .dhead.ghead .dn{color:#fff;font-size:18px}
 .dhead.ghead .ds{color:#9aa3b2;font-size:13px;margin-top:1px}
+/* v164: هيدر السعر/النسبة أصغر (25/17 ← 20/14) عشان العين
+   تدخل جنبه من غير ما تزحم الاسم، والنسبة لسه تحت السعر */
 .gch-px{text-align:right;flex:none}
-.gch-price{font-size:25px;font-weight:800;line-height:1.12;display:flex;align-items:center;justify-content:flex-end;gap:3px;color:#fff;white-space:nowrap}
-.gch-price .gem{width:21px;height:21px}
-.gch-chg{margin-top:3px;text-align:right;line-height:1.2;white-space:nowrap}
-.gch-pct{font-size:17px;font-weight:800;letter-spacing:.1px}
+.gch-price{font-size:20px;font-weight:800;line-height:1.12;display:flex;align-items:center;justify-content:flex-end;gap:3px;color:#fff;white-space:nowrap}
+.gch-price .gem{width:17px;height:17px}
+.gch-chg{margin-top:1px;text-align:right;line-height:1.2;white-space:nowrap}
+.gch-pct{font-size:14px;font-weight:800;letter-spacing:.1px}
+/* عين المشاهدات جنب كتلة السعر: حبة داكنة صغيرة قابلة للضغط */
+.gch-views{display:inline-flex;align-items:center;gap:5px;flex:none;background:#1c1c21;border:1px solid rgba(255,255,255,.09);border-radius:999px;padding:6px 10px;color:#c7c7cc;font-size:12.5px;font-weight:700;white-space:nowrap}
+.gch-views svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.chset-title svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
+/* أعمدة المشاهدات اليومية في الشيت */
+.gch-vbars{display:flex;align-items:flex-end;gap:6px;height:170px;margin-top:18px;direction:ltr}
+.gch-vcol{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px}
+.gch-vcol b{font-size:11px;color:#fff;white-space:nowrap}
+.gch-vcol i{display:block;width:100%;max-width:30px;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,#38bdf8,#0a4d8f)}
+.gch-vcol small{font-size:9.5px;color:#9aa3b2;white-space:nowrap;overflow:hidden;max-width:100%}
+.gch-views-empty{color:#9aa3b2;padding:26px 0 10px}
 .gch-pct.up{color:#22c55e}.gch-pct.down{color:#ef4444}.gch-pct.flat{color:#9aa3b2}
 .tabs2.gtabs{align-items:center;border-bottom:1px solid rgba(255,255,255,.09);margin-bottom:4px;overflow-x:auto;scrollbar-width:none}
 .tabs2.gtabs::-webkit-scrollbar{display:none}

@@ -112,6 +112,7 @@ var ICON = {
   heart: I('<path d="M12 20s-7-4.6-9-9.2C1.6 7.4 4 4.5 7 4.5c2 0 3.6 1 5 3 1.4-2 3-3 5-3 3 0 5.4 2.9 4 6.3-2 4.600-9 9.200-9 9.200z"/>'),
   heartF: '<svg viewBox="0 0 24 24" style="fill:currentColor"><path d="M12 20s-7-4.6-9-9.2C1.6 7.4 4 4.5 7 4.5c2 0 3.6 1 5 3 1.4-2 3-3 5-3 3 0 5.4 2.9 4 6.3-2 4.6-9 9.2-9 9.2z"/></svg>',
   search: I('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.500-3.500"/>'),
+  eye: I('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
   sort: I('<path d="M4 6h10M4 12h7M4 18h4M17 5v14M14 16l3 3 3-3"/>'),
   list: I('<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>'),
   tmap: I('<rect x="3" y="3" width="10" height="18" rx="1.500"/><rect x="15" y="3" width="6" height="8" rx="1.500"/><rect x="15" y="13" width="6" height="8" rx="1.500"/>'),
@@ -162,7 +163,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=163" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=163';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=164" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=164';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {
@@ -981,6 +982,14 @@ function giftTypeToSeries(type) {
   if (type === 'candle') return 'candles';
   return 'area';
 }
+/* v164: الرسم الدرجي للمدى القصير بس (24H/3D) — الفلور ثابت
+   بين اللقطات فالخط الأفقي ثم القفزة أصدق وأمتلأ من الميل،
+   والمدى الأطول يفضل خطه العادي عشان ما يبقاش سلّم مزدحم.
+   الأعمدة/الشموع أصلًا من غير تنعيم فمش محتاجة الدرج. */
+function giftStepFor(tf, type) {
+  return (tf === '1D' || tf === '24H' || tf === '3D') &&
+    type !== 'bar' && type !== 'candle';
+}
 /* متوسط متحرك بسيط بنافذة زمنية حقيقية (مش عدد نقط): لكل نقطة
    متوسط الإغلاقات الحقيقية في (t-window, t]. نقطة الفجوة بتفضل
    whitespace، والنقطة اللي نافذتها فيها إغلاق واحد بس whitespace
@@ -1037,6 +1046,15 @@ function addSeries(chart, data, forced, opts) {
   // خط آخر سعر المتقطع + حبة السعر على المحور اليمين، بلون اتجاه المدى
   // v159: سلسلة منتهية بقطع ملهاش حبة/خط آخر سعر (مش حالي)
   var lastOpt = { priceLineVisible: false, lastValueVisible: !(opts && opts.noLast) };
+  // v164: رسم درجي (step) لشارت الهدية/الموديل في 24H/3D —
+  // السعر ثابت أفقيًا لحد النقطة الجاية وبعدين يقفز عموديًا،
+  // من غير أي تنعيم/ميل مخترع بين النقط، فالمدى القصير بيبان
+  // ممتلئ على عرضه الحقيقي. LineType.WithSteps في المكتبة.
+  var stepOpt = (opts && opts.step) ? {
+    lineType: (window.LightweightCharts && window.LightweightCharts.LineType &&
+      window.LightweightCharts.LineType.WithSteps != null)
+      ? window.LightweightCharts.LineType.WithSteps : 1
+  } : {};
   var pts = (data || []).filter(function (x) { return x && isFinite(x.time); }).map(function (x) {
     return chartCloseOk(x) ? { time: x.time, value: x.close } : { time: x.time };
   });
@@ -1054,7 +1072,7 @@ function addSeries(chart, data, forced, opts) {
       topLineColor: up, topFillColor1: 'rgba(34,197,94,.35)', topFillColor2: 'rgba(34,197,94,0)',
       bottomLineColor: down, bottomFillColor1: 'rgba(239,68,68,0)', bottomFillColor2: 'rgba(239,68,68,.35)',
       lineWidth: 3, pointMarkersVisible: false
-    }, scaleOpt, lastOpt));
+    }, scaleOpt, lastOpt, stepOpt));
     s.setData(pts);
     if (s.createPriceLine) {
       try {
@@ -1085,7 +1103,7 @@ function addSeries(chart, data, forced, opts) {
     s = chart.addLineSeries(Object.assign({ color: dir, lineWidth: 2, pointMarkersVisible: true, pointMarkersRadius: 5, crosshairMarkerRadius: 6 }, scaleOpt, lastOpt));
     s.setData(pts);
   } else if (st === 'line') {
-    s = chart.addLineSeries(Object.assign({ color: dir, lineWidth: 3, crosshairMarkerRadius: 5 }, scaleOpt, lastOpt));
+    s = chart.addLineSeries(Object.assign({ color: dir, lineWidth: 3, crosshairMarkerRadius: 5 }, scaleOpt, lastOpt, stepOpt));
     s.setData(pts);
   } else {
     s = chart.addAreaSeries(Object.assign({
@@ -1093,7 +1111,7 @@ function addSeries(chart, data, forced, opts) {
       topColor: dir === up ? 'rgba(34,197,94,.35)' : 'rgba(239,68,68,.35)',
       bottomColor: dir === up ? 'rgba(34,197,94,0)' : 'rgba(239,68,68,0)',
       pointMarkersVisible: false
-    }, scaleOpt, lastOpt));
+    }, scaleOpt, lastOpt, stepOpt));
     s.setData(pts);
   }
   var stats = chartStats(data);
@@ -1194,8 +1212,14 @@ function svgChartHtml(data, w, h, forced, opts) {
       for (var i = 1; i < seg.length; i++) {
         var a = seg[i - 1], b = seg[i];
         var col = b.close >= baseP ? '#22c55e' : '#ef4444';
-        out += '<path d="M' + X(a.time).toFixed(1) + ' ' + Y(a.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + Y(b.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + yBase.toFixed(1) + ' L' + X(a.time).toFixed(1) + ' ' + yBase.toFixed(1) + ' Z" fill="' + col + '" opacity=".22"/>' +
-          '<line x1="' + X(a.time).toFixed(1) + '" y1="' + Y(a.close).toFixed(1) + '" x2="' + X(b.time).toFixed(1) + '" y2="' + Y(b.close).toFixed(1) + '" stroke="' + col + '" stroke-width="2.5" stroke-linecap="round"/>';
+        if (opts && opts.step) {
+          // v164: درجي — أفقي بسعر a لحد وقت b، ثم عمودي لسعر b
+          out += '<path d="M' + X(a.time).toFixed(1) + ' ' + Y(a.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + Y(a.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + Y(b.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + yBase.toFixed(1) + ' L' + X(a.time).toFixed(1) + ' ' + yBase.toFixed(1) + ' Z" fill="' + col + '" opacity=".22"/>' +
+            '<path d="M' + X(a.time).toFixed(1) + ' ' + Y(a.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + Y(a.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + Y(b.close).toFixed(1) + '" fill="none" stroke="' + col + '" stroke-width="2.5" stroke-linejoin="round"/>';
+        } else {
+          out += '<path d="M' + X(a.time).toFixed(1) + ' ' + Y(a.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + Y(b.close).toFixed(1) + ' L' + X(b.time).toFixed(1) + ' ' + yBase.toFixed(1) + ' L' + X(a.time).toFixed(1) + ' ' + yBase.toFixed(1) + ' Z" fill="' + col + '" opacity=".22"/>' +
+            '<line x1="' + X(a.time).toFixed(1) + '" y1="' + Y(a.close).toFixed(1) + '" x2="' + X(b.time).toFixed(1) + '" y2="' + Y(b.close).toFixed(1) + '" stroke="' + col + '" stroke-width="2.5" stroke-linecap="round"/>';
+        }
       }
       if (seg.length === 1) out += '<circle cx="' + X(seg[0].time).toFixed(1) + '" cy="' + Y(seg[0].close).toFixed(1) + '" r="4" fill="' + dir + '"/>';
       return out;
@@ -1203,7 +1227,15 @@ function svgChartHtml(data, w, h, forced, opts) {
   } else {
     paths = segs.map(function (seg) {
       if (seg.length === 1) return '<circle cx="' + seg[0][0].toFixed(1) + '" cy="' + seg[0][1].toFixed(1) + '" r="4" fill="' + dir + '"/>';
-      var line = seg.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ');
+      // v164: درجي في 24H/3D — أفقي لحد النقطة الجاية ثم عمودي،
+      // من غير ميل/تنعيم بين النقط (نفس WithSteps بتاعة المكتبة)
+      var line = (opts && opts.step)
+        ? seg.map(function (p, i) {
+            return i === 0 ? 'M' + p[0].toFixed(1) + ' ' + p[1].toFixed(1)
+              : 'L' + p[0].toFixed(1) + ' ' + seg[i - 1][1].toFixed(1) +
+                ' L' + p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+          }).join(' ')
+        : seg.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ');
       var area = line + ' L' + seg[seg.length - 1][0].toFixed(1) + ' ' + (h - padB) + ' L' + seg[0][0].toFixed(1) + ' ' + (h - padB) + ' Z';
       return '<path d="' + area + '" fill="' + dir + '" opacity=".22"/><path d="' + line + '" fill="none" stroke="' + dir + '" stroke-width="2.5" stroke-linejoin="round"/>';
     }).join('');
@@ -1312,12 +1344,25 @@ function chartPage(cfg) {
       '<div class="dhead ghead"><button class="ib" data-act="back">' + ICON.back + '</button>' +
       (cfg.imgHtml || '<img class="lg ' + (cfg.sq ? 'sq' : '') + '" src="' + esc(cfg.img) + '">') +
       '<div class="dt"><div class="dn">' + esc(cfg.title) + '</div>' + (cfg.sub ? '<div class="ds">' + esc(cfg.sub) + '</div>' : '') + '</div>' +
+      // v164: عين المشاهدات جنب كتلة السعر/النسبة (هدية أو
+      // موديل حسب الصفحة)، والضغط عليها بيفتح أعمدة يومية.
+      // العدد مكانه محجوز «…» لحد ما الرد يوصل، من غير قفزة
+      '<button class="gch-views" id="cpviews" data-act="chviews" aria-label="' + esc(t('views')) + '">' +
+      ICON.eye + '<span id="cpviewsn">…</span></button>' +
       // v162: النسبة تحت السعر على طول وبمكان محجوز من أول
       // رسم («—») عشان تبان بوضوح ومفيش قفزة تخطيط لما توصل
       '<div class="gch-px" id="gpx"><div id="cpprice" class="gch-price">…</div><div id="cpchg" class="gch-chg"><span class="gch-pct flat">—</span></div></div>' +
       '</div>' +
       '<div class="tabs2 gtabs">' + tabs + '<span class="grow"></span>' + actions + '</div>' +
       '<div id="cpbody"></div>';
+    // مشاهدة واحدة لكل فتحة صفحة: الجلب هنا بس، مش في
+    // paintCP/drawCP (تبديل تاب/مدى وتحديث دوري ما يعدّوش)
+    if (cfg.viewsGift) {
+      viewsFetch(cfg).then(function (v) {
+        cfg._views = v;
+        viewsPaintHead(cfg, v);
+      });
+    }
   } else {
     view.className = '';
     view.innerHTML =
@@ -1387,6 +1432,112 @@ function openGiftMarketSheet() {
         giftMarketLogo(m) + '<span>' + esc(giftMarketLabel(m)) + '</span>' +
         (st.market === m ? '<span class="chset-check">✓</span>' : '') + '</button>';
     }).join('') + '</div></div>');
+}
+/* ---------- v164: مشاهدات الهدية/الموديل (عين جنب السعر) ----------
+   عقد الباك إند الحقيقي: POST /api/views
+   {collection, model?, days?} وinitData عبر apiPost نفسه،
+   والرد {ok, total, today, days:[{day, n}]}. بنطلب 7 أيام
+   صراحة عشان أعمدة الشيت تبقى أسبوع ثابت مهما كان افتراضي
+   الباك إند. viewsNorm بيحوّل day لتسمية العمود الداخلية d
+   وبيحتفظ بـtoday منظّف (null لو مش رقم صالح، مش صفر مخترع).
+   الطلب مرة واحدة عند فتح الصفحة (هو اللي بيعدّ المشاهدة)،
+   ومفيش إعادة عند تبديل تاب/مدى/سوق أو تحديث الـ60 ثانية،
+   عشان العدد ما يتضخمش من نفس الفتحة. الفشل/غياب الباك إند
+   بيبان «—» بصراحة، مش صفر مخترع. */
+function viewsNorm(r) {
+  if (!r || !r.ok) return null;
+  var total = (r.total == null || r.total === '') ? NaN : +r.total;
+  if (!isFinite(total) || total < 0) return null;
+  var today = (r.today == null || r.today === '') ? NaN : +r.today;
+  var days = (Array.isArray(r.days) ? r.days : []).map(function (x) {
+    var n = +(x && x.n);
+    return { d: x && x.day, n: isFinite(n) && n > 0 ? Math.round(n) : 0 };
+  }).filter(function (x) { return x.d != null && x.d !== ''; });
+  return {
+    total: Math.round(total),
+    today: isFinite(today) && today >= 0 ? Math.round(today) : null,
+    days: days
+  };
+}
+function viewsFetch(cfg) {
+  if (cfg._viewsP) return cfg._viewsP;
+  if (!apiOn() || !cfg.viewsGift) {
+    cfg._viewsP = Promise.resolve(null);
+    return cfg._viewsP;
+  }
+  var body = { collection: cfg.viewsGift };
+  if (cfg.viewsModel) body.model = cfg.viewsModel;
+  body.days = 7;
+  cfg._viewsP = apiPost('/api/views', body, false,
+    { timeoutMs: 8000, noRetry: true })
+    .then(viewsNorm).catch(function () { return null; });
+  return cfg._viewsP;
+}
+function viewsPaintHead(cfg, v) {
+  if (S.cp !== cfg) return;
+  var el = $('#cpviewsn');
+  if (el) el.textContent = v ? nf(v.total, 0) : '—';
+}
+function viewsDayLabel(d) {
+  // d ممكن تيجي 'YYYY-MM-DD' أو timestamp (ثواني/مللي) —
+  // التسمية يوم/شهر بتوقيت القاهرة، والغريب يبان زي ما هو
+  var ts = null;
+  if (typeof d === 'number' || /^\d+$/.test(String(d))) {
+    var num = +d;
+    ts = num > 1e12 ? Math.floor(num / 1000) : num > 1e9 ? num : null;
+  } else {
+    var parsed = Date.parse(String(d));
+    if (isFinite(parsed)) ts = Math.floor(parsed / 1000);
+  }
+  if (!ts) return String(d);
+  return new Date(ts * 1000).toLocaleDateString('en-GB',
+    { timeZone: 'Africa/Cairo', day: '2-digit', month: 'short' });
+}
+function viewsSheetHtml(cfg, v) {
+  var head = '<div class="chset"><div class="chset-grab"></div>' +
+    '<h3 class="chset-title">' + ICON.eye + ' ' + esc(t('views')) +
+    (v ? ' · ' + nf(v.total, 0) : '') + '</h3>' +
+    '<p class="chset-sub">' + esc(cfg.title) + '</p>';
+  if (!v) {
+    return head + '<div class="empty gch-views-empty">' +
+      esc(t('views_unavailable')) + '</div></div>';
+  }
+  if (!v.days.length) {
+    return head + '<div class="empty gch-views-empty">' +
+      esc(t('views_no_days')) + '</div></div>';
+  }
+  var mx = Math.max.apply(null, v.days.map(function (x) { return x.n; }).concat([1]));
+  // أعمدة يومية: العدد فوق العمود والتاريخ تحته، وارتفاع
+  // العمود بنسبة اليوم الأعلى (يوم صفر = خط أرضي صغير باين)
+  var bars = v.days.map(function (x) {
+    var h = x.n > 0 ? Math.max(4, Math.round(x.n / mx * 100)) : 2;
+    return '<div class="gch-vcol" title="' + esc(viewsDayLabel(x.d)) +
+      ': ' + nf(x.n, 0) + '"><b>' + nf(x.n, 0) + '</b>' +
+      '<i style="height:' + h + '%"></i>' +
+      '<small>' + esc(viewsDayLabel(x.d)) + '</small></div>';
+  }).join('');
+  return head + '<div class="gch-vbars">' + bars + '</div></div>';
+}
+function openViewsSheet() {
+  var cfg = S.cp;
+  if (!cfg || !cfg.giftChart) return;
+  if (cfg._views !== undefined) {
+    modal(viewsSheetHtml(cfg, cfg._views));
+    return;
+  }
+  // لسه بيحمّل: شيت فيه skeleton في نفس مكان الأعمدة،
+  // ويتملى لما الرد يوصل لو الشيت لسه مفتوح على نفس الصفحة
+  modal('<div class="chset"><div class="chset-grab"></div>' +
+    '<h3 class="chset-title">' + ICON.eye + ' ' + esc(t('views')) + '</h3>' +
+    '<p class="chset-sub">' + esc(cfg.title) + '</p>' +
+    '<div class="gch-vbars" id="cpviewsbars">' +
+    '<span class="sup-skel-line" style="min-width:70%"></span></div></div>');
+  viewsFetch(cfg).then(function (v) {
+    cfg._views = v;
+    viewsPaintHead(cfg, v);
+    var box = $('#cpviewsbars');
+    if (box && S.cp === cfg) modal(viewsSheetHtml(cfg, v));
+  });
 }
 function giftCtlHtml() {
   var cfg = S.cp, st = S.cpState;
@@ -1485,7 +1636,8 @@ function applyGiftChartSettings() {
       S.lastData && $('#chart')) {
     var prevOpts = S.lastChartOpts || {};
     makeChart($('#chart'), S.lastData, giftTypeToSeries(saved.type),
-      { ma: saved.ma, noLast: prevOpts.noLast });
+      { ma: saved.ma, noLast: prevOpts.noLast,
+        step: giftStepFor(S.cpState.tf, saved.type) });
   }
   return saved;
 }
@@ -1701,7 +1853,8 @@ function drawCP() {
       : (stats.n <= 15 && !S.cpState.style && (S.cp.curToggle || S.cp.sparse) ? 'dots'
         : S.cpState.style === 'line' ? 'area' : S.cp.forceStyle);
     makeChart($('#chart'), data, forced,
-      gset ? { ma: gset.ma, noLast: !!(meta && meta.endBreak) } : null);
+      gset ? { ma: gset.ma, noLast: !!(meta && meta.endBreak),
+        step: giftStepFor(S.cpState.tf, gset.type) } : null);
     // نوتة قصّ المحور (v141) بتتضاف على نوتة الصفحة، مش بتمسحها: القمة الفعلية معلنة
     var clipTxt = chartClipNoteTxt(chartRobustRange(data));
     if (sparse || clipTxt) {
@@ -5321,6 +5474,10 @@ function giftChartCfg(g, o) {
     sub: o.isModel ? (o.rarity || '') : (g.supply ? fmtBig(g.supply) : ''),
     price: o.floor != null ? gv(o.floor) : t('no_listings_yet'), chg: o.floor != null ? o.chg : null,
     giftChart: true, isModel: !!o.isModel,
+    // v164: مشاهدات الصفحة دي بالذات — هدية لوحدها، أو
+    // هدية+موديل في صفحة الموديل (نفس تسمية الباك إند)
+    viewsGift: g.official || g.name,
+    viewsModel: o.isModel ? o.model : '',
     // v155: الافتراضي 24H زي المرجع، للهدية والموديل
     tfs: GTFS2, tf: '1D', curToggle: true, fname: g.name + (o.isModel ? '-' + o.model : ''), modes: modes, mode: modes[0], markets: true,
     ovAsync: o.ovAsync,
@@ -6255,6 +6412,7 @@ var A = {
   chmkt: function () { openGiftMarketSheet(); },
   chmktpick: function (v) { closeModal(); S.cpState.market = v; S.cpState.sn = 40; paintCP(); },
   chset: function () { openChartSettings(); },
+  chviews: function () { openViewsSheet(); },
   chsettype: function (v) { if (!S.chDraft) S.chDraft = giftChartSettings(); S.chDraft.type = v; applyGiftChartSettings(); paintChartSettings(); },
   chsetma: function (v) { if (!S.chDraft) S.chDraft = giftChartSettings(); S.chDraft.ma = v; applyGiftChartSettings(); paintChartSettings(); },
   chsetdone: function () {
