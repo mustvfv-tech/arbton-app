@@ -188,7 +188,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=166" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=166';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=167" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=167';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {

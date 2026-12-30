@@ -730,3 +730,158 @@ span.gh-th.gh-skel{width:48px;height:58px;border-radius:12px}
 .kv .extv{white-space:nowrap;color:inherit}
 .kv .extv .up-t{color:var(--up)}.kv .extv .down-t{color:var(--down)}
 .srow .sd.rel{direction:inherit}
+
+/* ===== v167: إصلاح الثيم الأبيض بس (الدارك والدهبي زي ما هما) =====
+   السبب: صور خلفية التابات (هدايا/عملات/محفظة/ملصقات) غامقة
+   جدًا وكانت بتظهر بكامل قوتها تحت نص الثيم الأبيض الغامق،
+   فالنص بيختفي؛ والإعدادات من غير صورة فكانت سليمة. كمان
+   كروت الزجاج البيضاء الشفافة فوق الخلفية الغامقة بقت رمادية
+   والنص عليها ضعيف، وحالات الاختيار (.on) كانت نص أبيض على
+   زجاج أبيض، وكروت صفحة شارت الهدية السودا (.gpage) كانت
+   بتقلب بيضاء والنص الأبيض بيختفي عليها.
+   كل القواعد هنا مربوطة بـdata-theme=light بس. */
+
+/* ألوان نص/روابط أغمق شوية عشان التباين على الأبيض */
+:root[data-theme=light]{--accent:#2563eb;--up:#15803d;--down:#dc2626;--muted:#52525b;--line:#d9d9e1;color-scheme:light}
+
+/* صورة الخلفية تبقى أثر خفيف فوق أبيض الصفحة، مش خلفية غامقة */
+:root[data-theme=light] body::before{opacity:.08}
+
+/* كروت الزجاج: أبيض شبه معتم عشان النص يفضل واضح فوق الأثر */
+:root[data-theme=light] .card,:root[data-theme=light] .sum,
+:root[data-theme=light] .search,:root[data-theme=light] .ib,
+:root[data-theme=light] .seg,:root[data-theme=light] .gmc{
+  background:rgba(255,255,255,.86);border-color:rgba(0,0,0,.08);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 4px 18px rgba(0,0,0,.06)}
+:root[data-theme=light] .seg button.on{background:rgba(0,0,0,.1)}
+:root[data-theme=light] .ib.act{background:rgba(0,0,0,.08)}
+
+/* كروت بيضاء صلبة: حد وظل خفيف يفصلها عن خلفية الصفحة */
+:root[data-theme=light] .cell,:root[data-theme=light] .vc,
+:root[data-theme=light] .gl-card,:root[data-theme=light] .arb,
+:root[data-theme=light] .news,:root[data-theme=light] .fng,
+:root[data-theme=light] .hubh,:root[data-theme=light] .pd{
+  border:1px solid var(--line);box-shadow:0 3px 12px rgba(0,0,0,.05)}
+
+/* أزرار زجاجية فاتحة، وحالة الاختيار أزرق بنص أبيض واضح */
+:root[data-theme=light] .pacts button,:root[data-theme=light] .btn.ghost,
+:root[data-theme=light] .chip,:root[data-theme=light] .chip2{
+  background:rgba(255,255,255,.82);border-color:rgba(0,0,0,.1);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 3px 10px rgba(0,0,0,.07)}
+:root[data-theme=light] .chip2.on,:root[data-theme=light] .chip.on,
+:root[data-theme=light] .pacts button.on,
+:root[data-theme=light] .card>.pacts button.on,
+:root[data-theme=light] .hcb .chip.ok{
+  background:var(--accent);border-color:var(--accent);color:#fff;
+  box-shadow:0 4px 14px rgba(37,99,235,.28)}
+/* الزرار الأساسي دهبي صلب بنص غامق (كان دهبي شفاف بنص أبيض) */
+:root[data-theme=light] .btn:not(.ghost):not(.danger){
+  background:linear-gradient(180deg,#f5b301,#e8a200);
+  border-color:rgba(146,96,0,.35);color:#1a1200;
+  box-shadow:0 4px 14px rgba(245,179,1,.3)}
+
+/* الناف السفلي: زجاج أبيض أوضح وحالة اختيار باينة */
+:root[data-theme=light] #nav .npill,:root[data-theme=light] #nav .npro,
+:root[data-theme=light] #nav .ndia{
+  background:rgba(255,255,255,.86);border-color:rgba(0,0,0,.09);
+  box-shadow:0 8px 28px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.9)}
+:root[data-theme=light] #nav .npill button.on{background:rgba(37,99,235,.14)}
+:root[data-theme=light] #nav .npill button[data-v=hush],
+:root[data-theme=light] #nav .npill button[data-v=hush].on{color:#9333ea}
+:root[data-theme=light] #nav .ndia{color:#0284c7}
+
+/* شارات فاتحة اللون كانت بتختفي على الأبيض: نفس الهوية أغمق */
+:root[data-theme=light] .cell .rar,:root[data-theme=light] .rc{color:#8a5a00}
+:root[data-theme=light] .cell .rar.tL{color:#c2410c}
+:root[data-theme=light] .cell .rar.tE{color:#7e22ce}
+:root[data-theme=light] .cell .rar.tR{color:#1d4ed8}
+:root[data-theme=light] .cell .rar.tU{color:#166534}
+:root[data-theme=light] .rc.hot{color:#b91c1c}
+:root[data-theme=light] .demo{color:#b45309;border-color:rgba(180,83,9,.45)}
+:root[data-theme=light] .tr-badge{color:#8a5a00;background:rgba(245,185,66,.24)}
+:root[data-theme=light] .tr-tag.l{color:#15803d}
+:root[data-theme=light] .tr-tag.s{color:#dc2626}
+
+/* جزر غامقة مقصودة (هيرو البطولة/المنصة/الجوائز): نصها أبيض */
+:root[data-theme=light] .tr-hero,:root[data-theme=light] .tr-me,
+:root[data-theme=light] .tr-pz.g1,:root[data-theme=light] .tr-pz.g2,
+:root[data-theme=light] .tr-pz.g3,:root[data-theme=light] .tr-pb i{color:#fff}
+:root[data-theme=light] .tr-me .tr-mp small,
+:root[data-theme=light] .tr-me .tr-mn small{color:#b9b2e6}
+
+/* تفاصيل صغيرة كانت مرسومة للأبيض على غامق */
+:root[data-theme=light] .rk{border-bottom-color:rgba(0,0,0,.07)}
+:root[data-theme=light] .rk img{background:rgba(0,0,0,.05)}
+:root[data-theme=light] .chwm{color:rgba(0,0,0,.38)}
+:root[data-theme=light] .svgchart line{stroke:rgba(0,0,0,.14)}
+:root[data-theme=light] .svgchart text{fill:#6b7280}
+:root[data-theme=light] .gstack .gk{border-color:#fff;background:var(--card2)}
+:root[data-theme=light] .cell input.pfc{background:rgba(0,0,0,.04)}
+:root[data-theme=light] input:-webkit-autofill{
+  -webkit-text-fill-color:var(--text);box-shadow:0 0 0 40px #fff inset}
+:root[data-theme=light] .sw{box-shadow:inset 0 0 0 1px var(--line)}
+:root[data-theme=light] .sw i{box-shadow:0 1px 4px rgba(0,0,0,.25)}
+:root[data-theme=light] .wsw i{border-color:rgba(0,0,0,.12)}
+:root[data-theme=light] .tr-inp{background:rgba(0,0,0,.04)}
+:root[data-theme=light] .tr-quick button{border-color:var(--line)}
+/* ألوان inline فاتحة (خوف/طمع، تصفيات) تتغمق بنفس درجتها */
+:root[data-theme=light] .fngv,:root[data-theme=light] .fngr b,
+:root[data-theme=light] .lqls span{filter:brightness(.68) saturate(1.15)}
+
+/* صفحة شارت الهدية (.gpage) سودا زي المرجع في كل الثيمات:
+   نرجّع لها لوحة الدارك كاملة عشان كروتها ما تقلبش بيضاء
+   تحت نص أبيض، وده إصلاح قراءة بس مش تغيير تصميم */
+:root[data-theme=light] #view.gpage{
+  --bg:#000;--card:#141416;--card2:#1f1f23;--text:#fff;
+  --muted:#9aa3b2;--accent:#3b82f6;--up:#22c55e;--down:#ef4444;
+  --line:#2a2a2e;background:#000;color:#fff}
+:root[data-theme=light] .gpage .card,:root[data-theme=light] .gpage .sum{
+  background:#141416;border-color:#2a2a2e;color:#fff;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+:root[data-theme=light] .gpage .search,:root[data-theme=light] .gpage .ib,
+:root[data-theme=light] .gpage .seg,:root[data-theme=light] .gpage .gmc{
+  background:rgba(40,40,46,.42);border-color:rgba(255,255,255,.12);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 4px 18px rgba(0,0,0,.18)}
+:root[data-theme=light] .gpage .tabs2.gtabs .ib,
+:root[data-theme=light] .gpage .dhead.ghead .ib{
+  background:none;border:0;box-shadow:none}
+:root[data-theme=light] .gpage .seg button.on{background:rgba(255,255,255,.14)}
+:root[data-theme=light] .gpage .ib.act{background:rgba(255,255,255,.14)}
+:root[data-theme=light] .gpage .pacts button,
+:root[data-theme=light] .gpage .btn.ghost,
+:root[data-theme=light] .gpage .chip,
+:root[data-theme=light] .gpage .chip2{
+  background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.18);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 4px 14px rgba(0,0,0,.22);
+  color:#fff}
+:root[data-theme=light] .gpage .chip2.on,
+:root[data-theme=light] .gpage .chip.on,
+:root[data-theme=light] .gpage .pacts button.on,
+:root[data-theme=light] .gpage .card>.pacts button.on{
+  background:linear-gradient(180deg,rgba(245,179,1,.5),rgba(245,179,1,.24));
+  border-color:rgba(255,214,102,.55);color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 4px 16px rgba(245,179,1,.18)}
+:root[data-theme=light] .gpage .btn:not(.ghost):not(.danger){
+  background:linear-gradient(180deg,rgba(245,179,1,.5),rgba(245,179,1,.24));
+  border-color:rgba(255,214,102,.55);color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 4px 16px rgba(245,179,1,.18)}
+:root[data-theme=light] .gpage .gch-modes .chip2{
+  background:#17171a;border-color:rgba(255,255,255,.1);color:#9aa3b2;box-shadow:none}
+:root[data-theme=light] .gpage .gch-modes .chip2.on{
+  background:#0a84ff;border-color:#0a84ff;color:#fff;box-shadow:none}
+:root[data-theme=light] .gpage :where(textarea,input:not([type=checkbox]):not([type=radio]):not([type=range])){
+  background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14);color:#fff}
+:root[data-theme=light] .gpage select{color-scheme:dark}
+:root[data-theme=light] .gpage .cell .rar,
+:root[data-theme=light] .gpage .rc{color:#ffc61a}
+:root[data-theme=light] .gpage .cell .rar.tL{color:#ff9a1f}
+:root[data-theme=light] .gpage .cell .rar.tE{color:#c77dff}
+:root[data-theme=light] .gpage .cell .rar.tR{color:#3b8cff}
+:root[data-theme=light] .gpage .cell .rar.tU{color:#3fcf6b}
+:root[data-theme=light] .gpage .rc.hot{color:#ff7a5c}
+:root[data-theme=light] .gpage .demo{color:#f59e0b;border-color:#f59e0b55}
+:root[data-theme=light] .gpage .rk{border-bottom-color:rgba(255,255,255,.08)}
+:root[data-theme=light] .gpage .rk img{background:rgba(255,255,255,.06)}
+:root[data-theme=light] .gpage .chwm{color:rgba(255,255,255,.34)}
+:root[data-theme=light] .gpage .svgchart line{stroke:rgba(255,255,255,.12)}
+:root[data-theme=light] .gpage .svgchart text{fill:#8b93a1}
