@@ -13,6 +13,16 @@ var store = {
   set: function (k, v) { try { localStorage.setItem('arbton_' + k, JSON.stringify(v)); } catch (e) {} }
 };
 
+/* v170: HUSH مقفولة لكل المستخدمين من الواجهة. التبويب والتنقّل
+   زي ما هم وبيفتحوا شاشة «قريبًا» فورًا، وطول ما العلم ده true
+   مفيش أي نداء /api/hush (status/history/ask/clear/confirm/
+   cancel/memory_clear) بيطلع من الصفحة ولا من أكشن قديم متبقّي
+   في الـDOM — الحارس المركزي في apiPost بيقفل المسار كله،
+   وvHush/hushAsk وأكشنات HUSH بيقفوا بدري قبل أي شغل.
+   فتحها تاني = قلب العلم ده false (بوابة السيرفر لسه هي الحكم
+   الأخير وقتها). */
+var HUSH_CLOSED = true;
+
 /* v166: سطور الحداثة/اللقطة القديمة/التغطية (وقت الحي، «لقطة
    قديمة»، جزئي، آخر بول، وقت الحجم/الهيرو/السبلاي، نوتات الشارت
    والمبيعات) اتشالت من واجهة المستخدم العادي في كل الأسطح.
@@ -188,7 +198,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=169" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=169';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=170" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=170';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {
@@ -678,6 +688,9 @@ function apiPost(path, body, bulk, opts) {
   // حذف). الإضافة والتأكيد والسؤال والتحليل والصورة مش بتتعاد تلقائيًا على
   // timeout عشان ما تتكررش لو السيرفر نفّذها والرد ضاع. البحث الثقيل
   // (/api/gs) وcolstats/rank/mcap/liq/giftinfo بيضلوا 40 ثانية زي ما هم.
+  // v170: حارس مركزي — HUSH مقفولة، فأي نداء /api/hush من أي
+  // مكان (صفحة مقفولة أو أكشن قديم) بيقف هنا قبل أي fetch.
+  if (HUSH_CLOSED && path === '/api/hush') return Promise.resolve({ ok: false, error: 'disabled' });
   var act = body && body.action;
   var interactive = !bulk && (
     path === '/api/ping' ||
@@ -6877,16 +6890,18 @@ var A = {
   gsopen: function (v) { if (!v) return; var u = 'https://t.me/nft/' + encodeURIComponent(v); try { Telegram.WebApp.openTelegramLink(u); } catch (e) { window.open(u, '_blank'); } },
   gmap: function () { S.g.map = !S.g.map; paintGifts(); },
   bulletin: function () { bulletin(); },
-  hask: function (v) { hushAsk(v); },
-  hsend: function () { var q = $('#hq'); if (q) hushAsk(q.value); },
+  hask: function (v) { if (HUSH_CLOSED) return; hushAsk(v); },
+  hsend: function () { if (HUSH_CLOSED) return; var q = $('#hq'); if (q) hushAsk(q.value); },
   hgift: function (v) { var g = giftByName(v); if (g) go({ type: 'gift', id: g.id }); },
   hclear: function () {
+    if (HUSH_CLOSED) return;
     var h = hs(); h.msgs = []; h.cid = ''; h.busy = false; hushRefresh(false);
     apiPost('/api/hush', { action: 'clear' }).then(function () {});
     softToast(t('hush_cleared'));
   },
   hlink: function (v) { if (/^https:\/\//i.test(v || '')) openExt(v); },
   hconfirm: function (v) {
+    if (HUSH_CLOSED) return;
     var h = hs(); if (h.busy) return; h.busy = true; h.t0 = Date.now(); hushStripChips(v); hushRefresh(true);
     apiPost('/api/hush', { action: 'confirm', action_id: v }).then(function (r) {
       h.busy = false;
@@ -6896,10 +6911,12 @@ var A = {
     });
   },
   hcancel: function (v) {
+    if (HUSH_CLOSED) return;
     var h = hs(); hushStripChips(v); h.msgs.push({ role: 'hush', text: t('hush_cancelled') }); hushRefresh(true);
     apiPost('/api/hush', { action: 'cancel', action_id: v }).then(function () {}, function () {});
   },
   hmem: function () {
+    if (HUSH_CLOSED) return;
     if (!window.confirm(t('hush_mem_q'))) return;
     apiPost('/api/hush', { action: 'memory_clear' }).then(function (r) { softToast(r && r.ok ? t('hush_mem_done') : t('error')); });
   },
@@ -7381,8 +7398,8 @@ function hushRefresh(scroll) {
 }
 function paintHush() {
   var h = hs(), el = $('#view');
-  if (!h.st || !h.st.enabled) {
-    el.innerHTML = '<div class="hush"><div class="hwel soon"><span class="hav big"><i></i></span><h2>' + t('hush_soon') + '</h2><p>' + esc(t('hush_soon_sub')) + '</p></div></div>';
+  if (HUSH_CLOSED || !h.st || !h.st.enabled) {
+    el.innerHTML = '<div class="hush"><div class="hwel soon"><span class="hav big"><i></i></span><h2>' + (S.lang === 'ar' ? 'HUSH — قريبًا' : 'HUSH — Soon') + '</h2><p>' + esc(t('hush_soon_sub')) + '</p></div></div>';
     return;
   }
   el.innerHTML = '<div class="hush"><div class="hh"><span class="hav"><i></i></span><div class="ht"><b>HUSH AI <em>BETA</em></b><small>' + esc(t('hush_sub')) + '</small></div>' +
@@ -7395,6 +7412,7 @@ function paintHush() {
   hushRefresh(false);
 }
 function vHush(tok) {
+  if (HUSH_CLOSED) return paintHush();
   var h = hs(), el = $('#view');
   if (h.st && Date.now() - h.stT < 60000 && (h.loaded || !h.st.enabled)) return paintHush();
   el.innerHTML = loadingBox();
@@ -7411,6 +7429,7 @@ function vHush(tok) {
 }
 function hushStripChips(id) { hs().msgs.forEach(function (m) { if (m.chips) m.chips = m.chips.filter(function (q) { return !(q && q.action_id === id); }); }); }
 function hushAsk(text) {
+  if (HUSH_CLOSED) return;
   var h = hs(); text = String(text || '').trim(); if (!text || h.busy) return;
   text = text.slice(0, 500);
   var q = $('#hq'); if (q) q.value = '';
