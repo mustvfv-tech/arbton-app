@@ -414,6 +414,18 @@ input:-webkit-autofill{-webkit-text-fill-color:var(--text);box-shadow:0 0 0 40px
 .hchips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.hchips .chip{max-width:100%;text-align:start;white-space:normal;line-height:1.35}
 .hwel{text-align:center;padding:18px 6px 10px}.hwel p{color:var(--muted);line-height:1.7;margin:0 0 14px}.hwel h2{margin:4px 0 8px}.hwel .hchips{justify-content:center}
 .hwel.soon{padding-top:70px}
+/* v173: صفحة HUSH soon بس — خلفية موف غامقة من لون الصورة نفسها،
+   والصورة كاملة جوه دايرة من غير أي قص (القطة والكوباية باينين كلهم).
+   الصورة 766×1024، فأكبر مستطيل بنسبة أبعادها يدخل جوه دايرة قطره D
+   هو عرض 59.90% وطول 80.07% من D (قطر المستطيل = D بالظبط)؛
+   بنستخدم 59.5%/79.5% لهامش أمان، والباقي ليتربوكس بنفس الموف. */
+.hush.soonpage{position:relative;isolation:isolate;color:#fff}
+.hush.soonpage::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(180deg,#1c0328,#280838 55%,#200335)}
+.hush.soonpage .hwel.soon{padding-top:28px}
+.hush.soonpage .hwel h2{color:#fff}
+.hush.soonpage .hwel p{color:#e3c6ef}
+.hsoonimg{width:min(320px,calc(100vw - 48px));aspect-ratio:1;margin:6px auto 16px;display:flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;background:linear-gradient(180deg,#1c0328,#280838 55%,#200335);border:1px solid rgba(192,132,252,.35);box-shadow:0 0 0 3px rgba(245,179,1,.45),0 18px 44px rgba(0,0,0,.45),0 0 42px rgba(168,85,247,.35)}
+.hsoonimg img{width:59.5%;height:auto;object-fit:contain;display:block}
 .hin{position:fixed;left:0;right:0;bottom:calc(86px + env(safe-area-inset-bottom));z-index:15;padding:0 12px;pointer-events:none}
 .hin>*{pointer-events:auto;max-width:736px;margin-inline:auto}
 .hbar{display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 5px 5px 14px;box-shadow:0 6px 22px rgba(0,0,0,.28)}
