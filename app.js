@@ -198,7 +198,7 @@ var GEM = '<img class="gem" src="' + MKI.gram + '" alt="" onerror="this.outerHTM
    علامة كل الشارتات بدل جوهرة GRAM الزرقا — الجوهرة لسه رمز
    السعر/العملة زي ما هي في كل الأسعار. لو اللوجو ما وصلش بيختفي
    والاسم يفضل لوحده (مفيش أيقونة مكسورة). */
-var LOGO = '<img class="brandlogo" src="logo.webp?v=171" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=171';
+var LOGO = '<img class="brandlogo" src="logo.webp?v=172" alt="" onerror="this.remove()">', LOGOIMG = new Image(); LOGOIMG.src = 'logo.webp?v=172';
 
 /* ---------- gift images (CDN of changes.tg مع رجوع للمربع الملوّن) ---------- */
 function gImg(g, model, cls) {
@@ -7399,7 +7399,7 @@ function hushRefresh(scroll) {
 function paintHush() {
   var h = hs(), el = $('#view');
   if (HUSH_CLOSED || !h.st || !h.st.enabled) {
-    el.innerHTML = '<div class="hush"><div class="hwel soon"><span class="hav big"><i></i></span><h2>' + (S.lang === 'ar' ? 'HUSH — قريبًا' : 'HUSH — SOON') + '</h2><p>' + esc(t('hush_soon_sub')) + '</p></div></div>';
+    el.innerHTML = '<div class="hush"><div class="hwel soon"><span class="hav big"><i></i></span><h2>' + (S.lang === 'ar' ? 'HUSH — قريبًا' : 'HUSH — SOON') + '</h2><p>YOUR AI getting ready fren</p></div></div>';
     return;
   }
   el.innerHTML = '<div class="hush"><div class="hh"><span class="hav"><i></i></span><div class="ht"><b>HUSH AI <em>BETA</em></b><small>' + esc(t('hush_sub')) + '</small></div>' +
